@@ -2843,6 +2843,7 @@ ML_NEAR_CONSTANT = 0.999
 ML_EDGE_PROBS = [0.01, 0.99]
 ML_SHOWN = 10
 ML_STEP_FACTOR = 1.5
+ML_WIKIPEDIA_PREFIX = "wikipedia_lead_component_"
 
 
 def batches(items, size=ML_COLUMN_BATCH):
@@ -3095,6 +3096,35 @@ def ml_group_sizes(frame):
     }
 
 
+def ml_wikipedia_profile(frame, cols, target, kind):
+    """The Wikipedia lead columns of a gene dataset: per partition the rows and the
+    share of rows with a lead, the train column with the highest correlation with
+    the target, and the largest mean shift of any column from train."""
+    lead = F.expr(" OR ".join(f"`{c}` IS NOT NULL" for c in cols))
+    rows = (
+        frame.groupBy("partition")
+        .agg(
+            F.count(F.lit(1)).alias("rows"),
+            F.avg(lead.cast("double")).alias("lead"),
+        )
+        .collect()
+    )
+    train = frame.where(F.col("partition") == "train")
+    shifts = ml_feature_shift(frame, ml_train_edges(train, cols))
+    largest = [abs(s) for parts in shifts.values() for s, _outside in parts.values()]
+    out = {
+        "columns": len(cols),
+        "partitions": {r["partition"]: (r["rows"], r["lead"]) for r in rows},
+        "shift": max(largest) if largest else None,
+        "correlation": None,
+    }
+    if target and kind in ("binary", "numeric"):
+        found = ml_target_association(train, cols, target)
+        if found:
+            out["correlation"] = max(found.items(), key=lambda kv: abs(kv[1]))
+    return out
+
+
 # COMMAND ----------
 
 # DBTITLE 1,ML datasets -- the profile of one dataset
@@ -3149,6 +3179,15 @@ def ml_profile_dataset(frame, roles):
         out["gaps"] = ml_date_gaps(frame, times[0])
     if "group_key" in dtypes:
         out["groups"] = ml_group_sizes(frame)
+    lead_cols = [
+        c
+        for c in dtypes
+        if c.startswith(ML_WIKIPEDIA_PREFIX)
+        and c[len(ML_WIKIPEDIA_PREFIX) :].isdigit()
+        and is_number_type(dtypes[c])
+    ]
+    if lead_cols:
+        out["wikipedia"] = ml_wikipedia_profile(frame, lead_cols, target, out["kind"])
     return out
 
 
@@ -3174,6 +3213,7 @@ def ml_eda_blocks(results):
     and column names only."""
     rows = {k: [] for k in ("target", "text", "folds", "shift", "dominant")}
     rows.update({k: [] for k in ("association", "pairs", "gaps", "groups")})
+    rows.update({k: [] for k in ("lead_rows", "lead_effect")})
     skipped = []
     for ds, r in results.items():
         if r["target"] is None or r["kind"] == "other":
@@ -3214,6 +3254,15 @@ def ml_eda_blocks(results):
                 (ds, part, g["groups"], g["rows"], g["median"], g["p99"])
                 + (g["largest"], g["top_share"])
             )
+        lead = r.get("wikipedia")
+        if lead:
+            for part, (n, share) in sorted(lead["partitions"].items()):
+                rows["lead_rows"].append((ds, part, n, fmt_num(share)))
+            top = lead["correlation"]
+            name, value = (f"`{top[0]}`", top[1]) if top else ("-", None)
+            rows["lead_effect"].append(
+                (ds, lead["columns"], name, fmt_num(value), fmt_num(lead["shift"]))
+            )
     headers = {
         "target": ("dataset", "target kind", "partition", "rows", "labelled")
         + ("mean or positive rate", "standard deviation", "share zero", "levels"),
@@ -3237,6 +3286,9 @@ def ml_eda_blocks(results):
         + ("steps missing", "longest gap in days"),
         "groups": ("dataset", "partition", "groups", "rows", "rows per group median")
         + ("rows per group 99th percentile", "largest group", "largest group share"),
+        "lead_rows": ("dataset", "partition", "rows", "share of rows with a lead"),
+        "lead_effect": ("dataset", "lead columns", "highest correlation (train)")
+        + ("correlation", "largest mean shift in train deviations"),
     }
     titles = {
         "target": "Target by partition",
@@ -3248,6 +3300,8 @@ def ml_eda_blocks(results):
         "pairs": "Redundant feature pairs (train)",
         "gaps": "Gaps of the time axis inside each partition (day level)",
         "groups": "Group sizes per partition",
+        "lead_rows": "Wikipedia lead components: rows with a lead",
+        "lead_effect": "Wikipedia lead components: correlation and shift",
     }
     blocks = [(titles[k], md_table(headers[k], rows[k])) for k in titles if rows[k]]
     contaminated = [f"{r[0]}: {r[2]}" for r in rows["association"] if r[2]]

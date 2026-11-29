@@ -2050,6 +2050,12 @@ def test_the_ml_eda_blocks_hold_the_tables_of_the_results(eda):
         "association": [("a", 0.95)],
         "above_limit": 1,
         "gaps": {"train": {"dates": 3, "step": 1, "missing": 1, "longest": 2}},
+        "wikipedia": {
+            "columns": 16,
+            "partitions": {"train": (10, 0.5), "test": (4, 0.25)},
+            "correlation": ("wikipedia_lead_component_03", -0.3),
+            "shift": 0.8,
+        },
     }
     blocks = dict(
         eda["ml_eda_blocks"](
@@ -2059,6 +2065,10 @@ def test_the_ml_eda_blocks_hold_the_tables_of_the_results(eda):
     assert "| demo | binary | train | 10 | 9 |" in blocks["Target by partition"]
     shift = blocks["Feature shift from train (ten largest per dataset)"]
     assert "`a` | test | 1.5 | 0.2" in shift
+    rows = blocks["Wikipedia lead components: rows with a lead"]
+    assert "| demo | test | 4 | 0.25" in rows
+    effect = blocks["Wikipedia lead components: correlation and shift"]
+    assert "| demo | 16 | `wikipedia_lead_component_03` | -0.3" in effect
     assert "demo: 1" in blocks["ML-Readiness Evidence"]
     assert "['demo']" in blocks["ML-Readiness Evidence"]
     assert blocks["Datasets without a readable target"] == "bare"

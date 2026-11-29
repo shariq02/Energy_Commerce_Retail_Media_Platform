@@ -17,7 +17,8 @@
 # MAGIC findings to `src/schemas/profiling/ml.md` (one section per ecosystem). It adds
 # MAGIC what the gate does not give: the target by partition and fold, the shift of
 # MAGIC the features from train, columns with one dominant value, the correlation with
-# MAGIC the target, redundant feature pairs, gaps of the time axis and group sizes.
+# MAGIC the target, redundant feature pairs, gaps of the time axis, group sizes and,
+# MAGIC for the gene datasets, the share of rows with a Wikipedia lead.
 
 # COMMAND ----------
 
