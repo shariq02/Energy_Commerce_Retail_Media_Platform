@@ -46,7 +46,7 @@ _REQUIRED_GOLD = (
     ("genomics_gold", "variant_profile"),
     ("genomics_gold", "gene_profile"),
     ("genomics_gold", "entity_article_link"),
-    ("knowledge", "wikipedia_entity_lead"),
+    ("genomics_gold", "article_lead_component"),
     ("genomics_gold", "structural_variant_profile"),
     ("genomics_gold", "benchmark_variant"),
 )

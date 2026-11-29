@@ -141,9 +141,7 @@ _gene_article = (
     )
     .filter(F.col("_rank") == 1)
     .join(
-        spark.table(f"{CATALOG}.knowledge.wikipedia_entity_lead").select(
-            "article_id", *_WIKIPEDIA_COMPONENTS
-        ),
+        table("article_lead_component").select("article_id", *_WIKIPEDIA_COMPONENTS),
         "article_id",
     )
     .select(

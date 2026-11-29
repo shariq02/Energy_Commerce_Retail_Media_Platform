@@ -25,6 +25,7 @@
 import hashlib
 import json
 import re
+import time
 
 import numpy as np
 
@@ -176,9 +177,13 @@ def load_session(model_dir):
     """
     import onnxruntime
 
-    # Loads the CUDA and cuDNN libraries of the pip packages before the session.
+    # Loads the CUDA and cuDNN libraries of the pip packages before the session; a
+    # CPU node has none, the session then runs on the CPU provider.
     if hasattr(onnxruntime, "preload_dlls"):
-        onnxruntime.preload_dlls()
+        try:
+            onnxruntime.preload_dlls()
+        except Exception as error:
+            print(f"INFO CUDA libraries not preloaded: {error}")
     session = onnxruntime.InferenceSession(
         f"{model_dir}/{MODEL_FILE}",
         providers=[("CUDAExecutionProvider", {"use_tf32": 0}), "CPUExecutionProvider"],
@@ -223,3 +228,80 @@ def embed_texts(session, tokenizer, texts, batch_size):
         norm = np.linalg.norm(pooled, axis=1, keepdims=True)
         vectors[index] = pooled / np.where(norm == 0, 1e-12, norm)
     return vectors
+
+
+def embed_with_norm(session, tokenizer, texts, batch_size):
+    """(vectors, seconds, largest distance of a vector length from 1)."""
+    started = time.monotonic()
+    vectors = embed_texts(session, tokenizer, texts, batch_size)
+    seconds = time.monotonic() - started
+    error = float(np.abs(np.linalg.norm(vectors, axis=1) - 1.0).max())
+    return vectors, seconds, error
+
+
+# COMMAND ----------
+
+# DBTITLE 1,Gates and findings shared by the parts
+
+
+def gate_vector_norm(component, source, name, error, rid):
+    check(
+        component,
+        source,
+        name,
+        error < 1e-3,
+        detail=f"max_norm_error={error:.6f}",
+        metric_value=error,
+        rid=rid,
+    )
+
+
+def gate_written_rows(component, source, name, written, key_col, expected, rid):
+    """Gate: one row per key and every expected row written; returns the row count."""
+    from pyspark.sql import functions as F
+
+    total = written.count()
+    duplicates = written.groupBy(key_col).count().filter(F.col("count") > 1).count()
+    check(
+        component,
+        source,
+        name,
+        duplicates == 0 and total == expected and total > 0,
+        detail=f"duplicate_groups={duplicates} written={total} expected={expected}",
+        metric_value=duplicates,
+        rid=rid,
+    )
+    return total
+
+
+def gate_vector_rows(component, source, name, written, rid):
+    """Gate: every vector has the model size and no text is over the token limit."""
+    from pyspark.sql import functions as F
+
+    bad_rows = written.filter(
+        (F.size("vector") != DIMENSION) | (F.col("token_count") > MAX_TOKENS)
+    ).count()
+    check(
+        component,
+        source,
+        name,
+        bad_rows == 0,
+        detail=f"bad_rows={bad_rows}",
+        metric_value=bad_rows,
+        rid=rid,
+    )
+
+
+def inspect_and_export(written, table, key_col, extra, *, source, component, rid):
+    blocks = inspect_knowledge_table(
+        written,
+        table,
+        source=source,
+        component=component,
+        rid=rid,
+        key_cols=[key_col],
+        extra_checks=extra,
+    )
+    write_knowledge_findings(
+        source, f"{component.split('/')[-1]}__{table}", table, blocks
+    )

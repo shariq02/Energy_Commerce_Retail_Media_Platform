@@ -45,6 +45,8 @@ CHUNKS_STAGING_TABLE = f"{CATALOG}.{SCHEMA}.wikipedia_chunks_staging"
 # the lead of each article that Gold links to a gene, drug or disease, with its vector
 ENTITY_LEAD_TABLE = f"{CATALOG}.{SCHEMA}.wikipedia_entity_lead"
 ENTITY_LINK_TABLE = f"{CATALOG}.genomics_gold.entity_article_link"
+# the 16 numeric components of that vector (no vector column in Gold)
+ENTITY_COMPONENT_TABLE = f"{CATALOG}.genomics_gold.article_lead_component"
 MODEL_VOLUME = "models"
 # model.onnx, tokenizer.json and model_hashes.json of all-MiniLM-L6-v2, put there by
 # scripts/knowledge/wikipedia_model_upload.py from the local model folder.
