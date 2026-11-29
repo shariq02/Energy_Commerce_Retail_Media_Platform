@@ -10,6 +10,9 @@ requests==2.31.0
 httpx==0.28.1
 python-dateutil==2.9.0.post0
 python-dotenv==1.2.2
+# HTML tables of the download stages; the label-proxy tree check of the ML library
+beautifulsoup4==4.12.3
+scikit-learn==1.5.2
 
 # Databricks - pinned to what ACIP's dbt-databricks 1.8.0 requires
 databricks-sdk==0.17.0
