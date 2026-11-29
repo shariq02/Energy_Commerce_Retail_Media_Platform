@@ -91,7 +91,7 @@ def not_ready(name: str, corpus_dir: Path) -> str | None:
     if manifest["approval"]["status"] != "approved":
         return "the Wikipedia corpus is not approved"
     if not (corpus_dir / WIKIPEDIA_ID / wc.CHUNKS_NAME).is_file():
-        return "its chunks are not fetched yet (run notebook 05, then run_all)"
+        return "its chunks are not fetched yet (run notebook 02_wikipedia_embeddings, then run_all)"
     return None
 
 

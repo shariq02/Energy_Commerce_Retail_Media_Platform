@@ -169,8 +169,8 @@ jobs:
       - name: Run unit tests
         env:
           PYTHONPATH: ${{ github.workspace }}
-        # Marker-based selection across the whole tests/ tree (tests/schemas/,
-        # tests/layers/, tests/models/, tests/unit/) -- a test collects here
+        # Marker-based selection across the whole tests/ tree (tests/models/,
+        # tests/unit/ and tests/test_repository_rules.py) -- a test collects here
         # because it carries @pytest.mark.unit, not because of which
         # directory it lives in. No empty-suite tolerance: a real unit-test
         # suite exists now, so a zero-collected result is a real regression,

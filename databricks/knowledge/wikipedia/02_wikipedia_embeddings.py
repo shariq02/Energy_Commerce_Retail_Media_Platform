@@ -4,7 +4,7 @@
 # environment_version = "6"
 # ///
 # MAGIC %md
-# MAGIC # KNOWLEDGE GOLD -- WIKIPEDIA CHUNKS AND VECTORS
+# MAGIC # KNOWLEDGE -- WIKIPEDIA CHUNKS AND LEAD COMPONENTS
 # MAGIC
 # MAGIC **ECRMAP -- Ecosystem-Centric Real-World Multi-Domain Analytics Platform**
 # MAGIC
@@ -14,17 +14,18 @@
 # MAGIC
 # MAGIC **Purpose:** embed Wikipedia text with the all-MiniLM-L6-v2 ONNX model from the
 # MAGIC `models` volume. The model files must match `model_hashes.json`, written there by
-# MAGIC the upload command from the local model folder. `PARTS` names what to build.
-# MAGIC `chunks`: cut the sections of `knowledge.wikipedia_selected` into chunks of at
-# MAGIC most 256 tokens and embed each one; one row per chunk; the rows go to a staging
-# MAGIC table first and `knowledge.wikipedia_chunks` is replaced only after the gates pass
-# MAGIC (run on serverless GPU compute, after notebook 02). `entity_leads`: embed the first
-# MAGIC chunk of the lead of each article that `genomics_gold.entity_article_link` links to
-# MAGIC a gene, drug or disease (type check passed); the vectors go to
-# MAGIC `knowledge.wikipedia_entity_lead`, their first 16 principal components (the fit
-# MAGIC uses the vectors only, never a label) to `genomics_gold.article_lead_component` as
-# MAGIC numeric columns for ML (runs on CPU compute, after the Gold genomics entities).
-# MAGIC Writes its findings.
+# MAGIC `python -m scripts.knowledge.wikipedia_model_upload` from the local model folder.
+# MAGIC `PARTS` names what to build. `chunks`: cut the sections of
+# MAGIC `knowledge.wikipedia_selected` into chunks of at most 256 tokens and embed each
+# MAGIC one; one row per chunk; the rows go to a staging table first and
+# MAGIC `knowledge.wikipedia_chunks` is replaced only after the gates pass (run on
+# MAGIC serverless GPU compute, after notebook `01`). `entity_leads`: embed the first
+# MAGIC chunk of the lead of each article that `genomics_gold.entity_article_link` links
+# MAGIC to a gene, drug or disease (type check passed) and keep the first 16 principal
+# MAGIC components of these vectors as numeric columns for ML in
+# MAGIC `genomics_gold.article_lead_component` (the fit uses the vectors only, never a
+# MAGIC label; the vectors are not stored; runs on CPU compute, after the Gold genomics
+# MAGIC entities). Writes its findings.
 
 # COMMAND ----------
 
@@ -34,27 +35,17 @@
 # COMMAND ----------
 
 # DBTITLE 1,ONNX Runtime with its CUDA and cuDNN libraries (also runs on a CPU node), and the tokenizer
-# MAGIC %pip install onnxruntime-gpu[cuda,cudnn]==1.28.0 tokenizers==0.23.1
+# MAGIC %pip install onnxruntime-gpu[cuda,cudnn]==1.29.0 tokenizers==0.23.1
 
 # COMMAND ----------
 
-# DBTITLE 1,Text library
-# MAGIC %run ./_wikipedia_text
+# DBTITLE 1,Gold library (check, inspection, findings writer)
+# MAGIC %run ../../gold/_gold_common
 
 # COMMAND ----------
 
-# DBTITLE 1,Shared library
+# DBTITLE 1,Wikipedia library
 # MAGIC %run ./_wikipedia_common
-
-# COMMAND ----------
-
-# DBTITLE 1,Inspection library
-# MAGIC %run ./_wikipedia_inspect
-
-# COMMAND ----------
-
-# DBTITLE 1,Chunk and embedding library
-# MAGIC %run ./_wikipedia_chunks
 
 # COMMAND ----------
 
@@ -67,10 +58,11 @@ from pyspark.sql import functions as F
 
 # DBTITLE 1,Configuration
 SOURCE = FINDINGS_SOURCE
-COMPONENT = "knowledge/wikipedia/05_wikipedia_chunks_gold"
-RID = run_id()
-# what to build: "chunks" needs the GPU, "entity_leads" runs on CPU
-PARTS = ("chunks", "entity_leads")
+COMPONENT = "knowledge/wikipedia/02_wikipedia_embeddings"
+RID = knowledge_run_id()
+# what to build: "chunks" needs GPU compute (the table is built), "entity_leads" runs
+# on CPU; add "chunks" to rebuild the chunk table on a GPU node
+PARTS = ("entity_leads",)
 TABLE = "wikipedia_chunks"
 BATCH_SIZE = 256
 # Rows per write; keeps each upload of vectors small.
@@ -81,11 +73,8 @@ SCHEMA_DDL = (
     "section_index int, text string, token_count int, text_hash string, "
     "article_content_hash string, vector array<float>"
 )
-LEAD_TABLE = "wikipedia_entity_lead"
-COMPONENT_TABLE = "article_lead_component"
 COMPONENT_COUNT = 16
 COMPONENT_COLUMNS = [f"component_{i:02d}" for i in range(1, COMPONENT_COUNT + 1)]
-LEAD_DDL = "article_id bigint, token_count int, text_hash string, vector array<float>"
 COMPONENT_DDL = "article_id bigint, " + ", ".join(
     f"{name} double" for name in COMPONENT_COLUMNS
 )
@@ -199,7 +188,7 @@ if "chunks" in PARTS:
 if "chunks" in PARTS:
     written = spark.table(CHUNKS_STAGING_TABLE)
     total = gate_written_rows(
-        COMPONENT, SOURCE, "chunk_id_duplicates", written, "chunk_id", len(rows), RID
+        COMPONENT, SOURCE, "chunk_id_duplicates", written, ["chunk_id"], len(rows), RID
     )
     print(f"OK  chunks staged: {total}")
     gate_vector_rows(COMPONENT, SOURCE, "vector_size_and_token_limit", written, RID)
@@ -212,7 +201,7 @@ if "chunks" in PARTS:
 
 # COMMAND ----------
 
-# DBTITLE 1,Chunks -- write Gold, replace wikipedia_chunks in one step after the gates
+# DBTITLE 1,Chunks -- replace wikipedia_chunks in one step after the gates
 if "chunks" in PARTS:
     spark.sql(
         f"CREATE OR REPLACE TABLE {CHUNKS_TABLE} AS SELECT * FROM {CHUNKS_STAGING_TABLE}"
@@ -227,8 +216,8 @@ if "chunks" in PARTS:
 if "chunks" in PARTS:
     inspect_and_export(
         written,
-        TABLE,
-        "chunk_id",
+        CHUNKS_TABLE,
+        ["chunk_id"],
         {
             "articles_read": len(articles),
             "sections_read": sections_read,
@@ -245,7 +234,6 @@ if "chunks" in PARTS:
             "tokenizer_sha256": found["tokenizer_sha256"],
             "selection_terms_hash": selection_hashes[0],
         },
-        source=SOURCE,
         component=COMPONENT,
         rid=RID,
     )
@@ -277,17 +265,10 @@ if "entity_leads" in PARTS:
 
 # COMMAND ----------
 
-# DBTITLE 1,Entity leads -- write the vectors (knowledge) and the 16 components (Gold)
+# DBTITLE 1,Entity leads -- reduce to 16 components and write the Gold table
 if "entity_leads" in PARTS:
     scores, variance_share = reduce_components(lead_vectors, COMPONENT_COUNT)
     print(f"OK  {COMPONENT_COUNT} components hold {variance_share:.1%} of the variance")
-    lead_frame = spark.createDataFrame(
-        [
-            (article_id, counter(text), sha256_text(text), lead_vectors[index].tolist())
-            for index, (article_id, text) in enumerate(lead_rows)
-        ],
-        LEAD_DDL,
-    )
     component_frame = spark.createDataFrame(
         [
             (article_id, *[float(value) for value in scores[index]])
@@ -295,45 +276,21 @@ if "entity_leads" in PARTS:
         ],
         COMPONENT_DDL,
     )
-    link_name = ENTITY_LINK_TABLE.split(".")[-1]
-    for frame, target in (
-        (add_knowledge_provenance(lead_frame, link_name, RID), ENTITY_LEAD_TABLE),
-        (
-            add_knowledge_provenance(component_frame, link_name, RID),
-            ENTITY_COMPONENT_TABLE,
-        ),
-    ):
-        (
-            frame.write.mode("overwrite")
-            .option("overwriteSchema", "true")
-            .saveAsTable(target)
-        )
-        print(f"OK  table written: {target}")
+    component_frame = add_knowledge_provenance(
+        component_frame, ENTITY_LINK_TABLE.split(".")[-1], RID
+    )
+    component_written = write_table(component_frame, ENTITY_COMPONENT_TABLE)
 
 # COMMAND ----------
 
-# DBTITLE 1,Entity leads -- gates
+# DBTITLE 1,Entity leads -- gates, inspect and export findings
 if "entity_leads" in PARTS:
-    lead_written = spark.table(ENTITY_LEAD_TABLE)
-    gate_written_rows(
-        COMPONENT,
-        SOURCE,
-        "lead_article_id_duplicates",
-        lead_written,
-        "article_id",
-        len(lead_rows),
-        RID,
-    )
-    gate_vector_rows(
-        COMPONENT, SOURCE, "lead_vector_size_and_token_limit", lead_written, RID
-    )
-    component_written = spark.table(ENTITY_COMPONENT_TABLE)
     gate_written_rows(
         COMPONENT,
         SOURCE,
         "component_article_id_duplicates",
         component_written,
-        "article_id",
+        ["article_id"],
         len(lead_rows),
         RID,
     )
@@ -350,15 +307,10 @@ if "entity_leads" in PARTS:
         metric_value=component_bad_rows,
         rid=RID,
     )
-
-# COMMAND ----------
-
-# DBTITLE 1,Entity leads -- inspect and export findings
-if "entity_leads" in PARTS:
     inspect_and_export(
-        lead_written,
-        LEAD_TABLE,
-        "article_id",
+        component_written,
+        ENTITY_COMPONENT_TABLE,
+        ["article_id"],
         {
             "leads_read": len(leads),
             "lead_chunks_embedded": len(lead_rows),
@@ -366,20 +318,16 @@ if "entity_leads" in PARTS:
             "embed_seconds": round(lead_seconds),
             "execution_provider": provider,
             "max_norm_error": lead_norm_error,
+            "components": COMPONENT_COUNT,
             "component_variance_share": round(variance_share, 4),
             "model_onnx_sha256": found["model_onnx_sha256"],
             "tokenizer_sha256": found["tokenizer_sha256"],
         },
-        source=SOURCE,
         component=COMPONENT,
         rid=RID,
     )
-    inspect_and_export(
-        component_written,
-        COMPONENT_TABLE,
-        "article_id",
-        {"components": COMPONENT_COUNT},
-        source=SOURCE,
-        component=COMPONENT,
-        rid=RID,
-    )
+
+# COMMAND ----------
+
+# DBTITLE 1,Write the buffered audit rows
+flush_logs()

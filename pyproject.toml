@@ -38,14 +38,12 @@ dependencies = [
 dev = [
     "pytest>=8.0.0",
     "pytest-cov>=4.1.0",
-    "pytest-mock>=3.12.0",
-    "pytest-asyncio>=0.23.0",
     "ruff==0.16.2",
 ]
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["src*", "fastapi*", "ai*"]
+include = ["src*", "ai*"]
 
 [tool.ruff]
 exclude = ["data/", "docs/", ".terraform/"]
@@ -118,16 +116,12 @@ python_functions = "test_*"
 testpaths = ["tests"]
 minversion = "6.0"
 pythonpath = ["."]
-# --cov-fail-under is temporarily 0 -- no unit tests exist yet. Restore
-# to 75 once real unit tests are added under tests/unit/.
+# The coverage report covers src and never fails the run (--cov-fail-under=0).
 addopts = [
     "--verbose",
     "--strict-markers",
     "-p", "no:cacheprovider",
     "--cov=src",
-    "--cov=fastapi",
-    "--cov=ai",
-    "--cov=scripts/knowledge",
     "--cov-report=term-missing",
     "--cov-report=html",
     "--cov-report=xml",
@@ -135,17 +129,8 @@ addopts = [
 ]
 markers = [
     "unit: Unit tests (deselect with '-m \"not unit\"')",
-    "integration: Integration tests (deselect with '-m \"not integration\"')",
-    "slow: Slow tests (deselect with '-m \"not slow\"')",
-    "databricks: Databricks processing tests",
-    "bigquery: BigQuery acquisition tests",
-    "api: FastAPI endpoint tests",
-    "ai: AI agent, tool, and RAG evaluation tests",
+    "ai: Tests of the Wikipedia notebook library",
     "schema: Schema validation tests",
-    "data_quality: Data quality tests",
-    "data_flow: Data flow tests",
-    "regression: Regression tests",
-    "performance: Performance tests",
 ]
 log_cli = true
 log_cli_level = "INFO"

@@ -63,26 +63,6 @@ def _exec_notebook(path: Path, namespace: dict) -> dict:
     return namespace
 
 
-def load_wikipedia_text() -> dict:
-    """`databricks/knowledge/wikipedia/_wikipedia_text.py` alone: re, yaml and the
-    standard library only, no Spark names."""
-    namespace: dict = {"__name__": "_wikipedia_text_under_test"}
-    return _exec_notebook(
-        REPO_ROOT / "databricks" / "knowledge" / "wikipedia" / "_wikipedia_text.py",
-        namespace,
-    )
-
-
-def load_wikipedia_chunks() -> dict:
-    """`databricks/knowledge/wikipedia/_wikipedia_chunks.py` alone: numpy and the
-    standard library at import; the model libraries load inside functions."""
-    namespace: dict = {"__name__": "_wikipedia_chunks_under_test"}
-    return _exec_notebook(
-        REPO_ROOT / "databricks" / "knowledge" / "wikipedia" / "_wikipedia_chunks.py",
-        namespace,
-    )
-
-
 def _stub_matplotlib() -> None:
     try:
         import matplotlib.pyplot
@@ -133,6 +113,18 @@ def load_gold_common() -> dict:
     namespace = load_silver_common()
     return _exec_notebook(
         REPO_ROOT / "databricks" / "gold" / "_gold_common.py", namespace
+    )
+
+
+def load_wikipedia_library() -> dict:
+    """The Silver and Gold shared libraries, then
+    `databricks/knowledge/wikipedia/_wikipedia_common.py` -- the `%run` chain of the
+    Wikipedia notebooks (pure functions only; the model libraries load inside
+    functions)."""
+    namespace = load_gold_common()
+    return _exec_notebook(
+        REPO_ROOT / "databricks" / "knowledge" / "wikipedia" / "_wikipedia_common.py",
+        namespace,
     )
 
 

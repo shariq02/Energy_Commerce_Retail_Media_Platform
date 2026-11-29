@@ -1477,6 +1477,7 @@ def inspect_table(
     df_before: DataFrame | None = None,
     extra_checks: dict | None = None,
     full_name: str | None = None,
+    skip_distinct: frozenset | None = None,
 ) -> list:
     """Run the common post-Silver checks on `df_after` and RETURN the findings
     as `blocks` ready for `write_silver_findings()` -- does not write anything
@@ -1491,6 +1492,8 @@ def inspect_table(
     caller already computed -- passed through as `transformation_specific`
     rows, never invented by this function.
     `full_name` -- the table's full name when it is not a Silver table (Gold).
+    `skip_distinct` -- more column names without a distinct count (free text,
+    vectors) than `HIGH_CARDINALITY_SKIP`.
     """
     ts = now_utc()
     rows: list[tuple] = []
@@ -1525,7 +1528,8 @@ def inspect_table(
     add("schema", "column_count", "count", float(len(cols)), None, "INFO", "INFO")
 
     # One aggregation pass: rows, nulls, cardinality, numeric behaviour, flags
-    card_cols = [c for c in cols if c not in HIGH_CARDINALITY_SKIP]
+    skipped = HIGH_CARDINALITY_SKIP | (skip_distinct or frozenset())
+    card_cols = [c for c in cols if c not in skipped]
     numeric_types = {"double", "float", "int", "bigint", "smallint", "decimal"}
     numeric_cols = [c for c in cols if dtypes.get(c) in numeric_types]
     flag_cols = [c for c in cols if _FLAG_COL_PATTERN.search(c)]

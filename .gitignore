@@ -110,7 +110,6 @@ src/schemas/profiling/figures/
 
 # Local developer utilities (not part of the pipeline)
 scripts/utilities/lint.py
-scripts/utilities/check_curated_retrieval.py
 scripts/utilities/check_service_principal.py
 scripts/utilities/make_tool_tokens.py
 scripts/utilities/run_acquisition.py

@@ -10,7 +10,7 @@ JSON Lines files in ai/knowledge_corpus/wikipedia/shards/, the edges to edges.js
 beside them, the chunks with their vectors to chunks.parquet. --part chooses
 articles, edges or chunks (default all three); each part replaces its own files
 only, and new articles remove an old chunk file, whose chunks would not match
-them. The chunks part is skipped while notebook 05 has not made its table yet. It
+them. The chunks part is skipped while notebook 02_wikipedia_embeddings has not made its table yet. It
 checks first that the tables were built with the local selection terms, prints the plan and asks before writing (y or yes); --apply writes without
 asking, --dry-run never writes. Settings come from .env: DATABRICKS_HOST,
 DATABRICKS_TOKEN_SQL and DATABRICKS_HTTP_PATH (the HTTP path of a SQL warehouse).
@@ -267,7 +267,7 @@ def main(argv: list[str] | None = None, connect=None) -> int:
                 cursor.execute(CHUNK_TABLE_QUERY)
                 if not cursor.fetchall():
                     print(
-                        f"{CHUNKS_TABLE} does not exist yet: run notebook 05 first; "
+                        f"{CHUNKS_TABLE} does not exist yet: run notebook 02_wikipedia_embeddings first; "
                         "the chunks part is skipped."
                     )
                     parts = [part for part in parts if part != "chunks"]

@@ -38,6 +38,7 @@ from pyspark.sql import functions as F
 # DBTITLE 1,Configuration constants
 GOLD_STAGE = "gold"
 ANALYTICS_STAGE = "analytics"
+KNOWLEDGE_STAGE = "knowledge"
 SHARED_CONFORMED_SCHEMA = "shared_conformed"
 GENOMICS_GOLD_SCHEMA = "genomics_gold"
 ANALYTICS_SCHEMAS = {
@@ -67,8 +68,11 @@ def gold_schema_for(source: str) -> str:
 
 
 def stage_of(rid: str) -> str:
-    """`analytics` for an analytics run id, else `gold`."""
-    return ANALYTICS_STAGE if rid.startswith(f"{ANALYTICS_STAGE}-") else GOLD_STAGE
+    """`analytics` or `knowledge` for a run id of that stage, else `gold`."""
+    for stage in (ANALYTICS_STAGE, KNOWLEDGE_STAGE):
+        if rid.startswith(f"{stage}-"):
+            return stage
+    return GOLD_STAGE
 
 
 def gold_run_id() -> str:

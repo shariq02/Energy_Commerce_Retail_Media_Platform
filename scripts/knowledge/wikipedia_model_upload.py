@@ -1,4 +1,4 @@
-"""Upload the embedding model files to the Databricks volume for notebook 05.
+"""Upload the embedding model files to the Databricks volume for notebook 02_wikipedia_embeddings.
 
 ECRMAP -- Ecosystem-Centric Real-World Multi-Domain Analytics Platform
 Author: Sharique Mohammad
