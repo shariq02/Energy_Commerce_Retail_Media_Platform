@@ -232,9 +232,9 @@ def target_schema_for(silver_table: str, *, source: str | None = None) -> str:
     print(
         f"NEW TABLE  {silver_table} has no field_class_registry entry -- "
         f"defaulting to {schema} (ecosystem default for source={source!r}); "
-        "this write is NOT blocked, but read_silver() has no such fallback -- "
-        "declare it in the field-class generator and re-run 00_silver_setup "
-        "before any other notebook reads this table."
+        "this write is NOT blocked, but read_silver() falls back only for "
+        "semantic structures -- declare it in the field-class generator and "
+        "re-run 00_silver_setup before any other notebook reads this table."
     )
     return schema
 
@@ -1083,7 +1083,22 @@ def decode_via_labeled_map(
 
 
 def read_silver(table: str) -> DataFrame:
-    return spark.table(f"{CATALOG}.{target_schema_for(table)}.{table}")
+    """Read a Silver table through the field-class registry. A semantic table
+    (declared in SEMANTIC_STRUCTURES, loaded by `%run` of
+    _energy_commerce_common) that the registry does not list yet falls back to
+    semantic_target_schema(); run 00_silver_setup to register it."""
+    try:
+        schema = target_schema_for(table)
+    except RuntimeError:
+        structures = globals().get("SEMANTIC_STRUCTURES")
+        if not structures or table not in structures:
+            raise
+        schema = globals()["semantic_target_schema"](table)
+        print(
+            f"NOT REGISTERED  {table} is not in {FIELD_CLASS_TABLE} -- reading "
+            f"{schema} (semantic structure); re-run 00_silver_setup"
+        )
+    return spark.table(f"{CATALOG}.{schema}.{table}")
 
 
 def attach_ags_prefix(df: DataFrame, ags_source_col: str) -> DataFrame:

@@ -374,7 +374,9 @@ link_names = None
 for _type, _table, _key, _column, _method in LINK_NAMES:
     # the drug and disease profiles are built above; the gene profile is read from Gold
     _profile = (
-        TABLES[_table][0] if _table in TABLES else read_gold(_table, source=SOURCE)
+        TABLES[_table][0]
+        if _table in TABLES
+        else read_gold(_table, source=SOURCE, schema=GENOMICS_GOLD_SCHEMA)
     )
     _part = (
         _profile.select(
