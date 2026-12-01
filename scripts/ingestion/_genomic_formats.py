@@ -51,7 +51,9 @@ def open_text(path: Path):
     return open(path, encoding="utf-8", errors="replace")
 
 
-def _read_csv(source, sep: str, names: list[str], usecols, **options):
+def _read_csv(
+    source, sep: str, names: list[str], usecols, quoting=csv.QUOTE_NONE, **options
+):
     return pd.read_csv(
         source,
         sep=sep,
@@ -62,13 +64,13 @@ def _read_csv(source, sep: str, names: list[str], usecols, **options):
         dtype=str,
         keep_default_na=False,
         na_values=[""],
-        quoting=csv.QUOTE_NONE,
+        quoting=quoting,
         **options,
     )
 
 
 def _header(line: str, sep: str) -> list[str]:
-    names = [name.strip() for name in line.rstrip("\r\n").lstrip("#").split(sep)]
+    names = [name.strip() for name in line.rstrip("\r\n").lstrip("﻿#").split(sep)]
     while names and not names[-1]:
         names.pop()
     return names
@@ -100,8 +102,10 @@ def read_table(
     names: list[str] | None = None,
     usecols=None,
     chunksize: int = BATCH_ROWS,
+    quoted: bool = False,
 ) -> Iterator[pd.DataFrame]:
-    """Yield batches of a delimited file."""
+    """Yield batches of a delimited file. `quoted`: a field in double quotes may
+    hold the separator, a line break or a doubled quote (the quotes are removed)."""
     start, columns = _data_start(path, sep, skip_lines, names)
     with open_text(path) as f:
         yield from _read_csv(
@@ -109,6 +113,7 @@ def read_table(
             sep,
             columns,
             usecols if usecols is not None else range(len(columns)),
+            quoting=csv.QUOTE_MINIMAL if quoted else csv.QUOTE_NONE,
             skiprows=start,
             chunksize=chunksize,
         )
@@ -197,6 +202,7 @@ def read_uniprot(
     scanned = 0
     entry: dict = {}
     entry_features: list[dict] = []
+    sequence_lines: list[str] = []
     with open_text(path) as f:
         for line in f:
             code, body = line[:2], line[5:].rstrip("\n")
@@ -204,6 +210,9 @@ def read_uniprot(
                 parts = body.split()
                 entry = {"entry_name": parts[0], "sequence_length": parts[-2]}
                 entry_features = []
+                sequence_lines = []
+            elif code == "  ":
+                sequence_lines.append(body.replace(" ", ""))
             elif code == "AC" and "accession" not in entry:
                 entry["accession"] = body.split(";")[0].strip()
             elif code == "DE" and "protein_name" not in entry:
@@ -233,6 +242,7 @@ def read_uniprot(
             elif code == "//":
                 scanned += 1
                 if entry.get("tax_id") == tax_id:
+                    entry["sequence"] = "".join(sequence_lines)
                     entries.append(entry)
                     features.extend(
                         {"accession": entry["accession"], **feature}

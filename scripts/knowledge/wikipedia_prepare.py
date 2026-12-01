@@ -6,7 +6,7 @@ Date: October 2026
 
 Loads the selection terms and builds, hashes, checks and writes the article units
 that the local commands handle. The text cleaning and splitting run in the
-Databricks notebook library `_wikipedia_text`. Library only.
+Databricks notebook library `_wikipedia_common`. Library only.
 """
 
 from __future__ import annotations
@@ -50,7 +50,7 @@ class Terms:
 
 
 def load_terms(path: Path) -> Terms:
-    # The notebook library _wikipedia_text has the same function; both hash the
+    # The notebook library _wikipedia_common has the same function; both hash the
     # file with line endings normalised, so the two hashes agree.
     raw = path.read_bytes().replace(b"\r\n", b"\n")
     data = yaml.safe_load(raw.decode("utf-8")) or {}

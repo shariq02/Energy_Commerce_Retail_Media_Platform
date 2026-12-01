@@ -56,13 +56,70 @@ mappings:
   - source_system: honda_iot
     ecosystem: energy
     first_mapped: "2026-08-30"
+  - source_system: energy_charts
+    ecosystem: energy
+    first_mapped: "2026-11-11"
+  - source_system: era5
+    ecosystem: energy
+    first_mapped: "2026-11-26"
+  - source_system: entsoe_observatory
+    ecosystem: energy
+    first_mapped: "2026-11-26"
   - source_system: rees46
     ecosystem: commerce
     first_mapped: "2026-08-30 (energy; re-mapped to commerce 2026-09-15)"
   - source_system: ga4
     ecosystem: commerce
     first_mapped: "2026-09-15"
+  - source_system: eurostat
+    ecosystem: commerce
+    first_mapped: "2026-11-23"
+  - source_system: vg250
+    ecosystem: energy
+    first_mapped: "2026-11-25"
   # genomics: one entry per source folder of genomics_bronze
+  - source_system: genome_sequence
+    ecosystem: genomics
+    first_mapped: "2026-11-24"
+  - source_system: blosum62
+    ecosystem: genomics
+    first_mapped: "2026-11-24"
+  - source_system: aact
+    ecosystem: genomics
+    first_mapped: "2026-11-11"
+  - source_system: acmg
+    ecosystem: genomics
+    first_mapped: "2026-11-11"
+  - source_system: alphafold
+    ecosystem: genomics
+    first_mapped: "2026-11-11"
+  - source_system: collectri
+    ecosystem: genomics
+    first_mapped: "2026-11-11"
+  - source_system: ddinter
+    ecosystem: genomics
+    first_mapped: "2026-11-11"
+  - source_system: depmap
+    ecosystem: genomics
+    first_mapped: "2026-11-11"
+  - source_system: ensembl_compara
+    ecosystem: genomics
+    first_mapped: "2026-11-11"
+  - source_system: gnomad_constraint
+    ecosystem: genomics
+    first_mapped: "2026-11-23"
+  - source_system: gnomad_mtdna
+    ecosystem: genomics
+    first_mapped: "2026-11-11"
+  - source_system: iedb
+    ecosystem: genomics
+    first_mapped: "2026-11-11"
+  - source_system: thousand_genomes
+    ecosystem: genomics
+    first_mapped: "2026-11-11"
+  - source_system: gene_ages
+    ecosystem: genomics
+    first_mapped: "2026-11-12"
   - source_system: alphamissense
     ecosystem: genomics
     first_mapped: "2026-11-05"
@@ -176,10 +233,10 @@ mappings:
 historical_out_of_scope:
   - source_system: ipinyou
     formerly: energy
-    note: "Bronze table (bronze.ipinyou_*) deleted via databricks/utility/01_historical_uc_cleanup.py; historical contract/mapping under archive/historical/"
+    note: "Bronze table (bronze.ipinyou_*) deleted; historical contract/mapping under archive/historical/"
   - source_system: criteo_attribution
     formerly: energy
-    note: "Bronze table (bronze.criteo_attribution_events) deleted via databricks/utility/01_historical_uc_cleanup.py; historical contract/mapping under archive/historical/"
+    note: "Bronze table (bronze.criteo_attribution_events) deleted; historical contract/mapping under archive/historical/"
   - source_system: kddcup2012_track2
     formerly: energy
-    note: "Bronze table (bronze.kddcup2012_click_prediction) deleted via databricks/utility/01_historical_uc_cleanup.py; historical contract/mapping under archive/historical/"
+    note: "Bronze table (bronze.kddcup2012_click_prediction) deleted; historical contract/mapping under archive/historical/"

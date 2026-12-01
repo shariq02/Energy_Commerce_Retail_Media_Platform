@@ -1,7 +1,7 @@
 # Databricks notebook source
 # /// script
 # [tool.databricks.environment]
-# environment_version = "5"
+# environment_version = "6"
 # ///
 # MAGIC %md
 # MAGIC # SILVER -- SHARED PLUMBING (GENOMICS)
@@ -14,28 +14,11 @@
 # MAGIC
 # MAGIC **Purpose:** every id, name, claim and interval of every genomics entity: the base
 # MAGIC of all other tables.
-# MAGIC
-# MAGIC **Run:** `TABLES` lists the tables to build (default `all`); the others are skipped.
-
-# COMMAND ----------
-
-# DBTITLE 1,Shared library
-# MAGIC %run ../_silver_common
-
-# COMMAND ----------
-
-# DBTITLE 1,Inspection library
-# MAGIC %run ../_silver_inspect
 
 # COMMAND ----------
 
 # DBTITLE 1,Genomics library
 # MAGIC %run ../_genomics_common
-
-# COMMAND ----------
-
-# DBTITLE 1,Entity helpers
-# MAGIC %run ../_genomics_entities
 
 # COMMAND ----------
 
@@ -48,20 +31,6 @@ COMPONENT = "silver/genomics/01_shared_plumbing"
 RID = run_id()
 FINDINGS = "genomics"
 RULES = load_genomics_rules()
-AVAILABLE = ["entity_id_crosswalk", "entity_name", "entity_claim", "entity_coordinate"]
-dbutils.widgets.text("TABLES", "all")
-SELECTED = {
-    name.strip() for name in dbutils.widgets.get("TABLES").split(",") if name.strip()
-}
-UNKNOWN = SELECTED - {"all", *AVAILABLE}
-if UNKNOWN:
-    message = f"unknown table(s) in TABLES: {sorted(UNKNOWN)}"
-    raise ValueError(message)
-
-
-def selected(table):
-    return "all" in SELECTED or table in SELECTED
-
 
 # COMMAND ----------
 
@@ -78,6 +47,7 @@ OT_MOLECULE = "opentargets.drug_molecule"
 TAHOE_GENE = "tahoe.gene_metadata"
 TAHOE_DRUG = "tahoe.drug_metadata"
 TAHOE_CELL = "tahoe.cell_line_metadata"
+DEPMAP_MODELS = "depmap.models"
 UNIPROT = "uniprot.entries"
 CHEMBL = "chembl.compounds"
 CHEMBL_MAP = "chembl.uniprot_mapping"
@@ -93,14 +63,6 @@ GTEX = "gtex.gene_median_tpm"
 # COMMAND ----------
 
 # DBTITLE 1,Helpers
-
-
-def _bronze(table):
-    return read_genomics_bronze(table)
-
-
-def _union(frames):
-    return _reduce(lambda left, right: left.unionByName(right), frames)
 
 
 def _gencode(feature):
@@ -215,74 +177,94 @@ def gene_crosswalk(rules):
         )
     )
 
-    gencode = (
-        _gencode("gene")
-        .withColumn("ensembl_clean", ensembl_unversioned_expr(F.col("gene_id")))
-        .withColumn("hgnc_clean", hgnc_expr(_attribute("hgnc_id")))
-    )
-    gencode = resolve_gene_key(
-        gencode, id_map, ensembl=F.col("ensembl_clean"), hgnc=F.col("hgnc_clean")
-    )
-    gencode_rows = _id_rows(
-        gencode,
-        entity_type="gene",
-        rules=rules,
-        dataset=GENCODE,
-        key="gene_key",
-        method=F.col("key_method"),
-        specs=[
-            ("ensembl", "ensembl_clean", "gene_id"),
-            ("hgnc", "hgnc_clean", "attributes"),
-        ],
-    )
+    def other_sources(id_map):
+        """(GENCODE, Open Targets, Tahoe) crosswalk rows, the genes resolved
+        through `id_map`."""
+        gencode = (
+            _gencode("gene")
+            .withColumn("ensembl_clean", ensembl_unversioned_expr(F.col("gene_id")))
+            .withColumn("hgnc_clean", hgnc_expr(_attribute("hgnc_id")))
+        )
+        gencode = resolve_gene_key(
+            gencode, id_map, ensembl=F.col("ensembl_clean"), hgnc=F.col("hgnc_clean")
+        )
+        gencode_rows = _id_rows(
+            gencode,
+            entity_type="gene",
+            rules=rules,
+            dataset=GENCODE,
+            key="gene_key",
+            method=F.col("key_method"),
+            specs=[
+                ("ensembl", "ensembl_clean", "gene_id"),
+                ("hgnc", "hgnc_clean", "attributes"),
+            ],
+        )
 
-    opentargets = _bronze("opentargets_target").withColumn(
-        "xrefs", F.from_json("dbXrefs", "array<struct<id:string,source:string>>")
-    )
-    hgnc_item = F.try_element_at(
-        F.filter("xrefs", lambda item: item["source"] == "HGNC"), F.lit(1)
-    )
-    opentargets = opentargets.withColumn("hgnc_clean", hgnc_expr(hgnc_item["id"]))
-    opentargets = resolve_gene_key(
-        opentargets,
-        id_map,
-        ensembl=clean_placeholders("id", rules, f"{OPENTARGETS}.id"),
-        hgnc=F.col("hgnc_clean"),
-    )
-    pairs = opentargets.select(
-        F.col("gene_key").alias("entity_key"),
-        F.explode("xrefs").alias("item"),
-        F.col("key_method").alias("method"),
-    ).select(
-        "entity_key",
-        F.col("item.source").alias("label"),
-        F.col("item.id").alias("value"),
-        "method",
-    )
-    opentargets_rows = _id_rows(
-        opentargets,
-        entity_type="gene",
-        rules=rules,
-        dataset=OPENTARGETS,
-        key="gene_key",
-        method=F.col("key_method"),
-        specs=[("ensembl", "id", "id")],
-    ).unionByName(crosswalk_frame(pairs, dataset=OPENTARGETS, field="dbXrefs", **gene))
+        opentargets = _bronze("opentargets_target").withColumn(
+            "xrefs", F.from_json("dbXrefs", "array<struct<id:string,source:string>>")
+        )
+        hgnc_item = F.try_element_at(
+            F.filter("xrefs", lambda item: item["source"] == "HGNC"), F.lit(1)
+        )
+        opentargets = opentargets.withColumn("hgnc_clean", hgnc_expr(hgnc_item["id"]))
+        opentargets = resolve_gene_key(
+            opentargets,
+            id_map,
+            ensembl=clean_placeholders("id", rules, f"{OPENTARGETS}.id"),
+            hgnc=F.col("hgnc_clean"),
+        )
+        pairs = opentargets.select(
+            F.col("gene_key").alias("entity_key"),
+            F.explode("xrefs").alias("item"),
+            F.col("key_method").alias("method"),
+        ).select(
+            "entity_key",
+            F.col("item.source").alias("label"),
+            F.col("item.id").alias("value"),
+            "method",
+        )
+        opentargets_rows = _id_rows(
+            opentargets,
+            entity_type="gene",
+            rules=rules,
+            dataset=OPENTARGETS,
+            key="gene_key",
+            method=F.col("key_method"),
+            specs=[("ensembl", "id", "id")],
+        ).unionByName(
+            crosswalk_frame(pairs, dataset=OPENTARGETS, field="dbXrefs", **gene)
+        )
 
-    tahoe = resolve_gene_key(
-        _bronze("tahoe_gene_metadata"),
-        id_map,
-        ensembl=clean_placeholders("ensembl_id", rules, f"{TAHOE_GENE}.ensembl_id"),
+        tahoe = resolve_gene_key(
+            _bronze("tahoe_gene_metadata"),
+            id_map,
+            ensembl=clean_placeholders("ensembl_id", rules, f"{TAHOE_GENE}.ensembl_id"),
+        )
+        tahoe_rows = _id_rows(
+            tahoe,
+            entity_type="gene",
+            rules=rules,
+            dataset=TAHOE_GENE,
+            key="gene_key",
+            method=F.col("key_method"),
+            specs=[
+                ("ensembl", "ensembl_id", "ensembl_id"),
+                ("tahoe_token", "token_id", "token_id"),
+            ],
+        )
+        return gencode_rows, opentargets_rows, tahoe_rows
+
+    # NCBI lists no Ensembl id for many genes (pseudogenes, lncRNAs), so a source
+    # without an HGNC id (Tahoe) would give such a gene its own Ensembl key beside
+    # the NCBI key. A second pass resolves the sources again with the Ensembl and
+    # HGNC ids that the first pass tied to one NCBI gene.
+    first = other_sources(id_map)
+    tied = _union([ncbi, pharmgkb_rows, first[0], first[1]]).filter(
+        ~F.col("match_method").isin("own_ensembl_id", "own_source_id")
     )
-    tahoe_rows = _id_rows(
-        tahoe,
-        entity_type="gene",
-        rules=rules,
-        dataset=TAHOE_GENE,
-        key="gene_key",
-        method=F.col("key_method"),
-        specs=[("ensembl", "ensembl_id", "ensembl_id")],
-    )
+    wide_map = unique_id_map(finish_crosswalk(tied), ["ensembl", "hgnc"])
+    gencode_rows, opentargets_rows, tahoe_rows = other_sources(wide_map)
     return _union([ncbi, pharmgkb_rows, gencode_rows, opentargets_rows, tahoe_rows])
 
 
@@ -358,6 +340,7 @@ def transcript_crosswalk(rules):
                     "RNA_nucleotide_accession_version",
                     "RNA_nucleotide_accession_version",
                 ),
+                ("genbank_gi", "RNA_nucleotide_gi", "RNA_nucleotide_gi"),
             ],
             **tx,
         )
@@ -502,7 +485,17 @@ def protein_crosswalk(rules):
             **protein,
         )
     )
-    g2r = _gene2refseq(rules).select("np", "protein_accession_version").distinct()
+    g2r = (
+        _gene2refseq(rules)
+        .select(
+            "np",
+            "protein_accession_version",
+            "protein_gi",
+            "mature_peptide_accession_version",
+            "mature_peptide_gi",
+        )
+        .distinct()
+    )
     return rows.unionByName(
         _id_rows(
             g2r,
@@ -515,6 +508,13 @@ def protein_crosswalk(rules):
                     "protein_accession_version",
                     "protein_accession_version",
                 ),
+                ("genbank_gi", "protein_gi", "protein_gi"),
+                (
+                    "refseq_mature_peptide",
+                    "mature_peptide_accession_version",
+                    "mature_peptide_accession_version",
+                ),
+                ("genbank_gi_mature_peptide", "mature_peptide_gi", "mature_peptide_gi"),
             ],
             **protein,
         )
@@ -556,6 +556,21 @@ def disease_crosswalk(rules):
     )
     rows = rows.unionByName(
         crosswalk_frame(codes, dataset=MEDGEN, field="CODE", **disease)
+    )
+    # the atom and the source atom, concept and descriptor ids of every MedGen row
+    rows = rows.unionByName(
+        _id_rows(
+            medgen,
+            dataset=MEDGEN,
+            key="CUI",
+            specs=[
+                ("medgen_atom", "AUI", "AUI"),
+                ("source_atom", "SAUI", "SAUI"),
+                ("source_concept", "SCUI", "SCUI"),
+                ("source_descriptor", "SDUI", "SDUI"),
+            ],
+            **disease,
+        )
     )
     id_map = unique_id_map(finish_crosswalk(rows))
 
@@ -615,15 +630,34 @@ def disease_crosswalk(rules):
             )
         )
     )
-    opentargets = _id_rows(
-        keyed,
-        dataset=OT_DISEASE,
-        key="disease_key",
-        method=how,
-        specs=[("opentargets_disease", "id", "id")],
-        **disease,
-    ).unionByName(
-        crosswalk_frame(pairs, dataset=OT_DISEASE, field="id_and_dbXRefs", **disease)
+    obsolete = keyed.select(
+        F.col("disease_key").alias("entity_key"),
+        F.explode(F.from_json("obsoleteXRefs", "array<string>")).alias("item"),
+    ).select(
+        "entity_key",
+        F.regexp_extract("item", r"^([^:]+):", 1).alias("label"),
+        F.regexp_extract("item", r"^[^:]+:(.*)$", 1).alias("value"),
+        F.lit("obsolete_cross_reference").alias("method"),
+    )
+    opentargets = (
+        _id_rows(
+            keyed,
+            dataset=OT_DISEASE,
+            key="disease_key",
+            method=how,
+            specs=[("opentargets_disease", "id", "id")],
+            **disease,
+        )
+        .unionByName(
+            crosswalk_frame(
+                pairs, dataset=OT_DISEASE, field="id_and_dbXRefs", **disease
+            )
+        )
+        .unionByName(
+            crosswalk_frame(
+                obsolete, dataset=OT_DISEASE, field="obsoleteXRefs", **disease
+            )
+        )
     )
     return rows.unionByName(opentargets)
 
@@ -683,23 +717,34 @@ def regulatory_crosswalk(rules):
 
 
 def cell_line_crosswalk(rules):
-    return _id_rows(
-        _bronze("tahoe_cell_line_metadata"),
-        entity_type="cell_line",
-        rules=rules,
-        dataset=TAHOE_CELL,
-        key="Cell_ID_DepMap",
-        specs=[
-            ("depmap", "Cell_ID_DepMap", "Cell_ID_DepMap"),
-            ("cellosaur", "Cell_ID_Cellosaur", "Cell_ID_Cellosaur"),
-        ],
-    )
-
-
-def genetic_test(rules=None):
-    """GTR rows with `test_key` (the accession without its version)."""
-    return _bronze("gtr_test_condition_gene").withColumn(
-        "test_key", F.regexp_replace(F.trim(F.col("accession_version")), r"\.\d+$", "")
+    """Tahoe cell lines and DepMap models; both are keyed by the DepMap model id."""
+    return _union(
+        [
+            _id_rows(
+                _bronze("tahoe_cell_line_metadata"),
+                entity_type="cell_line",
+                rules=rules,
+                dataset=TAHOE_CELL,
+                key="Cell_ID_DepMap",
+                specs=[
+                    ("depmap", "Cell_ID_DepMap", "Cell_ID_DepMap"),
+                    ("cellosaur", "Cell_ID_Cellosaur", "Cell_ID_Cellosaur"),
+                ],
+            ),
+            _id_rows(
+                _bronze("depmap_models"),
+                entity_type="cell_line",
+                rules=rules,
+                dataset=DEPMAP_MODELS,
+                key="ModelID",
+                specs=[
+                    ("depmap", "ModelID", "ModelID"),
+                    ("cellosaur", "RRID", "RRID"),
+                    ("sanger_model", "SangerModelID", "SangerModelID"),
+                    ("cosmic", "COSMICID", "COSMICID"),
+                ],
+            ),
+        ]
     )
 
 
@@ -884,6 +929,7 @@ def crosswalk_all(rules):
             cell_line_crosswalk(rules),
             test_crosswalk(rules),
             drug_crosswalk(rules),
+            variant_crosswalk(rules),
         ]
     )
 
@@ -1161,6 +1207,17 @@ def names_all(rules, xwalk):
             **keyed,
         ),
         names_frame(
+            _bronze("depmap_models").withColumn("entity_key", F.col("ModelID")),
+            dataset=DEPMAP_MODELS,
+            specs=[
+                ("CellLineName", "name", "text"),
+                ("StrippedCellLineName", "stripped_name", "text"),
+                ("CCLEName", "ccle_name", "text"),
+            ],
+            entity_type="cell_line",
+            **keyed,
+        ),
+        names_frame(
             _bronze("hpo_terms").withColumn("entity_key", curie_expr("id")),
             dataset=HPO,
             specs=[("label", "name", "text")],
@@ -1186,6 +1243,8 @@ def names_all(rules, xwalk):
             entity_type="tissue",
             **keyed,
         ),
+        # ClinVar HGVS names, gnomAD ids, PharmGKB names and synonyms of variants
+        variant_names(rules, variant_id_map(xwalk)),
     ]
     return _union(parts)
 
@@ -1242,6 +1301,7 @@ def gene_claims(rules, xwalk):
                     ("map_location", "map_location"),
                     ("nomenclature_status", "Nomenclature_status"),
                     ("modification_date", "Modification_date"),
+                    ("feature_type", "Feature_type"),
                 ],
                 source_dataset=NCBI,
                 **base,
@@ -1446,6 +1506,7 @@ def protein_claims(rules, xwalk):
                 fields=[
                     ("name", "protein_name"),
                     ("length", "sequence_length"),
+                    ("amino_acid_sequence", "sequence"),
                     ("gene_symbol", "gene_name"),
                     ("entry_name", "entry_name"),
                     ("tax_id", "tax_id"),
@@ -1570,6 +1631,7 @@ def drug_claims(rules, xwalk):
                     ("type", "Type"),
                     ("smiles", "SMILES"),
                     ("inchi", "InChI"),
+                    ("external_vocabulary", "External_Vocabulary"),
                     *facts,
                 ],
                 source_dataset=PHARMGKB_DRUGS,
@@ -1596,6 +1658,7 @@ def drug_claims(rules, xwalk):
                     ("description", "description"),
                     ("parent_chembl_id", "parentId"),
                     ("child_chembl_ids", "childChemblIds"),
+                    ("molfile", "molblock"),
                 ],
                 source_dataset=OT_MOLECULE,
                 **base,
@@ -1681,7 +1744,7 @@ def small_claims(rules):
 def coordinate_all(rules, xwalk):
     gene_x = xwalk.filter(F.col("entity_type") == "gene")
 
-    def number(column, dataset):
+    def text(column, dataset):
         return clean_placeholders(column, rules, f"{dataset}.{column}")
 
     def strand(column):
@@ -1699,14 +1762,14 @@ def coordinate_all(rules, xwalk):
     gene2refseq = (
         _human(_bronze("ncbi_gene_gene2refseq"))
         .withColumn("assembly_label", assembly_expr("assembly", rules))
-        .withColumn("contig_name", number("genomic_nucleotide_accession_version", G2R))
+        .withColumn("contig_name", text("genomic_nucleotide_accession_version", G2R))
         .withColumn(
             "start_number",
-            number("start_position_on_the_genomic_accession", G2R).cast("long"),
+            text("start_position_on_the_genomic_accession", G2R).cast("long"),
         )
         .withColumn(
             "end_number",
-            number("end_position_on_the_genomic_accession", G2R).cast("long"),
+            text("end_position_on_the_genomic_accession", G2R).cast("long"),
         )
         .filter(
             F.col("contig_name").isNotNull()
@@ -1715,7 +1778,11 @@ def coordinate_all(rules, xwalk):
         )
     )
     genes = gene2refseq.groupBy(
-        "GeneID", "contig_name", "assembly_label", "orientation"
+        "GeneID",
+        "contig_name",
+        "assembly_label",
+        "orientation",
+        "genomic_nucleotide_gi",
     ).agg(
         F.min("start_number").alias("start_number"),
         F.max("end_number").alias("end_number"),
@@ -1758,6 +1825,7 @@ def coordinate_all(rules, xwalk):
             end=F.col("end_number"),
             strand=strand("orientation"),
             system="ncbi_1_based_closed",
+            contig_gi=F.col("genomic_nucleotide_gi"),
         ),
         coordinate_rows(
             opentargets,
@@ -1787,9 +1855,9 @@ def coordinate_all(rules, xwalk):
                 level="gene",
                 dataset=PHARMGKB,
                 assembly=F.lit(assembly),
-                contig=chromosome_expr(number("Chromosome", PHARMGKB)),
-                start=number(start, PHARMGKB),
-                end=number(end, PHARMGKB),
+                contig=chromosome_expr(text("Chromosome", PHARMGKB)),
+                start=text(start, PHARMGKB),
+                end=text(end, PHARMGKB),
                 strand=F.lit(None).cast("string"),
                 system="unstated",
             )
@@ -1831,14 +1899,14 @@ def coordinate_all(rules, xwalk):
     records = (
         _gene2refseq(rules)
         .withColumn("assembly_label", assembly_expr("assembly", rules))
-        .withColumn("contig_name", number("genomic_nucleotide_accession_version", G2R))
+        .withColumn("contig_name", text("genomic_nucleotide_accession_version", G2R))
         .withColumn(
             "start_number",
-            number("start_position_on_the_genomic_accession", G2R).cast("long"),
+            text("start_position_on_the_genomic_accession", G2R).cast("long"),
         )
         .withColumn(
             "end_number",
-            number("end_position_on_the_genomic_accession", G2R).cast("long"),
+            text("end_position_on_the_genomic_accession", G2R).cast("long"),
         )
         .filter(
             F.col("rna").isNotNull()
@@ -1846,7 +1914,13 @@ def coordinate_all(rules, xwalk):
             & F.col("start_number").isNotNull()
             & F.col("end_number").isNotNull()
         )
-        .groupBy("rna", "contig_name", "assembly_label", "orientation")
+        .groupBy(
+            "rna",
+            "contig_name",
+            "assembly_label",
+            "orientation",
+            "genomic_nucleotide_gi",
+        )
         .agg(
             F.min("start_number").alias("start_number"),
             F.max("end_number").alias("end_number"),
@@ -1865,6 +1939,7 @@ def coordinate_all(rules, xwalk):
             end=F.col("end_number"),
             strand=strand("orientation"),
             system="ncbi_1_based_closed",
+            contig_gi=F.col("genomic_nucleotide_gi"),
         )
     )
     frames.append(
@@ -1919,6 +1994,7 @@ def opentargets_nested_claims(rules, xwalk):
             source.alias("source_field"),
             F.lit(None).cast("int").alias("source_rank"),
             F.lit("source").alias("source_type"),
+            F.lit(None).cast("string").alias("source_snapshot"),
         ).filter(F.col("value_text").isNotNull() | F.col("value_number").isNotNull())
 
     def exploded(column, schema):
@@ -2036,331 +2112,281 @@ def opentargets_nested_claims(rules, xwalk):
 # COMMAND ----------
 
 # DBTITLE 1,Build -- entity_id_crosswalk
-if selected("entity_id_crosswalk"):
-    # -- Transform -- ids of every entity type
-    crosswalk = finish_crosswalk(crosswalk_all(RULES))
+# -- Transform -- ids of every entity type
+crosswalk = finish_crosswalk(keep_best_match_method(crosswalk_all(RULES), RULES))
 
-    # -- Transform -- keys and provenance
-    crosswalk = crosswalk.withColumn(
-        "_srid",
-        sha_key(
-            "entity_type",
-            "entity_key",
-            "id_type",
-            "id_value",
-            "source_dataset",
-            "source_field",
-        ),
-    )
-    crosswalk = conform_genomics(
-        add_genomics_provenance(crosswalk, "_srid", RID), TABLE
-    )
+# -- Transform -- keys and provenance
+crosswalk = crosswalk.withColumn(
+    "_srid",
+    sha_key(
+        "entity_type",
+        "entity_key",
+        "id_type",
+        "id_value",
+        "source_dataset",
+        "source_field",
+    ),
+)
+crosswalk = conform_genomics(
+    add_genomics_provenance(crosswalk, "_srid", RID), "entity_id_crosswalk"
+)
 
 # COMMAND ----------
 
 # DBTITLE 1,Write, inspect and export -- entity_id_crosswalk
-if selected("entity_id_crosswalk"):
-    write_silver(
-        crosswalk, "entity_id_crosswalk", source=SOURCE, component=COMPONENT, rid=RID
-    )
-
-    written = spark.table(genomics_table("entity_id_crosswalk"))
-    blocks = inspect_table(
-        written,
-        "entity_id_crosswalk",
-        source=FINDINGS,
-        component=COMPONENT,
-        rid=RID,
-        key_cols=[
-            "entity_type",
-            "entity_key",
-            "id_type",
-            "id_value",
-            "source_dataset",
-            "source_field",
-        ],
-        extra_checks={
-            "entity_types": written.select("entity_type").distinct().count(),
-            "entities_with_an_own_key": written.filter(
-                F.col("match_method").startswith("own_")
+write_inspect_export(
+    crosswalk,
+    "entity_id_crosswalk",
+    source=SOURCE,
+    component=COMPONENT,
+    rid=RID,
+    findings=FINDINGS,
+    key_cols=[
+        "entity_type",
+        "entity_key",
+        "id_type",
+        "id_value",
+        "source_dataset",
+        "source_field",
+    ],
+    link_method_counts=True,
+    extra_checks=lambda written: {
+        "entity_types": written.select("entity_type").distinct().count(),
+        "methods_without_a_rank": str(
+            sorted(
+                row["match_method"]
+                for row in written.select("match_method").distinct().collect()
+                if row["match_method"] not in RULES["crosswalk_method_precedence"]
             )
-            .select("entity_type", "entity_key")
-            .distinct()
-            .count(),
-            "ids_held_by_several_entities": written.filter(
-                F.col("entities_sharing_id") > 1
-            )
-            .select("entity_type", "id_type", "id_value")
-            .distinct()
-            .count(),
-            **{
-                f"{column}_counts": str(
-                    {
-                        r[column]: r["count"]
-                        for r in written.groupBy(column).count().collect()
-                    }
-                )
-                for column in written.columns
-                if column.endswith("_link_method")
-            },
-        },
-    )
+        ),
+        "entities_with_an_own_key": written.filter(
+            F.col("match_method").startswith("own_")
+        )
+        .select("entity_type", "entity_key")
+        .distinct()
+        .count(),
+        "ids_held_by_several_entities": written.filter(F.col("entities_sharing_id") > 1)
+        .select("entity_type", "id_type", "id_value")
+        .distinct()
+        .count(),
+    },
+)
 
-    write_silver_findings(
-        FINDINGS,
-        f"{COMPONENT.split('/')[-1]}__entity_id_crosswalk",
-        "entity_id_crosswalk",
-        blocks,
-    )
-
-    print(
-        "STRING alias sources (add the ones that hold UniProt ids to string_alias_id_types):"
-    )
-    read_genomics_bronze("string_protein_aliases").groupBy("source").count().orderBy(
-        F.desc("count")
-    ).show(60, truncate=False)
+print(
+    "STRING alias sources (add the ones that hold UniProt ids to string_alias_id_types):"
+)
+read_genomics_bronze("string_protein_aliases").groupBy("source").count().orderBy(
+    F.desc("count")
+).show(60, truncate=False)
 
 # COMMAND ----------
 
 # DBTITLE 1,Build -- entity_name
-if selected("entity_name"):
-    # -- Read Silver -- id crosswalk
-    xwalk = read_silver("entity_id_crosswalk")
+# -- Read Silver -- id crosswalk
+xwalk = read_silver("entity_id_crosswalk")
 
-    # -- Transform -- names, sharing count and provenance
-    names = finish_names(names_all(RULES, xwalk)).withColumn(
-        "_srid",
-        sha_key(
-            "entity_type",
-            "entity_key",
-            "term",
-            "term_type",
-            "source_dataset",
-            "source_field",
-        ),
-    )
-    names = conform_genomics(add_genomics_provenance(names, "_srid", RID), TABLE)
+# -- Transform -- names, sharing count and provenance
+names = finish_names(names_all(RULES, xwalk)).withColumn(
+    "_srid",
+    sha_key(
+        "entity_type",
+        "entity_key",
+        "term",
+        "term_type",
+        "source_dataset",
+        "source_field",
+    ),
+)
+names = conform_genomics(add_genomics_provenance(names, "_srid", RID), "entity_name")
 
 # COMMAND ----------
 
 # DBTITLE 1,Write, inspect and export -- entity_name
-if selected("entity_name"):
-    write_silver(names, "entity_name", source=SOURCE, component=COMPONENT, rid=RID)
-
-    written = spark.table(genomics_table("entity_name"))
-    blocks = inspect_table(
-        written,
-        "entity_name",
-        source=FINDINGS,
-        component=COMPONENT,
-        rid=RID,
-        key_cols=["source_record_id"],
-        extra_checks={
-            "entity_types": written.select("entity_type").distinct().count(),
-            "terms_held_by_several_entities": written.filter(
-                F.col("entities_sharing_term") > 1
-            )
-            .select("entity_type", F.upper("term"))
-            .distinct()
-            .count(),
-            **{
-                f"{column}_counts": str(
-                    {
-                        r[column]: r["count"]
-                        for r in written.groupBy(column).count().collect()
-                    }
-                )
-                for column in written.columns
-                if column.endswith("_link_method")
-            },
-        },
-    )
-
-    write_silver_findings(
-        FINDINGS, f"{COMPONENT.split('/')[-1]}__entity_name", "entity_name", blocks
-    )
+write_inspect_export(
+    names,
+    "entity_name",
+    source=SOURCE,
+    component=COMPONENT,
+    rid=RID,
+    findings=FINDINGS,
+    key_cols=["source_record_id"],
+    link_method_counts=True,
+    extra_checks=lambda written: {
+        "entity_types": written.select("entity_type").distinct().count(),
+        "terms_held_by_several_entities": written.filter(
+            F.col("entities_sharing_term") > 1
+        )
+        .select("entity_type", F.upper("term"))
+        .distinct()
+        .count(),
+    },
+)
 
 # COMMAND ----------
 
 # DBTITLE 1,Build -- entity_claim
-if selected("entity_claim"):
-    # -- Read Silver -- crosswalk and names
-    xwalk = read_silver("entity_id_crosswalk")
-    names = read_silver("entity_name")
+# -- Read Silver -- crosswalk and names
+xwalk = read_silver("entity_id_crosswalk")
+names = read_silver("entity_name")
 
-    # -- Transform -- transcript genes for the variant claims
-    tx_claims = transcript_claims(RULES, xwalk, names)
-    transcript_genes = (
-        tx_claims.filter(F.col("field") == "gene_key")
-        .groupBy(F.col("entity_key").alias("transcript_key"))
-        .agg(
-            F.countDistinct("value_text").alias("genes"),
-            F.min("value_text").alias("gene_key"),
-        )
-        .filter(F.col("genes") == 1)
-        .select("transcript_key", "gene_key")
+# -- Transform -- transcript genes for the variant claims
+tx_claims = transcript_claims(RULES, xwalk, names)
+transcript_genes = (
+    tx_claims.filter(F.col("field") == "gene_key")
+    .groupBy(F.col("entity_key").alias("transcript_key"))
+    .agg(
+        F.countDistinct("value_text").alias("genes"),
+        F.min("value_text").alias("gene_key"),
     )
+    .filter(F.col("genes") == 1)
+    .select("transcript_key", "gene_key")
+)
 
-    # -- Transform -- claims of every entity type
-    claims = _union(
-        [
-            gene_claims(RULES, xwalk),
-            tx_claims,
-            protein_claims(RULES, xwalk),
-            disease_claims(RULES, xwalk),
-            drug_claims(RULES, xwalk),
-            small_claims(RULES),
-            variant_claims(RULES, variant_id_map(xwalk), transcript_genes),
-            opentargets_nested_claims(RULES, xwalk),
-        ]
-    )
+# -- Transform -- unique gene ids and symbols for the PharmGKB variant genes
+gene_ids = entity_id_map(xwalk, "gene").filter(F.col("id_type") == "pharmgkb")
+gene_map = gene_ids.select("id_type", "id_value", "entity_key").unionByName(
+    term_map(names, "gene", ["symbol", "official_symbol"], "symbol")
+)
 
-    # -- Transform -- keys and provenance
-    claims = claims.distinct().withColumn(
-        "_srid",
-        sha_key(
-            "entity_type",
-            "entity_key",
-            "field",
-            "source_dataset",
-            "source_field",
-            "value_text",
-        ),
-    )
-    claims = conform_genomics(add_genomics_provenance(claims, "_srid", RID), TABLE)
+# -- Transform -- claims of every entity type (only ClinVar claims carry a snapshot)
+claims = _reduce(
+    lambda left, right: left.unionByName(right, allowMissingColumns=True),
+    [
+        gene_claims(RULES, xwalk),
+        tx_claims,
+        protein_claims(RULES, xwalk),
+        disease_claims(RULES, xwalk),
+        drug_claims(RULES, xwalk),
+        small_claims(RULES),
+        variant_claims(RULES, variant_id_map(xwalk), transcript_genes, gene_map),
+        opentargets_nested_claims(RULES, xwalk),
+    ],
+)
+
+# -- Transform -- one row per value and unbroken run of ClinVar snapshots
+claims = snapshot_runs(claims, clinvar_snapshot_order(RULES))
+
+# -- Transform -- keys and provenance
+claims = claims.withColumn(
+    "_srid",
+    sha_key(
+        "entity_type",
+        "entity_key",
+        "field",
+        "source_dataset",
+        "source_field",
+        "value_text",
+        "value_number",
+        "first_source_snapshot",
+    ),
+)
+claims = conform_genomics(add_genomics_provenance(claims, "_srid", RID), "entity_claim")
 
 # COMMAND ----------
 
 # DBTITLE 1,Write, inspect and export -- entity_claim
-if selected("entity_claim"):
-    write_silver(claims, "entity_claim", source=SOURCE, component=COMPONENT, rid=RID)
-
-    written = spark.table(genomics_table("entity_claim"))
-    blocks = inspect_table(
-        written,
-        "entity_claim",
-        source=FINDINGS,
-        component=COMPONENT,
-        rid=RID,
-        key_cols=["source_record_id"],
-        extra_checks={
-            "entity_types": written.select("entity_type").distinct().count(),
-            "claims_without_rank": written.filter(
-                F.col("source_rank").isNull()
-            ).count(),
-            "llm_generated_claims": written.filter(
-                F.col("source_type") == "llm_generated"
-            ).count(),
-            **{
-                f"{column}_counts": str(
-                    {
-                        r[column]: r["count"]
-                        for r in written.groupBy(column).count().collect()
-                    }
-                )
-                for column in written.columns
-                if column.endswith("_link_method")
-            },
-        },
-    )
-
-    write_silver_findings(
-        FINDINGS, f"{COMPONENT.split('/')[-1]}__entity_claim", "entity_claim", blocks
-    )
+write_inspect_export(
+    claims,
+    "entity_claim",
+    source=SOURCE,
+    component=COMPONENT,
+    rid=RID,
+    findings=FINDINGS,
+    key_cols=["source_record_id"],
+    link_method_counts=True,
+    extra_checks=lambda written: {
+        "entity_types": written.select("entity_type").distinct().count(),
+        "claims_without_rank": written.filter(F.col("source_rank").isNull()).count(),
+        "llm_generated_claims": written.filter(
+            F.col("source_type") == "llm_generated"
+        ).count(),
+        "claim_runs_per_first_clinvar_snapshot": str(
+            {
+                r["first_source_snapshot"]: r["count"]
+                for r in written.filter(F.col("first_source_snapshot").isNotNull())
+                .groupBy("first_source_snapshot")
+                .count()
+                .collect()
+            }
+        ),
+        "claim_runs_in_current_clinvar": written.filter(
+            F.col("last_source_snapshot") == RULES["clinvar_current_snapshot"]
+        ).count(),
+    },
+)
 
 # COMMAND ----------
 
 # DBTITLE 1,Build -- entity_coordinate
-if selected("entity_coordinate"):
-    # -- Read Silver -- id crosswalk
-    xwalk = read_silver("entity_id_crosswalk")
+# -- Read Silver -- id crosswalk
+xwalk = read_silver("entity_id_crosswalk")
 
-    # -- Transform -- intervals, length, primary interval and provenance
-    # one primary interval per entity and assembly, by the coordinate source order
-    primary = Window.partitionBy("entity_type", "entity_key", "assembly").orderBy(
-        dataset_rank_expr(RULES).asc_nulls_last(),
-        F.col("source_dataset"),
-        F.col("contig"),
-        F.col("start_position"),
+# -- Transform -- intervals, length, primary interval and provenance
+# one primary interval per entity and assembly, by the coordinate source order
+primary = Window.partitionBy("entity_type", "entity_key", "assembly").orderBy(
+    dataset_rank_expr(RULES).asc_nulls_last(),
+    F.col("source_dataset"),
+    F.col("contig"),
+    F.col("start_position"),
+)
+coordinates = (
+    coordinate_all(RULES, xwalk)
+    .distinct()
+    .withColumn("interval_length", F.col("end_position") - F.col("start_position") + 1)
+    .withColumn("is_primary", F.row_number().over(primary) == 1)
+    .withColumn(
+        "_srid",
+        sha_key(
+            "entity_type",
+            "entity_key",
+            "feature_level",
+            "source_dataset",
+            "assembly",
+            "contig",
+            "start_position",
+            "end_position",
+            "strand",
+        ),
     )
-    coordinates = (
-        coordinate_all(RULES, xwalk)
-        .distinct()
-        .withColumn(
-            "interval_length", F.col("end_position") - F.col("start_position") + 1
-        )
-        .withColumn("is_primary", F.row_number().over(primary) == 1)
-        .withColumn(
-            "_srid",
-            sha_key(
-                "entity_type",
-                "entity_key",
-                "feature_level",
-                "source_dataset",
-                "assembly",
-                "contig",
-                "start_position",
-                "end_position",
-                "strand",
-            ),
-        )
-    )
-    coordinates = conform_genomics(
-        add_genomics_provenance(coordinates, "_srid", RID), TABLE
-    )
+)
+coordinates = conform_genomics(
+    add_genomics_provenance(coordinates, "_srid", RID), "entity_coordinate"
+)
 
 # COMMAND ----------
 
 # DBTITLE 1,Write, inspect and export -- entity_coordinate
-if selected("entity_coordinate"):
-    write_silver(
-        coordinates, "entity_coordinate", source=SOURCE, component=COMPONENT, rid=RID
-    )
-
-    written = spark.table(genomics_table("entity_coordinate"))
-    blocks = inspect_table(
-        written,
-        "entity_coordinate",
-        source=FINDINGS,
-        component=COMPONENT,
-        rid=RID,
-        key_cols=["source_record_id"],
-        extra_checks={
-            "entity_types": written.select("entity_type").distinct().count(),
-            "intervals_with_start_after_end": written.filter(
-                F.col("start_position") > F.col("end_position")
-            ).count(),
-            "genes_without_a_grch38_interval": xwalk.filter(
-                F.col("entity_type") == "gene"
+write_inspect_export(
+    coordinates,
+    "entity_coordinate",
+    source=SOURCE,
+    component=COMPONENT,
+    rid=RID,
+    findings=FINDINGS,
+    key_cols=["source_record_id"],
+    link_method_counts=True,
+    extra_checks=lambda written: {
+        "entity_types": written.select("entity_type").distinct().count(),
+        "intervals_with_start_after_end": written.filter(
+            F.col("start_position") > F.col("end_position")
+        ).count(),
+        "genes_without_a_grch38_interval": xwalk.filter(F.col("entity_type") == "gene")
+        .select("entity_key")
+        .distinct()
+        .join(
+            written.filter(
+                (F.col("entity_type") == "gene") & (F.col("assembly") == "GRCh38")
             )
             .select("entity_key")
-            .distinct()
-            .join(
-                written.filter(
-                    (F.col("entity_type") == "gene") & (F.col("assembly") == "GRCh38")
-                )
-                .select("entity_key")
-                .distinct(),
-                "entity_key",
-                "left_anti",
-            )
-            .count(),
-            **{
-                f"{column}_counts": str(
-                    {
-                        r[column]: r["count"]
-                        for r in written.groupBy(column).count().collect()
-                    }
-                )
-                for column in written.columns
-                if column.endswith("_link_method")
-            },
-        },
-    )
+            .distinct(),
+            "entity_key",
+            "left_anti",
+        )
+        .count(),
+    },
+)
 
-    write_silver_findings(
-        FINDINGS,
-        f"{COMPONENT.split('/')[-1]}__entity_coordinate",
-        "entity_coordinate",
-        blocks,
-    )
+# COMMAND ----------
+
+# DBTITLE 1,Check and export -- rejected values of the lenient number reads
+export_rejected_values(FINDINGS, COMPONENT, read_genomics_bronze)

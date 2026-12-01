@@ -23,9 +23,6 @@ uv.lock
 # public version is prepared near project completion
 docs/
 
-# Retired code (superseded implementations) - kept locally only
-archive/
-
 # Prompts given to Genie to build the Databricks jobs - kept locally only
 databricks/genie_prompts/
 
@@ -108,10 +105,11 @@ htmlcov/
 # Ruff
 .ruff_cache/
 
+# EDA figures are shown in the notebooks and never stored
+src/schemas/profiling/figures/
+
 # Local developer utilities (not part of the pipeline)
 scripts/utilities/lint.py
-scripts/utilities/clean_cache.py
-scripts/utilities/check_curated_retrieval.py
 scripts/utilities/check_service_principal.py
 scripts/utilities/make_tool_tokens.py
 scripts/utilities/run_acquisition.py
@@ -119,7 +117,6 @@ scripts/utilities/verify_energy_weather_deepening_acquisition.py
 scripts/utilities/verify_acquisition.py
 scripts/utilities/genomics_bronze_samples.py
 scripts/utilities/genomics_bronze_checks.py
-# Local paths of the files that authored knowledge units were written from.
 scripts/knowledge/local_sources.yml
 
 # VS Code
@@ -136,6 +133,7 @@ desktop.ini
 graphify-out/
 # Claude Code local settings and hooks
 .claude/
+tests/hooks/
 
-# access matrix of the tool servers (which table each server may read): kept private
+# access matrix of the tool servers 
 src/findings/tools_findings/boundary.md

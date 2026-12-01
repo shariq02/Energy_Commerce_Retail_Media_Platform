@@ -270,6 +270,11 @@ TOPOLOGY: dict[str, dict] = {
             "mastr_einheiten_verbrennung",
             "mastr_einheiten_kernkraft",
             "mastr_einheiten_geothermie_gsgk",
+            "mastr_einheiten_solar",
+            "mastr_einheiten_stromspeicher",
+            "mastr_einheiten_gaserzeuger",
+            "mastr_einheiten_gasspeicher",
+            "mastr_einheiten_gasverbraucher",
         },
         "bridges": {
             "mastr_eeg_support_unit_bridge",
@@ -466,9 +471,9 @@ TABLE_COLUMN_RENAME_OVERRIDES = {
 }
 
 # Semantic Silver structures: tables and columns are declared once in
-# databricks/silver/_semantic_common.py (SEMANTIC_STRUCTURES). A column is
+# databricks/silver/_energy_commerce_common.py (SEMANTIC_STRUCTURES). A column is
 # derived when the build computes it; otherwise it carries source values.
-SEMANTIC_COMMON = SILVER_ROOT / "_semantic_common.py"
+SEMANTIC_COMMON = SILVER_ROOT / "_energy_commerce_common.py"
 SEMANTIC_DERIVED = {
     "observation_key",
     "location_key",
@@ -491,8 +496,13 @@ SEMANTIC_DERIVED = {
     "measurement_basis",
     "sign_convention",
     "quality_label",
-    "quality_flag",
-    "quality_flags",
+    "component_group",
+    "component_kind",
+    "forecast_scope",
+    "carrier_code",
+    "semantic_status",
+    "semantic_issue_ref",
+    "period_kind",
     "variable",
     "statistic",
     "is_primary",
@@ -514,7 +524,6 @@ SEMANTIC_DERIVED = {
     "direction",
     "primary_energy_type",
     "instructing_market_area_code",
-    "requesting_market_area_codes",
     "affected_unit_match_name",
     "affected_unit_match_confidence",
     "forecast_issue_timestamp",
@@ -528,12 +537,45 @@ SEMANTIC_DERIVED = {
     "linked_type",
     "event_timestamp_utc",
     "event_timestamp_project",
+    "observation_month",
     "item_ordinal",
     "item_context",
     "category_l1",
     "category_l2",
     "category_l3",
     "currency_unknown",
+    "carrier_key",
+    "match_basis",
+    "source_vocabulary",
+    "row_count",
+    "session_key",
+    "user_key",
+    "product_key",
+    "first_event_utc",
+    "last_event_utc",
+    "event_count",
+    "session_count",
+    "distinct_product_count",
+    "distinct_category_count",
+    "distinct_user_count",
+    "transaction_count",
+    "revenue",
+    "minimum_price",
+    "maximum_price",
+    "mean_price",
+    "total_quantity",
+    "distinct_price_count",
+    "duration_seconds",
+    "start_hour",
+    "start_weekday",
+    "seconds_to_first_cart",
+    "mean_event_gap_seconds",
+    "days_active",
+    "mean_session_gap_hours",
+    "days_before_data_end",
+    "view_to_cart_rate",
+    "cart_to_purchase_rate",
+    "price_relative_to_category_median",
 }
 
 
@@ -655,6 +697,18 @@ def build_rows() -> list[dict]:
             st = topo.get("renamed_tables", {}).get(bt, bt) if source == "mastr" else bt
             for col in tdef["columns"]:
                 name = col["name"]
+                if source == "mastr" and name.endswith("_nv"):
+                    # "nicht vorhanden" flag -> <English field>_not_available
+                    base = name[: -len("_nv")]
+                    english = key_names.get(bt, {}).get(base, bn.get(base, base))
+                    add(
+                        st,
+                        f"{english}_not_available",
+                        "derived",
+                        "MaStR flag as a boolean; the base value is null when true",
+                        f"{source} contract / business-name mapping",
+                    )
+                    continue
                 out_name = bn.get(name, name)
                 # DWD MESS_DATUM -> observation_timestamp
                 out_name = topo.get("ts_rename", {}).get(name, out_name)
@@ -891,9 +945,24 @@ def build_rows() -> list[dict]:
                 )
         for col in (*discriminators, "source_dataset"):
             add(table, col, "derived", "discriminator / provenance", "semantic")
+    # Derived: the named computed columns, the per-family quality columns of the
+    # wide weather table, the forward increments and every boolean (a flag is
+    # always computed in Silver).
+    family_derived = {
+        f"{family}_{part}"
+        for family in ns["WEATHER_FAMILIES"]
+        for part in ("quality_code", "quality_label", "source_dataset")
+    }
+    event_counts = {f"{name}_event_count" for name in ns["COMMERCE_EVENT_NAMES"]}
     for table, columns in semantic.items():
-        for col, _ in columns:
-            if col in SEMANTIC_DERIVED or col.endswith("_increment_kwh"):
+        for col, kind in columns:
+            if (
+                col in SEMANTIC_DERIVED
+                or col in family_derived
+                or col in event_counts
+                or col.endswith("_increment_kwh")
+                or kind == "boolean"
+            ):
                 add(table, col, "derived", "derived in Silver", "semantic")
             else:
                 add(

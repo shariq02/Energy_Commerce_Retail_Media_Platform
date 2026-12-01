@@ -47,7 +47,7 @@ jobs:
 
       - name: Verify no build-process wording in notebooks
         run: |
-          if grep -rniE --include='*.py' --exclude-dir=archive '\bwave[- ]?[0-9]+\b' databricks/; then
+          if grep -rniE --include='*.py' '\bwave[- ]?[0-9]+\b' databricks/; then
             echo "Describe what the code does, not the build history it came from."
             exit 1
           fi
@@ -75,23 +75,29 @@ jobs:
           done < <(find databricks -name "*.py" -print0)
           exit "$fail"
 
-      # The cell-count split threshold (MAX_CELLS below) only ever applied to Silver/Gold
-      # notebooks (source-of-truth transform layers) -- eda/, setup/ and
-      # utility/ notebooks were never subject to it, so this stays scoped
-      # to avoid failing the build on files the convention never covered.
-      - name: Verify Silver/Gold notebooks stay under the cell split threshold
+      # The cell-count split threshold applies to every notebook under databricks/,
+      # except the libraries (files named _*.py) and the EDA notebooks
+      # (databricks/eda/); the notebooks of databricks/models have a limit of their
+      # own. scripts/utilities/lint.py (not checked out in CI) holds the same limits
+      # and the same exemptions.
+      - name: Verify notebooks stay under the cell split threshold
         env:
           MAX_CELLS: 35
+          MAX_CELLS_MODELS: 45
         run: |
           fail=0
           while IFS= read -r -d '' f; do
+            case "$f" in databricks/eda/*) continue ;; esac
+            case "$(basename "$f")" in _*) continue ;; esac
+            limit=$MAX_CELLS
+            case "$f" in databricks/models/*) limit=$MAX_CELLS_MODELS ;; esac
             n=$(grep -c "^# COMMAND ----------" "$f")
             cells=$((n + 1))
-            if [ "$cells" -gt "$MAX_CELLS" ]; then
-              echo "Exceeds the $MAX_CELLS-cell split threshold ($cells cells): $f"
+            if [ "$cells" -gt "$limit" ]; then
+              echo "Exceeds the $limit-cell split threshold ($cells cells): $f"
               fail=1
             fi
-          done < <(find databricks/silver databricks/gold -name "*.py" -print0)
+          done < <(find databricks -name "*.py" -print0)
           exit "$fail"
 
       - name: Verify %run relative paths resolve
@@ -123,3 +129,8 @@ jobs:
                       fail = True
           sys.exit(1 if fail else 0)
           PYEOF
+
+      # ruff leaves F821 off for notebooks that take names from %run libraries; this
+      # step joins each notebook with its %run chain and checks for undefined names.
+      - name: Verify notebooks define every name across their %run chain
+        run: python scripts/utilities/check_run_chain_names.py

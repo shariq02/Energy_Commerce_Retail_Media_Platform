@@ -1,17 +1,14 @@
-"""The Makefile commands that run the same on Windows, without make.
+"""Project commands that run the same on Windows, without make.
 
 ECRMAP -- Ecosystem-Centric Real-World Multi-Domain Analytics Platform
 Author: Sharique Mohammad
 Date: November 2026
 
-Purpose: setup, test, lint and clean for a system without `make` (Windows). Each
-command runs what the Makefile target of the same name runs. The gcloud and grafana
-targets stay in the Makefile; they call their own programs.
+Purpose: setup, test, lint and clean for a system without `make` (Windows).
 
 Usage:
     python scripts/utilities/tasks.py <command>
-Commands: setup, setup-dev, test, test-unit, test-integration, test-regression,
-test-performance, lint, lint-fix, api-start, clean.
+Commands: setup, setup-dev, test, test-unit, lint, lint-fix, clean.
 """
 
 from __future__ import annotations
@@ -26,9 +23,6 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 PYTHON = [sys.executable, "-m"]
 COVERAGE = [
     "--cov=src",
-    "--cov=fastapi",
-    "--cov=ai",
-    "--cov=scripts/knowledge",
     "--cov-report=term-missing",
     "--cov-report=html",
 ]
@@ -38,10 +32,7 @@ COMMANDS: dict[str, list[list[str]]] = {
     "setup": [[*PYTHON, "pip", "install", *SYSTEM_PACKAGES, "-r", "requirements.txt"]],
     "setup-dev": [[*PYTHON, "pip", "install", *SYSTEM_PACKAGES, "-e", ".[dev]"]],
     "test": [[*PYTHON, "pytest", "tests/", "-v"]],
-    "test-unit": [[*PYTHON, "pytest", "tests/unit/", "tests/ai/", "-v", *COVERAGE]],
-    "test-integration": [[*PYTHON, "pytest", "tests/integration/", "-v"]],
-    "test-regression": [[*PYTHON, "pytest", "tests/", "-m", "regression", "-v"]],
-    "test-performance": [[*PYTHON, "pytest", "tests/", "-m", "performance", "-v"]],
+    "test-unit": [[*PYTHON, "pytest", "tests/unit/", "-v", *COVERAGE]],
     "lint": [
         [
             *PYTHON,
@@ -59,18 +50,6 @@ COMMANDS: dict[str, list[list[str]]] = {
     "lint-fix": [
         [*PYTHON, "ruff", "check", "--fix", "."],
         [*PYTHON, "ruff", "check", "--fix", "--unsafe-fixes", "."],
-    ],
-    "api-start": [
-        [
-            *PYTHON,
-            "uvicorn",
-            "fastapi.main:app",
-            "--host",
-            "0.0.0.0",
-            "--port",
-            "8000",
-            "--reload",
-        ]
     ],
 }
 

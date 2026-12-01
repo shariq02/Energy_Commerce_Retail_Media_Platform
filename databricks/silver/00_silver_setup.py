@@ -1,7 +1,7 @@
 # Databricks notebook source
 # /// script
 # [tool.databricks.environment]
-# environment_version = "5"
+# environment_version = "6"
 # ///
 # MAGIC %md
 # MAGIC # SILVER SETUP
@@ -10,7 +10,7 @@
 # MAGIC
 # MAGIC **Author:** Sharique Mohammad
 # MAGIC
-# MAGIC **Date:** September 2026
+# MAGIC **Date:** November 2026
 # MAGIC
 # MAGIC **Purpose:** create the six Silver schemas and the shared `quality.quarantine`
 # MAGIC table, and load `quality.field_class_registry` from `build_rows()` in
@@ -100,7 +100,7 @@ from src.schemas._generate_field_classes import (
 _generated_rows = build_rows()
 # Hard-fails here, before any Silver notebook runs, if a real write_silver()
 # or write_semantic() target has no declared classification -- never guessed,
-# never silently defaulted. Semantic structures come from _semantic_common.
+# never silently defaulted. Semantic structures come from _energy_commerce_common.
 assert_registry_complete(_generated_rows)
 
 rows = [

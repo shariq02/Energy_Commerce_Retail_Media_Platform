@@ -1,0 +1,1108 @@
+# Source download list: one entry per stage() call, in run order
+# ECRMAP -- Ecosystem-Centric Real-World Multi-Domain Analytics Platform
+# Author: Sharique Mohammad
+# Date: November 2026
+#
+# Read by download_sources.py (a menu of the ecosystems and their sources).
+# `vars` fill {name} in a url or file name. A file is {tag, url, file}; `each` repeats a file for
+# every item (a value, or a mapping whose keys fill the template); `range`
+# repeats it for n = 0 .. N-1; `from` takes the file list from a named listing.
+# A `manual:` url is a page saved by hand to data/raw/<source>/<file>;
+# `keep_manual` keeps that file after staging. `capped` names the datasets that
+# stop the stage at the staging size cap. `ecosystem` is genomics unless named.
+# `refresh_when_files_added` stages a recorded stage again when a tag is new.
+# `pause_seconds` waits between the downloads of a stage; `timeout_seconds`
+# sets the request timeout (default 60). `compress` stages gzip CSV, `jsonl`
+# stages JSON lines (nested records); `fetch: bigquery` takes a `bigquery:<table>`
+# url from BigQuery instead of a download.
+
+vars:
+  ncbi: https://ftp.ncbi.nlm.nih.gov
+  clinvar: https://ftp.ncbi.nlm.nih.gov/pub/clinvar/tab_delimited
+  gene: https://ftp.ncbi.nlm.nih.gov/gene/DATA
+  dbvar: https://ftp.ncbi.nlm.nih.gov/pub/dbVar/data/Homo_sapiens/by_study/vcf
+  gencode_release: 50
+  hpo: https://github.com/obophenotype/human-phenotype-ontology/releases/latest/download
+  pharmgkb: https://s3.pgkb.org/data
+  reactome: https://reactome.org/download/current
+  string: https://stringdb-downloads.org/download
+  string_version: v12.5
+  proteingym: https://marks.hms.harvard.edu/proteingym/ProteinGym_v1.3
+  proteingym_reference: https://raw.githubusercontent.com/OATML-Markslab/ProteinGym/main/reference_files
+  hf: https://huggingface.co/datasets
+  faers: https://fis.fda.gov/content/Exports
+  long_range: https://huggingface.co/datasets/InstaDeepAI/genomics-long-range-benchmark/resolve/main
+  chembl_release: 37
+  chembl: https://ftp.ebi.ac.uk/pub/databases/chembl/ChEMBLdb/latest
+  opentargets_release: "26.09"
+  opentargets: https://ftp.ebi.ac.uk/pub/databases/opentargets/platform/26.09/output
+  maps: https://huggingface.co/datasets/ching-goodfire/MAPS-ClinVar-VKS-Embeddings-L80-shuffled/resolve/main/metadata
+  tahoe: https://huggingface.co/datasets/tahoebio/Tahoe-100M/resolve/main/metadata
+  ucsc: https://hgdownload.soe.ucsc.edu/goldenPath/hg38
+  gnomad: https://huggingface.co/datasets/altar-genomics/gnomad-4.1.1-genomes/resolve/main
+  gnomad_mtdna: https://storage.googleapis.com/gcp-public-data--gnomad/release/3.1/vcf/genomes
+  alphafold: https://ftp.ebi.ac.uk/pub/databases/alphafold/latest
+  alphafold_version: v6
+  thousand_genomes: https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000_genomes_project/release/20190312_biallelic_SNV_and_INDEL
+  ensembl_release: 116
+  encode: https://www.encodeproject.org
+  # Biosamples kept from ENCODE-rE2G: names holding one of these (tissues as in GTEx).
+  encode_tissue_keywords: [adipose, adrenal, artery, aorta, blood, brain, breast, colon, esophagus, heart, kidney, liver, lung, muscle, nerve, ovary, pancreas, pituitary, prostate, skin, small intestine, spleen, stomach, testis, thyroid, uterus, vagina]
+  collectri: https://zenodo.org/api/records/8192729/files
+  gene_ages: https://raw.githubusercontent.com/marcottelab/Gene-Ages/master
+  ddinter: https://ddinter2.scbdd.com/static/media/download
+  energy_charts: https://api.energy-charts.info/v2
+  energy_charts_start: "2024-11-01"
+  energy_charts_end: "2026-11-12"
+  era5: https://archive-api.open-meteo.com/v1/archive
+  era5_start: "2018-10-01"
+  era5_end: "2026-11-12"
+  era5_batch_size: 25
+  # ERA5 cells (latitude,longitude at 0.25 degree) that hold the wind capacity of the
+  # four control zones: the 30 onshore cells of most capacity per zone, the 8 offshore
+  # cells of most capacity per zone, and the capacity centroid of each zone (MaStR
+  # units of the Gold generation unit table).
+  era5_cells: ["47.75,8", "48,8", "48,8.75", "48,9.5", "48,9.75", "48.25,8", "48.25,8.25", "48.25,9.25", "48.5,8.5", "48.5,9.5", "48.5,9.75", "48.5,10", "48.75,8.5", "48.75,9.5", "48.75,9.75", "48.75,10", "48.75,10.25", "49,9.75", "49,10", "49,10.25", "49.25,9.5", "49.25,9.75", "49.25,10", "49.5,7", "49.5,7.25", "49.5,9.25", "49.5,9.5", "49.5,9.75", "49.5,10", "49.75,7", "49.75,7.75", "49.75,8", "49.75,8.25", "49.75,9.25", "49.75,9.5", "49.75,9.75", "50,7.5", "50,7.75", "50.25,6.5", "50.25,7.25", "50.75,6.25", "50.75,6.5", "50.75,6.75", "51,6.25", "51,6.5", "51,7.5", "51.25,12", "51.5,6.25", "51.5,8.25", "51.5,8.5", "51.5,8.75", "51.5,11.75", "51.5,13.25", "51.75,7", "51.75,8", "51.75,8.75", "51.75,9", "51.75,11.5", "51.75,11.75", "52,7", "52,7.25", "52,7.5", "52,8", "52,11.5", "52,12.75", "52,13.25", "52,13.5", "52,13.75", "52.25,7.25", "52.25,7.5", "52.25,10.25", "52.25,11.25", "52.5,7.5", "52.5,7.75", "52.5,8", "52.5,10.25", "52.5,11.75", "52.5,12.75", "52.75,8.75", "52.75,11.5", "52.75,11.75", "52.75,12", "52.75,13.75", "53,7.25", "53,7.5", "53,7.75", "53,9", "53,9.25", "53,12", "53,12.25", "53,14", "53.25,7.25", "53.25,8.5", "53.25,11.75", "53.25,12", "53.25,12.25", "53.25,14", "53.25,14.25", "53.5,7.25", "53.5,7.5", "53.5,8", "53.5,9", "53.5,12", "53.5,13.75", "53.5,14", "53.75,8.75", "53.75,9.25", "53.75,9.5", "53.75,13.25", "54,6.5", "54,6.75", "54,7", "54,9", "54,9.25", "54,9.5", "54,12", "54,13.25", "54.25,5.75", "54.25,6", "54.25,9", "54.25,11", "54.25,14.25", "54.5,6.25", "54.5,7.75", "54.5,9", "54.5,9.25", "54.5,9.5", "54.5,12.75", "54.75,8.75", "54.75,9", "54.75,9.25", "54.75,13.5", "54.75,13.75", "54.75,14", "54.75,14.25", "55,7.75", "55,13", "55,13.25"]
+  gnomad_constraint: https://storage.googleapis.com/gcp-public-data--gnomad/release/4.1/constraint
+  tcga_codes: https://gdc.cancer.gov/resources-tcga-users/tcga-code-tables
+  eurostat: https://ec.europa.eu/eurostat/api/dissemination/sdmx/2.1/data
+  bkg_vg250: https://daten.gdz.bkg.bund.de/produkte/vg/vg250_ebenen_1231/aktuell
+  smard: https://www.smard.de/app/chart_data
+  # SMARD series: one group per region and resolution; `chunks` keeps the last N weekly
+  # chunks (quarter-hour and hourly series stay a recent window). A filter id is
+  # listed under the name that its rows get in `metric`.
+  smard_series:
+    - region: DE-LU
+      resolution: day
+      filters:
+        <<: &market_filters
+          4169: day_ahead_prices
+          410: total_power_consumption
+          4359: residual_load
+          4387: pumped_storage_consumption
+          1223: generation_lignite
+          1224: generation_nuclear
+          1225: generation_offshore_wind
+          1226: generation_hydro
+          1227: generation_other_conventional
+          1228: generation_other_renewable
+          4066: generation_biomass
+          4067: generation_onshore_wind
+          4068: generation_photovoltaic
+          4069: generation_hard_coal
+          4070: generation_pumped_storage
+          4071: generation_natural_gas
+        122: forecast_generation_total
+        123: forecast_generation_onshore_wind
+        3791: forecast_generation_offshore_wind
+        126: forecast_generation_photovoltaic
+        715: forecast_generation_other
+        5097: forecast_generation_wind_and_photovoltaic
+    - region: 50Hertz
+      resolution: day
+      filters: &control_area_filters
+        410: total_power_consumption
+        4067: generation_onshore_wind
+        4068: generation_photovoltaic
+        1225: generation_offshore_wind
+    - {region: Amprion, resolution: day, filters: *control_area_filters}
+    - {region: TenneT, resolution: day, filters: *control_area_filters}
+    - {region: TransnetBW, resolution: day, filters: *control_area_filters}
+    - region: DE-LU
+      resolution: quarterhour
+      chunks: 104
+      filters:
+        <<: *market_filters
+        411: forecast_consumption_total
+        4362: forecast_residual_load
+    # Filter 258 is labelled "Polen" twice in the public filter list; its zone is
+    # confirmed at staging.
+    - region: DE-LU
+      resolution: hour
+      chunks: 104
+      filters:
+        5078: price_neighbours_average
+        4996: price_belgium
+        4997: price_norway_2
+        4170: price_austria
+        252: price_denmark_1
+        253: price_denmark_2
+        254: price_france
+        255: price_italy_north
+        256: price_netherlands
+        257: price_poland
+        258: price_zone_258
+        259: price_switzerland
+        260: price_slovenia
+        261: price_czechia
+        262: price_hungary
+  mastr_page: https://www.marktstammdatenregister.de/MaStR/Datendownload
+  dwd: https://opendata.dwd.de/climate_environment/CDC/observations_germany/climate/hourly
+  dwd_solar_parameter: ST
+  # DWD category -> parameter abbreviation of its file names.
+  dwd_categories:
+    air_temperature: TU
+    precipitation: RR
+    moisture: TF
+    pressure: P0
+    wind: FF
+    sun: SD
+    cloudiness: N
+    dew_point: TD
+    soil_temperature: EB
+    visibility: VV
+    cloud_type: CS
+    wind_synop: F
+    extreme_wind: FX
+    weather_phenomena: WW
+  # Station key -> a part of the station name in the DWD description file, matched
+  # without umlauts; a trailing space or a compound name tells apart stations whose
+  # names collide ("Nurnberg " and "Nurnberg-Netzstall").
+  dwd_stations:
+    berlin: Berlin-Tempelhof
+    hamburg: Hamburg-Fuhlsbuttel
+    munich: Munchen-Flughafen
+    cologne_bonn: Koln/Bonn
+    frankfurt_am_main: Frankfurt/Main
+    stuttgart: Stuttgart
+    essen: Essen-Bredeney
+    leipzig: Leipzig-Holzhausen
+    dresden: Dresden-Klotzsche
+    nuremberg: "Nurnberg "
+    hannover: Hannover
+    bremen: Bremen
+    potsdam: Potsdam
+    magdeburg: Magdeburg
+    erfurt: Erfurt-Weimar
+    trier: Trier-Petrisberg
+    saarbruecken: Saarbrucken-Ensheim
+    kiel: Kiel-Holtenau
+    rostock_warnemuende: Rostock-Warnemunde
+    norderney: Norderney
+    sylt: List auf Sylt
+    garmisch_partenkirchen: Garmisch-Partenkirchen
+    zugspitze: Zugspitze
+    hohenpeissenberg: Hohenpeienberg
+    feldberg_schwarzwald: Feldberg/Schwarzwald
+    cottbus: Cottbus
+    goerlitz: Gorlitz
+    braunschweig: Braunschweig
+  bnetza_plants: https://www.bundesnetzagentur.de/DE/Fachthemen/ElektrizitaetundGas/Versorgungssicherheit/Erzeugungskapazitaeten/Kraftwerksliste/_DL
+  netztransparenz: https://www.netztransparenz.de/xspproxy/api/staticfiles/ntp-relaunch/dokumente/systemdienstleistungen/betriebsf%C3%BChrung/redispatch/archiv
+  ga4_project: bigquery-public-data
+  ga4_dataset: ga4_obfuscated_sample_ecommerce
+
+stages:
+  # --- NCBI (ClinVar first: gnomAD, CADD, conservation and AlphaMissense read its positions)
+  - source: clinvar
+    datasets: [variant_summary]
+    # The current file first: it has the most columns; older snapshots are aligned to it.
+    # January snapshots 2019 to 2024 (owner, 2026-11-11) sit in yearly archive folders.
+    files:
+      - {tag: current, url: "{clinvar}/variant_summary.txt.gz", file: variant_summary.txt.gz}
+      - {tag: "2026-01", url: "{clinvar}/archive/variant_summary_2026-01.txt.gz", file: variant_summary_2026-01.txt.gz}
+      - {tag: "2025-01", url: "{clinvar}/archive/variant_summary_2025-01.txt.gz", file: variant_summary_2025-01.txt.gz}
+      - each: [2024, 2023, 2022, 2021, 2020, 2019]
+        tag: "{item}-01"
+        url: "{clinvar}/archive/{item}/variant_summary_{item}-01.txt.gz"
+        file: "variant_summary_{item}-01.txt.gz"
+    parser: {name: table, dataset: variant_summary, keep: assembly_grch38, tag_column: snapshot}
+    refresh_when_files_added: true
+  # The GRCh37 positions of the current file: TCGA mutations are on GRCh37, and these
+  # keys link them to a ClinVar allele (the GRCh38 rows above keep no GRCh37 position).
+  - source: clinvar
+    datasets: [variant_position_grch37]
+    files:
+      - {tag: current, url: "{clinvar}/variant_summary.txt.gz", file: variant_summary.txt.gz}
+    parser:
+      name: table
+      dataset: variant_position_grch37
+      keep: assembly_grch37
+      usecols_in: [AlleleID, Assembly, Chromosome, PositionVCF, ReferenceAlleleVCF, AlternateAlleleVCF]
+  - source: clinvar
+    datasets: [variation_allele]
+    files:
+      - {tag: "", url: "{clinvar}/variation_allele.txt.gz", file: variation_allele.txt.gz}
+    parser: {name: table, dataset: variation_allele}
+  - source: ncbi_gene
+    datasets: [gene_info]
+    files:
+      - {tag: "", url: "{gene}/GENE_INFO/Mammalia/Homo_sapiens.gene_info.gz", file: Homo_sapiens.gene_info.gz}
+    parser: {name: table, dataset: gene_info, keep: tax_id_human}
+  - source: ncbi_gene
+    datasets: [gene2refseq]
+    files:
+      - {tag: "", url: "{gene}/gene2refseq.gz", file: gene2refseq.gz}
+    parser: gene2refseq
+  - source: ncbi_gene
+    datasets: [mim2gene_medgen]
+    files:
+      - {tag: "", url: "{gene}/mim2gene_medgen", file: mim2gene_medgen}
+    parser: {name: table, dataset: mim2gene_medgen}
+  - source: medgen
+    datasets: [concepts]
+    files:
+      - {tag: "", url: "{ncbi}/pub/medgen/MGCONSO.RRF.gz", file: MGCONSO.RRF.gz}
+    parser: {name: table, dataset: concepts, keep: not_suppressed, read: {sep: "|"}}
+  - source: medgen
+    datasets: [relations]
+    files:
+      - {tag: "", url: "{ncbi}/pub/medgen/MGREL.RRF.gz", file: MGREL.RRF.gz}
+    parser: {name: table, dataset: relations, keep: not_suppressed, read: {sep: "|"}}
+  - source: gtr
+    datasets: [test_condition_gene]
+    files:
+      - {tag: "", url: "{ncbi}/pub/GTR/data/test_condition_gene.txt", file: test_condition_gene.txt}
+    parser: {name: table, dataset: test_condition_gene}
+  - source: dbvar
+    datasets: [variants]
+    files:
+      - each:
+          - nstd102.GRCh38.variant_region
+          - nstd102.GRCh38.variant_call
+          - estd214.GRCh38.variant_region
+        tag: "{item}"
+        url: "{dbvar}/{item}.vcf.gz"
+        file: "{item}.vcf.gz"
+    parser: dbvar
+
+  # --- reference sources
+  - source: uniprot
+    datasets: [entries, features]
+    files:
+      - tag: ""
+        url: https://ftp.uniprot.org/pub/databases/uniprot/current_release/knowledgebase/complete/uniprot_sprot.dat.gz
+        file: uniprot_sprot.dat.gz
+    parser: uniprot
+  # The GRCh38 reference as 1 Mb chunk rows (50 base flank on each side): Silver cuts the
+  # window around each variant from the chunk. UCSC data files need no licence (also
+  # for commercial use); UCSC asks for a citation and credit to the data contributors.
+  - source: genome_sequence
+    datasets: [chunk]
+    files:
+      - {tag: GRCh38, url: "{ucsc}/bigZips/hg38.fa.gz", file: hg38.fa.gz}
+    parser: genome_chunks
+    compress: true
+  # BLOSUM62 substitution scores (NCBI); Silver builds the amino acid substitution table.
+  - source: blosum62
+    datasets: [scores]
+    files:
+      - {tag: "", url: "{ncbi}/blast/matrices/BLOSUM62", file: BLOSUM62}
+    parser: blosum
+  - source: refseq
+    datasets: [annotation]
+    files:
+      - {tag: "", url: "{ucsc}/bigZips/genes/hg38.ncbiRefSeq.gtf.gz", file: hg38.ncbiRefSeq.gtf.gz}
+    parser: gtf
+  - source: gencode
+    datasets: [annotation]
+    files:
+      - tag: ""
+        url: "https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_{gencode_release}/gencode.v{gencode_release}.basic.annotation.gtf.gz"
+        file: "gencode.v{gencode_release}.basic.annotation.gtf.gz"
+    parser: gtf
+
+  # --- pharmacogenomics, expression and cancer
+  - source: pharmgkb
+    datasets: [genes]
+    files: [{tag: genes, url: "{pharmgkb}/genes.zip", file: genes.zip}]
+    parser: {name: zipped, members: {"{tag}": "{tag}.tsv"}}
+  - source: pharmgkb
+    datasets: [drugs]
+    files: [{tag: drugs, url: "{pharmgkb}/drugs.zip", file: drugs.zip}]
+    parser: {name: zipped, members: {"{tag}": "{tag}.tsv"}}
+  - source: pharmgkb
+    datasets: [variants]
+    files: [{tag: variants, url: "{pharmgkb}/variants.zip", file: variants.zip}]
+    parser: {name: zipped, members: {"{tag}": "{tag}.tsv"}}
+  - source: pharmgkb
+    datasets: [relationships]
+    files: [{tag: relationships, url: "{pharmgkb}/relationships.zip", file: relationships.zip}]
+    parser: {name: zipped, members: {"{tag}": "{tag}.tsv"}}
+  - source: gtex
+    datasets: [gene_median_tpm]
+    files:
+      - tag: ""
+        url: https://storage.googleapis.com/adult-gtex/bulk-gex/v10/rna-seq/GTEx_Analysis_v10_RNASeQCv2.4.2_gene_median_tpm.gct.gz
+        file: GTEx_Analysis_v10_RNASeQCv2.4.2_gene_median_tpm.gct.gz
+    parser: {name: table, dataset: gene_median_tpm, read: {skip_lines: 2}}
+  - source: tcga
+    datasets: [mc3_somatic_mutations]
+    # TCGA MC3 public MAF (mc3.v0.2.8.PUBLIC.maf.gz), GRCh37 coordinates.
+    files:
+      - {tag: "", url: "https://api.gdc.cancer.gov/data/1c8cfe5f-e52d-41ba-94da-f15ea1337efc", file: mc3.v0.2.8.PUBLIC.maf.gz}
+    parser:
+      name: table
+      dataset: mc3_somatic_mutations
+      usecols_in:
+        - Hugo_Symbol
+        - Entrez_Gene_Id
+        - NCBI_Build
+        - Chromosome
+        - Start_Position
+        - End_Position
+        - Strand
+        - Variant_Classification
+        - Variant_Type
+        - Reference_Allele
+        - Tumor_Seq_Allele1
+        - Tumor_Seq_Allele2
+        - dbSNP_RS
+        - Tumor_Sample_Barcode
+        - HGVSc
+        - HGVSp_Short
+        - Transcript_ID
+        - Exon_Number
+        - t_depth
+        - t_ref_count
+        - t_alt_count
+        - Gene
+        - IMPACT
+        - FILTER
+  # Tissue source site code -> study (cancer cohort) of the GDC TCGA code table (open
+  # access). The mutations carry the site in the sample barcode; Silver reads both columns.
+  - source: tcga
+    datasets: [site_codes]
+    files:
+      - {tag: "", url: "{tcga_codes}/tissue-source-site-codes", file: tissue_source_site_codes.html}
+    parser: tcga_site_codes
+
+  # --- curation
+  - source: clingen
+    datasets: [gene_validity]
+    files:
+      - {tag: "", url: "https://search.clinicalgenome.org/kb/gene-validity/download", file: gene_validity.csv}
+    parser: clingen_validity
+  - source: clingen
+    datasets: [dosage_sensitivity]
+    files:
+      - {tag: "", url: "https://ftp.clinicalgenome.org/ClinGen_gene_curation_list_GRCh38.tsv", file: ClinGen_gene_curation_list_GRCh38.tsv}
+    parser: {name: table, dataset: dosage_sensitivity}
+  - source: hpo
+    datasets: [terms, term_relations]
+    files: [{tag: "", url: "{hpo}/hp.json", file: hp.json}]
+    parser: hpo_ontology
+  - source: hpo
+    datasets: [phenotype_annotations]
+    files: [{tag: "", url: "{hpo}/phenotype.hpoa", file: phenotype.hpoa}]
+    parser: {name: table, dataset: phenotype_annotations}
+  - source: hpo
+    datasets: [genes_to_phenotype]
+    files: [{tag: "", url: "{hpo}/genes_to_phenotype.txt", file: genes_to_phenotype.txt}]
+    parser: {name: table, dataset: genes_to_phenotype}
+  - source: cpic
+    datasets: [pairs]
+    files: [{tag: "", url: "https://api.cpicpgx.org/v1/pair_view", file: pair_view.json}]
+    parser: cpic_pairs
+  - source: fda
+    datasets: [pgx_biomarkers]
+    # fda.gov blocks scripted requests: the table is exported by hand to Excel.
+    files:
+      - tag: ""
+        url: "manual:https://www.fda.gov/drugs/science-and-research-drugs/table-pharmacogenomic-biomarkers-drug-labeling"
+        file: pgx_biomarkers.xlsx
+    parser: fda_biomarkers
+
+  # --- pathways and interactions
+  - source: reactome
+    datasets: [pathway_mappings]
+    files:
+      - each:
+          - {id_type: ncbi_gene, name: NCBI2Reactome_All_Levels.txt}
+          - {id_type: uniprot, name: UniProt2Reactome_All_Levels.txt}
+        tag: "{id_type}"
+        url: "{reactome}/{name}"
+        file: "{name}"
+    # Reactome files have no header line.
+    parser:
+      name: table
+      dataset: pathway_mappings
+      keep: reactome_human
+      tag_column: id_type
+      read: {names: [identifier, pathway_id, url, pathway_name, evidence, species]}
+  - source: reactome
+    datasets: [pathways]
+    files: [{tag: "", url: "{reactome}/ReactomePathways.txt", file: ReactomePathways.txt}]
+    parser:
+      name: table
+      dataset: pathways
+      keep: reactome_human
+      read: {names: [pathway_id, pathway_name, species]}
+  - source: reactome
+    datasets: [pathway_relations]
+    files: [{tag: "", url: "{reactome}/ReactomePathwaysRelation.txt", file: ReactomePathwaysRelation.txt}]
+    parser:
+      name: table
+      dataset: pathway_relations
+      keep: reactome_human_relation
+      read: {names: [parent_pathway_id, child_pathway_id]}
+  - source: string
+    datasets: [protein_links]
+    files: [{tag: "", url: "{string}/protein.links.detailed.{string_version}/9606.protein.links.detailed.{string_version}.txt.gz", file: "9606.protein.links.detailed.{string_version}.txt.gz"}]
+    parser: {name: table, dataset: protein_links, read: {sep: " "}}
+  - source: string
+    datasets: [protein_info]
+    files: [{tag: "", url: "{string}/protein.info.{string_version}/9606.protein.info.{string_version}.txt.gz", file: "9606.protein.info.{string_version}.txt.gz"}]
+    parser: {name: table, dataset: protein_info}
+  - source: string
+    datasets: [protein_aliases]
+    files: [{tag: "", url: "{string}/protein.aliases.{string_version}/9606.protein.aliases.{string_version}.txt.gz", file: "9606.protein.aliases.{string_version}.txt.gz"}]
+    parser: {name: table, dataset: protein_aliases}
+  - source: biogrid
+    datasets: [interactions]
+    files:
+      - tag: ""
+        url: https://downloads.thebiogrid.org/Download/BioGRID/Latest-Release/BIOGRID-ORGANISM-LATEST.tab3.zip
+        file: BIOGRID-ORGANISM-LATEST.tab3.zip
+    parser: {name: zipped, members: {interactions: "*Homo_sapiens*"}}
+
+  # --- benchmarks
+  - source: proteingym
+    datasets: [dms_reference]
+    files: [{tag: "", url: "{proteingym_reference}/DMS_substitutions.csv", file: DMS_substitutions.csv}]
+    parser: {name: reference, dataset: dms_reference, keep_human: true}
+  - source: proteingym
+    datasets: [clinical_reference]
+    files: [{tag: "", url: "{proteingym_reference}/clinical_substitutions.csv", file: clinical_substitutions.csv}]
+    parser: {name: reference, dataset: clinical_reference, keep_human: false}
+  - source: proteingym
+    datasets: [dms_substitutions]
+    files: [{tag: "", url: "{proteingym}/DMS_ProteinGym_substitutions.zip", file: DMS_ProteinGym_substitutions.zip}]
+    parser:
+      name: substitutions
+      dataset: dms_substitutions
+      id_column: DMS_id
+      columns: [mutant, DMS_score, DMS_score_bin]
+      human_only: true
+  - source: proteingym
+    datasets: [clinical_substitutions]
+    files: [{tag: "", url: "{proteingym}/clinical_ProteinGym_substitutions.zip", file: clinical_ProteinGym_substitutions.zip}]
+    parser:
+      name: substitutions
+      dataset: clinical_substitutions
+      id_column: protein
+      columns: [protein, mutant, DMS_bin_score]
+      human_only: false
+  - source: clinvar_vs_benign
+    datasets: [variants]
+    files:
+      - each: [GPN-Star-V100, GPN-Star-P243, GPN-Star-M447]
+        tag: "{item}"
+        url: "{hf}/songlab/clinvar_vs_benign/resolve/main/predictions/{item}.parquet"
+        file: "{item}.parquet"
+      - {tag: test, url: "{hf}/songlab/clinvar_vs_benign/resolve/main/test.parquet", file: test.parquet}
+    parser: clinvar_vs_benign
+  - source: gnomad_balanced
+    datasets: [variants]
+    files: [{tag: "", url: "{hf}/songlab/gnomad_balanced/resolve/main/test.parquet", file: test.parquet}]
+    parser: {name: parquet, dataset: variants}
+  - source: spectralbio
+    datasets: [variants]
+    files:
+      - each:
+          - {subset: brca1_full_filtered, path: brca1/brca1_full_filtered_v1.json, name: brca1_full_filtered_v1.json}
+          - {subset: brca1_transfer100, path: brca1/brca1_transfer100_v1.json, name: brca1_transfer100_v1.json}
+          - {subset: tp53_canonical, path: tp53/tp53_canonical_v1.json, name: tp53_canonical_v1.json}
+        tag: "{subset}"
+        url: "{hf}/DaviBonetto/spectralbio-clinvar/resolve/main/benchmarks/{path}"
+        file: "{name}"
+    parser: spectralbio
+
+  # --- regulatory, drug safety and long-range benchmark
+  - source: encode
+    datasets: [ccre_registry]
+    files: [{tag: V4, url: "https://downloads.wenglab.org/Registry-V4/GRCh38-cCREs.bed", file: GRCh38-cCREs.bed}]
+    parser:
+      name: table
+      dataset: ccre_registry
+      read: {names: [chrom, start, end, dhs_accession, ccre_accession, ccre_class]}
+  - source: faers
+    datasets: [demo, drug, reac, outc, rpsr, ther, indi]
+    # Ten quarters (2024q1 to 2026q2): the severe-outcome model needs a time split.
+    files:
+      - each: [2024q1, 2024q2, 2024q3, 2024q4, 2025q1, 2025q2, 2025q3, 2025q4, 2026q1, 2026q2]
+        tag: "{item}"
+        url: "{faers}/faers_ascii_{item}.zip"
+        file: "faers_ascii_{item}.zip"
+    parser: faers
+    refresh_when_files_added: true
+  - source: long_range_benchmark
+    datasets: [causal_eqtl]
+    files: [{tag: "", url: "{long_range}/variant_effect_causal_eqtl/All_Tissues.csv", file: All_Tissues.csv}]
+    parser: {name: csv, dataset: causal_eqtl}
+  - source: long_range_benchmark
+    datasets: [pathogenic_coding]
+    files: [{tag: "", url: "{long_range}/variant_effect_pathogenic/vep_pathogenic_coding.csv", file: vep_pathogenic_coding.csv}]
+    parser: {name: csv, dataset: pathogenic_coding}
+  - source: long_range_benchmark
+    datasets: [pathogenic_non_coding]
+    files: [{tag: "", url: "{long_range}/variant_effect_pathogenic/vep_pathogenic_non_coding.csv", file: vep_pathogenic_non_coding.csv}]
+    parser: {name: csv, dataset: pathogenic_non_coding}
+
+  # --- drugs and targets
+  - source: chembl
+    datasets: [compounds]
+    files:
+      - tag: "{chembl_release}"
+        url: "{chembl}/chembl_{chembl_release}_chemreps.txt.gz"
+        file: "chembl_{chembl_release}_chemreps.txt.gz"
+    parser: {name: table, dataset: compounds}
+  - source: chembl
+    datasets: [uniprot_mapping]
+    files:
+      - {tag: "{chembl_release}", url: "{chembl}/chembl_uniprot_mapping.txt", file: chembl_uniprot_mapping.txt}
+    parser:
+      name: table
+      dataset: uniprot_mapping
+      read: {names: [uniprot_accession, chembl_target_id, target_name, target_type]}
+  # The yearly time series make the association rows large (Silver reads them into
+  # gene_disease_score_year): no cap, staged as .csv.gz.
+  - source: opentargets
+    datasets: [association_overall_direct]
+    files: {from: opentargets_parts}
+    parser: {name: open_targets, dataset: association_overall_direct}
+    compress: true
+  - source: opentargets
+    datasets: [association_by_datasource_direct]
+    files: {from: opentargets_parts}
+    parser: {name: open_targets, dataset: association_by_datasource_direct}
+    compress: true
+  - source: opentargets
+    datasets: [target]
+    files: {from: opentargets_parts}
+    parser: {name: open_targets, dataset: target}
+    capped: [target]
+  - source: opentargets
+    datasets: [disease]
+    files: {from: opentargets_parts}
+    parser: {name: open_targets, dataset: disease}
+    capped: [disease]
+  - source: opentargets
+    datasets: [drug_molecule]
+    files: {from: opentargets_parts}
+    parser: {name: open_targets, dataset: drug_molecule}
+    capped: [drug_molecule]
+  - source: opentargets
+    datasets: [drug_mechanism_of_action]
+    files: {from: opentargets_parts}
+    parser: {name: open_targets, dataset: drug_mechanism_of_action}
+    capped: [drug_mechanism_of_action]
+  - source: opentargets
+    datasets: [evidence_gwas_credible_sets]
+    files: {from: opentargets_parts}
+    parser: {name: open_targets, dataset: evidence_gwas_credible_sets}
+    capped: [evidence_gwas_credible_sets]
+
+  # --- variant scores (AlphaMissense, CADD and conservation read the staged ClinVar positions)
+  - source: alphamissense
+    datasets: [variant_scores]
+    files:
+      - tag: ""
+        url: https://storage.googleapis.com/dm_alphamissense/AlphaMissense_hg38.tsv.gz
+        file: AlphaMissense_hg38.tsv.gz
+    parser: {name: table, dataset: variant_scores, keep: clinvar_variants}
+    capped: [variant_scores]
+  - source: maps_embeddings
+    datasets: [metadata]
+    files:
+      - {tag: test, url: "{maps}/test-00000-of-00001.parquet", file: test-00000-of-00001.parquet}
+      - range: 8
+        tag: train
+        url: "{maps}/train-{n:05d}-of-00008.parquet"
+        file: "train-{n:05d}-of-00008.parquet"
+    parser: maps
+    capped: [metadata]
+  - source: cadd
+    datasets: [scores]
+    files:
+      - tag: v1.7
+        url: https://huggingface.co/datasets/genomics-commons/cadd-scores/resolve/main/cadd.sqlite.gz
+        file: cadd.sqlite.gz
+    parser: cadd
+  - source: ucsc_conservation
+    datasets: [phylop_100way]
+    files: [{tag: phylop_100way, url: "{ucsc}/phyloP100way/hg38.phyloP100way.bw", file: hg38.phyloP100way.bw}]
+    parser: bigwig
+  - source: ucsc_conservation
+    datasets: [phastcons_100way]
+    files: [{tag: phastcons_100way, url: "{ucsc}/phastCons100way/hg38.phastCons100way.bw", file: hg38.phastCons100way.bw}]
+    parser: bigwig
+  - source: gnomad
+    datasets: [variants]
+    files:
+      - each: [chr1, chr2, chr3, chr4, chr5, chr6, chr7, chr8, chr9, chr10, chr11, chr12, chr13, chr14, chr15, chr16, chr17, chr18, chr19, chr20, chr21, chr22, chrX, chrY]
+        tag: "{item}"
+        url: "{gnomad}/chr={item}/gnomad.genomes.v4.1.1.sites.{item}.parquet"
+        file: "gnomad.genomes.v4.1.1.sites.{item}.parquet"
+    parser: gnomad
+    capped: [variants]
+  # Gene constraint of gnomAD v4.1 (CC0): one row per gene, the canonical or MANE Select
+  # transcript. Silver reads these columns only (pLI, LOEUF, loss-of-function counts,
+  # missense z-score); NA stays text.
+  - source: gnomad_constraint
+    datasets: [metrics]
+    files:
+      - {tag: v4.1, url: "{gnomad_constraint}/gnomad.v4.1.constraint_metrics.tsv", file: gnomad.v4.1.constraint_metrics.tsv}
+    parser:
+      name: table
+      dataset: metrics
+      keep: canonical_or_mane
+      usecols_in: [gene, gene_id, transcript, canonical, mane_select, lof.obs, lof.exp, lof.oe, lof.pLI, lof.oe_ci.upper, mis.z_score]
+
+  # --- Tahoe-100M
+  - source: tahoe
+    datasets: [cell_line_metadata]
+    files: [{tag: "", url: "{tahoe}/cell_line_metadata.parquet", file: cell_line_metadata.parquet}]
+    parser: {name: metadata, dataset: cell_line_metadata}
+  - source: tahoe
+    datasets: [drug_metadata]
+    files: [{tag: "", url: "{tahoe}/drug_metadata.parquet", file: drug_metadata.parquet}]
+    parser: {name: metadata, dataset: drug_metadata}
+  - source: tahoe
+    datasets: [gene_metadata]
+    files: [{tag: "", url: "{tahoe}/gene_metadata.parquet", file: gene_metadata.parquet}]
+    parser: {name: metadata, dataset: gene_metadata}
+  - source: tahoe
+    datasets: [sample_metadata]
+    files: [{tag: "", url: "{tahoe}/sample_metadata.parquet", file: sample_metadata.parquet}]
+    parser: {name: metadata, dataset: sample_metadata}
+  - source: tahoe
+    datasets: [pseudobulk_differential_expression]
+    files:
+      - range: 1026
+        tag: ""
+        url: "{tahoe}/pseudobulk_differential_expression/train-{n:05d}-of-01026.parquet"
+        file: "pseudobulk_differential_expression_{n:05d}.parquet"
+    parser: {name: metadata, dataset: pseudobulk_differential_expression}
+    capped: [pseudobulk_differential_expression]
+
+  # --- batch 4: sources for the Gold use cases (2026-11-11)
+  - source: acmg
+    datasets: [secondary_findings_genes]
+    # The NCBI page answers scripts with a browser check: save it by hand as HTML.
+    files:
+      - tag: ""
+        url: "manual:https://www.ncbi.nlm.nih.gov/clinvar/docs/acmg/"
+        file: acmg_secondary_findings.html
+    parser: acmg
+    keep_manual: true
+  - source: alphafold
+    datasets: [residue_confidence]
+    files:
+      - tag: "{alphafold_version}"
+        url: "{alphafold}/UP000005640_9606_HUMAN_{alphafold_version}.tar"
+        file: "UP000005640_9606_HUMAN_{alphafold_version}.tar"
+    parser: alphafold
+    capped: [residue_confidence]
+  - source: gnomad_mtdna
+    datasets: [variants]
+    files:
+      - tag: v3.1
+        url: "{gnomad_mtdna}/gnomad.genomes.v3.1.sites.chrM.reduced_annotations.tsv"
+        file: gnomad.genomes.v3.1.sites.chrM.reduced_annotations.tsv
+    parser: {name: table, dataset: variants}
+  - source: thousand_genomes
+    datasets: [variants]
+    # GRCh38 sites-only VCF with population frequencies; ClinVar SNVs kept.
+    files:
+      - tag: "20190312"
+        url: "{thousand_genomes}/ALL.wgs.shapeit2_integrated_snvindels_v2a.GRCh38.27022019.sites.vcf.gz"
+        file: ALL.wgs.shapeit2_integrated_snvindels_v2a.GRCh38.27022019.sites.vcf.gz
+    parser: {name: vcf, dataset: variants, info_keys: [AF, AFR_AF, AMR_AF, EAS_AF, EUR_AF, SAS_AF], keep: clinvar_variants}
+  - source: ensembl_compara
+    datasets: [orthologues, paralogues]
+    # All human protein homologies of the Ensembl FTP, saved by hand (BioMart
+    # answered 504 and 502 to the whole-genome queries): human paralogues, and
+    # orthologues of 7 species from mouse to yeast for gene age and conservation.
+    files:
+      - tag: "{ensembl_release}"
+        url: "manual:https://ftp.ensembl.org/pub/current/tsv/ensembl-compara/homologies/homo_sapiens/"
+        file: "Compara.{ensembl_release}.protein_default.homologies.tsv.gz"
+    parser:
+      name: homologies
+      species: [mus_musculus, gallus_gallus, xenopus_tropicalis, danio_rerio, drosophila_melanogaster, caenorhabditis_elegans, saccharomyces_cerevisiae]
+    keep_manual: true
+  - source: encode
+    datasets: [enhancer_gene_links]
+    files: {from: encode_re2g}
+    # The model variants carry different feature columns: the shared ones are kept.
+    # All biosamples, no cap (owner, 2026-11-12): the cap kept 108 of 752.
+    parser:
+      name: table
+      dataset: enhancer_gene_links
+      tag_column: biosample
+      rename: {TargetGeneEnsembl_ID: TargetGeneEnsemblID}
+      columns: [chr, start, end, name, class, TargetGene, TargetGeneEnsemblID, TargetGeneTSS, isSelfPromoter, CellType, Score]
+    refresh_when_files_added: true
+  - source: collectri
+    datasets: [regulons]
+    files:
+      - {tag: "8192729", url: "{collectri}/CollecTRI_regulons.csv/content", file: CollecTRI_regulons.csv}
+    parser: {name: csv, dataset: regulons}
+  # Consensus gene ages of human proteins (Liebeskind, McWhite and Marcotte 2016,
+  # Genome Biol Evol 8:1812; marcottelab/Gene-Ages, MIT licence): mode age, the age
+  # distribution over 13 orthology algorithms and the error columns.
+  - source: gene_ages
+    datasets: [consensus]
+    files:
+      - {tag: master, url: "{gene_ages}/Main/main_HUMAN.csv", file: main_HUMAN.csv}
+    parser: {name: csv, dataset: consensus, rename: {"Unnamed: 0": protein_accession}}
+  - source: iedb
+    datasets: [epitopes]
+    # The IEDB server refuses scripted downloads (HTTP 403): save both exports by hand.
+    files: [{tag: v3, url: "manual:https://www.iedb.org/database_export.php", file: epitope_full_v3.zip}]
+    parser: {name: iedb, dataset: epitopes}
+    capped: [epitopes]
+    keep_manual: true
+  - source: iedb
+    datasets: [mhc_ligands]
+    # 35 of 112 columns (owner, 2026-11-12): identity, peptide, source protein and
+    # organism, host, disease, assay result, HLA allele. The rest is empty, free
+    # text or reference text; no cap. Tag `v3-columns` stages it again over the
+    # first run, which the 1 GB cap cut after 900,000 rows.
+    files: [{tag: v3-columns, url: "manual:https://www.iedb.org/database_export.php", file: mhc_ligand_full_single_file.zip}]
+    parser:
+      name: iedb
+      dataset: mhc_ligands
+      columns:
+        - "Assay ID | IEDB IRI"
+        - "Reference | PMID"
+        - "Reference | Date"
+        - "Epitope | Epitope IRI"
+        - "Epitope | Object Type"
+        - "Epitope | Name"
+        - "Epitope | Reference Name"
+        - "Epitope | Modified residues"
+        - "Epitope | Modifications"
+        - "Epitope | Starting Position"
+        - "Epitope | Ending Position"
+        - "Epitope | Source Molecule"
+        - "Epitope | Source Molecule IRI"
+        - "Epitope | Molecule Parent"
+        - "Epitope | Molecule Parent IRI"
+        - "Epitope | Source Organism"
+        - "Epitope | Species"
+        - "Epitope | Species IRI"
+        - "Related Object | Epitope Relation"
+        - "Related Object | Name"
+        - "Host | Name"
+        - "Host | IRI"
+        - "in vivo Process | Process Type"
+        - "in vivo Process | Disease"
+        - "in vivo Process | Disease IRI"
+        - "Assay | Method"
+        - "Assay | Response measured"
+        - "Assay | Qualitative Measurement"
+        - "Assay | Measurement Inequality"
+        - "Assay | Quantitative measurement"
+        - "Assay | Units"
+        - "Antigen Presenting Cell | Name"
+        - "MHC Restriction | Name"
+        - "MHC Restriction | Class"
+        - "MHC Restriction | Evidence Code"
+    keep_manual: true
+    refresh_when_files_added: true
+  - source: depmap
+    datasets: [models]
+    # The DepMap portal answers scripts with a browser check: save both files by hand.
+    files:
+      - tag: ""
+        url: "manual:https://depmap.org/portal/data_page/?tab=allData"
+        file: Model.csv
+    parser: {name: csv, dataset: models}
+    keep_manual: true
+  - source: depmap
+    datasets: [gene_effect]
+    # No cap: the rows (model, gene, effect) are about twice the 500 MB source
+    # file; the first run stopped at the cap after 1,300 models. The tag
+    # `uncapped` stages it again over that cut run.
+    files:
+      - tag: uncapped
+        url: "manual:https://depmap.org/portal/data_page/?tab=allData"
+        file: CRISPRGeneEffect.csv
+    parser: depmap_effect
+    keep_manual: true
+    refresh_when_files_added: true
+  - source: aact
+    datasets: [studies, conditions, browse_conditions, interventions, browse_interventions, keywords, eligibilities]
+    # The AACT download page could not be read by script: save the newest
+    # pipe-delimited flat-file zip by hand under this name. A field in double
+    # quotes may hold a `|`, a line break or a quote: read it quoted.
+    files:
+      - tag: ""
+        url: "manual:https://aact.ctti-clinicaltrials.org/"
+        file: aact_flatfiles.zip
+    keep_manual: true
+    parser:
+      name: zipped
+      read: {sep: "|", quoted: true}
+      # Only the columns Silver reads (studies: all of them).
+      members:
+        studies: studies.txt
+        conditions: {file: conditions.txt, usecols: [nct_id, name]}
+        browse_conditions:
+          file: browse_conditions.txt
+          usecols: [nct_id, mesh_term, mesh_type]
+        interventions:
+          file: interventions.txt
+          usecols: [id, nct_id, intervention_type, name]
+        browse_interventions:
+          file: browse_interventions.txt
+          usecols: [nct_id, mesh_term, mesh_type]
+        keywords: {file: keywords.txt, usecols: [nct_id, name]}
+        eligibilities:
+          file: eligibilities.txt
+          usecols:
+            - nct_id
+            - sampling_method
+            - gender
+            - minimum_age
+            - maximum_age
+            - healthy_volunteers
+            - population
+            - criteria
+            - gender_description
+            - gender_based
+            - adult
+            - child
+            - older_adult
+    capped: [eligibilities]
+  - source: ddinter
+    datasets: [interactions]
+    # CC BY-NC-SA 4.0: private, never in git.
+    files:
+      - each: [A, B, D, H, L, P, R, V]
+        tag: "{item}"
+        url: "{ddinter}/ddinter_downloads_code_{item}.csv"
+        file: "ddinter_downloads_code_{item}.csv"
+    parser: {name: csv, dataset: interactions}
+
+  # --- energy additions for the Gold use cases (2026-11-11)
+  - source: smard
+    ecosystem: energy
+    datasets: [balancing_energy]
+    # Exported by hand from the SMARD download centre (bidding zone DE/LU, quarter-hour).
+    files:
+      - tag: "2024-11-01..2026-11-12"
+        url: "manual:https://www.smard.de/en/downloadcenter/download-market-data"
+        file: manual/Balancing_energy_202411010000_202611120000_Quarterhour.csv
+    parser: {name: table, dataset: balancing_energy, read: {sep: ";"}}
+    keep_manual: true
+  - source: smard
+    ecosystem: energy
+    datasets: [commercial_exchanges]
+    files:
+      - tag: "2024-11-01..2026-11-12"
+        url: "manual:https://www.smard.de/en/downloadcenter/download-market-data"
+        file: manual/Scheduled_commercial_exchanges_202411010000_202611120000_Quarterhour.csv
+    parser: {name: table, dataset: commercial_exchanges, read: {sep: ";"}}
+    keep_manual: true
+  - source: energy_charts
+    ecosystem: energy
+    datasets: [physical_flows]
+    # Fraunhofer ISE Energy-Charts, CC BY 4.0, attribution "energy-charts.info".
+    files: {from: energy_charts_months}
+    parser: energy_charts
+    # The public API answered 429 after 6 calls with a 2 s pause.
+    pause_seconds: 10
+  - source: era5
+    ecosystem: energy
+    datasets: [wind_100m_daily]
+    # ERA5 reanalysis (Copernicus Climate Change Service, CC BY 4.0, attribution
+    # "Generated using Copernicus Climate Change Service information") through the
+    # Open-Meteo archive API: wind speed at 100 m, one call per year and batch of cells.
+    # Silver reads the daily mean and the daily mean of the cubed speed only.
+    files: {from: era5_batches}
+    parser: era5_daily
+    pause_seconds: 10
+  - source: entsoe_observatory
+    ecosystem: energy
+    datasets: [zone_daily]
+    # Day-ahead prices of the ENTSO-E Transparency Platform (re-use with attribution
+    # "ENTSO-E Transparency Platform"), daily per bidding zone, as published by the
+    # hsilvosa/entsoe-observatory dataset. Silver reads the price mean and its coverage
+    # of Germany (DE_LU) and of the 13 neighbour zones of the price spread only.
+    files:
+      - tag: zone_daily
+        url: "{hf}/hsilvosa/entsoe-observatory/resolve/main/data/zone_daily/part-0.parquet"
+        file: zone_daily.parquet
+    parser:
+      name: parquet_rows
+      dataset: zone_daily
+      columns: [zone_key, local_date, price_eur_mean, price_coverage]
+      key: zone_key
+      values: [DE_LU, AT, BE, CH, CZ, DK_1, DK_2, FR, HU, IT_NORD, NL, NO_2, PL, SI]
+  # Eurostat sts_trtu_m (free re-use with source named): German retail trade except motor
+  # vehicles (G47), volume of sales (VOL_SLS), calendar adjusted, index 2021 = 100,
+  # monthly from 2018-01 (105 values at 2026-11-23). Silver reads these columns only.
+  - source: eurostat
+    ecosystem: commerce
+    datasets: [retail_trade]
+    files:
+      - tag: "2018-01"
+        url: "{eurostat}/sts_trtu_m/M.VOL_SLS.G47.CA.I21.DE?format=SDMX-CSV&startPeriod=2018-01"
+        file: sts_trtu_m_retail_trade.csv
+    parser:
+      name: table
+      dataset: retail_trade
+      read: {sep: ",", quoted: true}
+      usecols_in: [indic_bt, nace_r2, s_adj, unit, geo, TIME_PERIOD, OBS_VALUE, OBS_FLAG]
+  # BKG VG250 (edition 31.12): the point of every German municipality, the key `AGS` with
+  # `LON_DEZ` and `LAT_DEZ` (decimal degrees, ETRS89/WGS84). Licence dl-de/by-2-0,
+  # attribution "© BKG (year of the last data retrieval) dl-de/by-2-0". Silver reads
+  # these three columns only.
+  - source: vg250
+    ecosystem: energy
+    datasets: [municipality_point]
+    files:
+      - tag: "12-31"
+        url: "{bkg_vg250}/vg250_12-31.ee.excel.ebenen.zip"
+        file: vg250_excel.zip
+    parser: vg250_points
+
+  # --- energy and commerce sources of the first Bronze load; the staged file names stay
+  # the same (the Bronze loader finds a file by its dataset name).
+  # SMARD chart API (public): one file per weekly chunk of each series in `smard_series`.
+  - source: smard
+    ecosystem: energy
+    datasets: [energy_timeseries]
+    files: {from: smard_series}
+    parser: smard_chart
+    pause_seconds: 0.5
+  # DWD open data: the recent, historical and solar zip of each station and category.
+  # An extracted folder in data/raw/dwd/<station>/<category>/<recent|historical> (solar:
+  # <station>/solar) is used as it is and kept (`keep_manual`); only the missing files are
+  # downloaded, and each downloaded zip is deleted after its parse.
+  - source: dwd
+    ecosystem: energy
+    datasets:
+      - air_temperature
+      - cloudiness
+      - moisture
+      - precipitation
+      - pressure
+      - sun
+      - wind
+      - dew_point
+      - soil_temperature
+      - visibility
+      - cloud_type
+      - wind_synop
+      - extreme_wind
+      - weather_phenomena
+      - solar
+      - station_geography
+      - station_name_history
+      - device_instrument
+      - parameter_unit
+      - missing_value_periods
+    files: {from: dwd_files}
+    parser: {name: dwd_zip}
+    keep_manual: true
+  # MaStR full export (Bundesnetzagentur): the solar, storage and gas object types. The
+  # other types are staged and loaded already. Not staged: electricity consumers.
+  - source: mastr
+    ecosystem: energy
+    datasets:
+      - einheiten_solar
+      - anlagen_eeg_solar
+      - einheiten_stromspeicher
+      - anlagen_eeg_speicher
+      - anlagen_stromspeicher
+      - einheiten_gaserzeuger
+      - einheiten_gasspeicher
+      - anlagen_gasspeicher
+      - einheiten_gasverbraucher
+    files: {from: mastr_export}
+    parser:
+      name: mastr_xml
+      prefixes:
+        EinheitenSolar: einheiten_solar
+        AnlagenEegSolar: anlagen_eeg_solar
+        EinheitenStromSpeicher: einheiten_stromspeicher
+        AnlagenEegSpeicher: anlagen_eeg_speicher
+        AnlagenStromSpeicher: anlagen_stromspeicher
+        EinheitenGasErzeuger: einheiten_gaserzeuger
+        EinheitenGasSpeicher: einheiten_gasspeicher
+        AnlagenGasSpeicher: anlagen_gasspeicher
+        EinheitenGasverbraucher: einheiten_gasverbraucher
+    compress: true
+  # BNetzA power plant list: the CSV list and the summary of planned capacity additions.
+  - source: power_plant_list
+    ecosystem: energy
+    datasets: [kraftwerksliste, zu_und_rueckbau]
+    files:
+      - tag: kraftwerksliste
+        url: "{bnetza_plants}/Kraftwerksliste_CSV.csv?__blob=publicationFile&v=9"
+        file: Kraftwerksliste_CSV.csv
+      - tag: zu_und_rueckbau
+        url: "{bnetza_plants}/ZuUndRueckbau.xlsx?__blob=publicationFile&v=12"
+        file: ZuUndRueckbau.xlsx
+    parser: power_plant_list
+  # Redispatch measures 2013 to 2020 (netztransparenz.de). No open-data licence:
+  # reproduction needs written TSO consent, so the data stays local and is never
+  # committed. The current publication (from about October 2023) has no direct endpoint
+  # and is not staged.
+  - source: redispatch
+    ecosystem: energy
+    datasets: [redispatch_measures]
+    files:
+      - tag: archive_2013_2020
+        url: "{netztransparenz}/2025-09-17%20redispatch%20export%202013-2020.zip"
+        file: redispatch_export_2013_2020.zip
+    parser: redispatch
+  # Honda IoT: files saved by hand, one per frequency and dataset.
+  - source: honda_iot
+    ecosystem: energy
+    datasets: [electricity_P, electricity_W, heating_P, heating_W, cooling_P, cooling_W, weather]
+    files:
+      - each: &honda_datasets [electricity_P, electricity_W, heating_P, heating_W, cooling_P, cooling_W, weather]
+        tag: "1min:{item}"
+        url: "manual:Honda IoT file 1min/{item}.csv.gz"
+        file: "1min/{item}.csv.gz"
+      - each: *honda_datasets
+        tag: "15min:{item}"
+        url: "manual:Honda IoT file 15min/{item}.csv.gz"
+        file: "15min/{item}.csv.gz"
+      - each: *honda_datasets
+        tag: "1h:{item}"
+        url: "manual:Honda IoT file 1h/{item}.csv.gz"
+        file: "1h/{item}.csv.gz"
+    parser:
+      name: honda_iot
+      columns:
+        electricity_P: [frequency, datetime_utc, total, PV, CHP]
+        electricity_W: [frequency, datetime_utc, total, PV, CHP]
+        heating_P: [frequency, datetime_utc, total, CHP_heat, CHP_elec]
+        heating_W: [frequency, datetime_utc, total, CHP_heat, CHP_elec]
+        cooling_P: [frequency, datetime_utc, total, cool_elec]
+        cooling_W: [frequency, datetime_utc, total, cool_elec]
+        weather: [frequency, datetime_utc, WeatherStation.Weather.Ta, WeatherStation.Weather.Igm]
+    keep_manual: true
+  # REES46 events: the two monthly files saved by hand.
+  - source: rees46
+    ecosystem: commerce
+    datasets: [events]
+    files:
+      - tag: "2019-Oct"
+        url: "manual:REES46 events file 2019-Oct.csv"
+        file: 2019-Oct.csv
+      - tag: "2019-Nov"
+        url: "manual:REES46 events file 2019-Nov.csv"
+        file: 2019-Nov.csv
+    parser:
+      name: events_csv
+      dataset: events
+      columns: [event_time, event_type, product_id, category_id, category_code, brand, price, user_id, user_session]
+    keep_manual: true
+  # GA4 sample ecommerce export (public BigQuery dataset): one query per daily table,
+  # staged as JSON lines because an event holds nested lists. A day file that is in
+  # data/raw/ga4 is used and not fetched again; when there are day files, BigQuery is
+  # not asked for the list either.
+  - source: ga4
+    ecosystem: commerce
+    datasets: [events]
+    files: {from: ga4_tables}
+    fetch: bigquery
+    jsonl: true
+    parser: ga4_events

@@ -18,11 +18,24 @@ tests built on this loader and must not be exercised through it.
 
 from __future__ import annotations
 
+import ast
 import sys
 import types
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def genomics_bronze_sources() -> dict:
+    """The SOURCES dict of the genomics Bronze config: source -> datasets."""
+    path = REPO_ROOT / "databricks" / "bronze" / "02_load_genomics_bronze.py"
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.Assign) and any(
+            getattr(t, "id", None) == "SOURCES" for t in node.targets
+        ):
+            return ast.literal_eval(node.value)
+    message = "SOURCES not found in the genomics Bronze config"
+    raise AssertionError(message)
 
 
 def _stub_pyspark() -> None:
@@ -50,23 +63,25 @@ def _exec_notebook(path: Path, namespace: dict) -> dict:
     return namespace
 
 
-def load_wikipedia_text() -> dict:
-    """`databricks/knowledge/wikipedia/_wikipedia_text.py` alone: re, yaml and the
-    standard library only, no Spark names."""
-    namespace: dict = {"__name__": "_wikipedia_text_under_test"}
-    return _exec_notebook(
-        REPO_ROOT / "databricks" / "knowledge" / "wikipedia" / "_wikipedia_text.py",
-        namespace,
-    )
+def _stub_matplotlib() -> None:
+    try:
+        import matplotlib.pyplot
+    except ImportError:
+        matplotlib = types.ModuleType("matplotlib")
+        pyplot = types.ModuleType("matplotlib.pyplot")
+        matplotlib.pyplot = pyplot
+        sys.modules.setdefault("matplotlib", matplotlib)
+        sys.modules.setdefault("matplotlib.pyplot", pyplot)
 
 
-def load_wikipedia_chunks() -> dict:
-    """`databricks/knowledge/wikipedia/_wikipedia_chunks.py` alone: numpy and the
-    standard library at import; the model libraries load inside functions."""
-    namespace: dict = {"__name__": "_wikipedia_chunks_under_test"}
+def load_eda_common() -> dict:
+    """`databricks/eda/_eda_common.py` alone: the pure functions only (Spark and
+    plotting imports are stubs)."""
+    _stub_pyspark()
+    _stub_matplotlib()
+    namespace: dict = {"__name__": "_eda_common_under_test"}
     return _exec_notebook(
-        REPO_ROOT / "databricks" / "knowledge" / "wikipedia" / "_wikipedia_chunks.py",
-        namespace,
+        REPO_ROOT / "databricks" / "eda" / "_eda_common.py", namespace
     )
 
 
@@ -101,14 +116,29 @@ def load_gold_common() -> dict:
     )
 
 
-def load_ml_common() -> dict:
-    """Silver, Gold and Analytics shared libraries in order, then
-    `_ml_common.py` -- the same `%run` chain the ML notebooks use."""
+def load_wikipedia_library() -> dict:
+    """The Silver and Gold shared libraries, then
+    `databricks/knowledge/wikipedia/_wikipedia_common.py` -- the `%run` chain of the
+    Wikipedia notebooks (pure functions only; the model libraries load inside
+    functions)."""
     namespace = load_gold_common()
-    _exec_notebook(
-        REPO_ROOT / "databricks" / "analytics" / "_analytics_common.py", namespace
+    return _exec_notebook(
+        REPO_ROOT / "databricks" / "knowledge" / "wikipedia" / "_wikipedia_common.py",
+        namespace,
     )
+
+
+def load_ml_common() -> dict:
+    """Silver and Gold shared libraries in order, then `_ml_common.py` -- the
+    same `%run` chain the ML notebooks use."""
+    namespace = load_gold_common()
     return _exec_notebook(REPO_ROOT / "databricks" / "ml" / "_ml_common.py", namespace)
+
+
+def load_ml_inspect() -> dict:
+    """The ML shared library, then `_ml_inspect.py` (the pure label-proxy check)."""
+    namespace = load_ml_common()
+    return _exec_notebook(REPO_ROOT / "databricks" / "ml" / "_ml_inspect.py", namespace)
 
 
 def load_model_common() -> dict:
@@ -119,105 +149,11 @@ def load_model_common() -> dict:
     )
 
 
-def load_model_metrics() -> dict:
-    """`_model_metrics.py` alone: numpy only, no Spark names."""
-    namespace: dict = {"__name__": "_model_metrics_under_test"}
-    return _exec_notebook(
-        REPO_ROOT / "databricks" / "models" / "lib" / "_model_metrics.py", namespace
-    )
-
-
 def load_model_libs() -> dict:
-    """The model libraries in the order the notebooks `%run` them."""
+    """The model libraries in the order the notebooks `%run` them: common (with the
+    metrics), fit, evaluate, govern, operate."""
     namespace = load_model_common()
-    for name in (
-        "_model_metrics",
-        "_fit_tabular",
-        "_fit_survival",
-        "_fit_ranking",
-        "_fit_anomaly",
-        "_fit_reconstruction",
-        "_fit_weak",
-        "_fit_rl",
-    ):
-        _exec_notebook(
-            REPO_ROOT / "databricks" / "models" / "lib" / f"{name}.py", namespace
-        )
-    return namespace
-
-
-def load_eval_libs() -> dict:
-    """The model libraries, then the evaluation libraries in the order the
-    evaluation notebooks `%run` them."""
-    namespace = load_model_libs()
-    for name in (
-        "_eval_common",
-        "_eval_tabular",
-        "_eval_survival",
-        "_eval_ranking",
-        "_eval_anomaly",
-        "_eval_reconstruction",
-        "_eval_weak",
-        "_eval_rl",
-        "_eval_specs",
-    ):
-        _exec_notebook(
-            REPO_ROOT / "databricks" / "models" / "lib" / f"{name}.py", namespace
-        )
-    return namespace
-
-
-def load_foundation_libs() -> dict:
-    """The model libraries, then the foundation libraries in the order the foundation
-    notebooks `%run` them."""
-    namespace = load_model_libs()
-    for name in (
-        "_fit_foundation_ts",
-        "_fit_foundation_tab",
-        "_fit_foundation_anomaly",
-        "_fit_foundation_survival",
-        "_fit_foundation_rank",
-        "_fit_foundation_rl",
-        "_fit_foundation_stack",
-    ):
-        _exec_notebook(
-            REPO_ROOT / "databricks" / "models" / "lib" / f"{name}.py", namespace
-        )
-    return namespace
-
-
-def load_approval_libs() -> dict:
-    """The model shared library, then the approval libraries in the order the
-    approval notebooks `%run` them."""
-    namespace = load_model_common()
-    for name in ("_approval_rules", "_approval_render"):
-        _exec_notebook(
-            REPO_ROOT / "databricks" / "models" / "lib" / f"{name}.py", namespace
-        )
-    return namespace
-
-
-def load_registry_libs() -> dict:
-    """The evaluation libraries, then the approval rules and the registry
-    libraries in the order the registry notebooks `%run` them."""
-    namespace = load_eval_libs()
-    for name in ("_approval_rules", "_registry_rules", "_registry_check"):
-        _exec_notebook(
-            REPO_ROOT / "databricks" / "models" / "lib" / f"{name}.py", namespace
-        )
-    return namespace
-
-
-def load_operate_libs() -> dict:
-    """The evaluation libraries, then the registry, operate-rules, operate-windows
-    and operate-requests libraries in the order the operate notebooks `%run` them."""
-    namespace = load_eval_libs()
-    for name in (
-        "_registry_rules",
-        "_operate_rules",
-        "_operate_windows",
-        "_operate_requests",
-    ):
+    for name in ("_model_fit", "_model_evaluate", "_model_govern", "_model_operate"):
         _exec_notebook(
             REPO_ROOT / "databricks" / "models" / "lib" / f"{name}.py", namespace
         )

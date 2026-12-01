@@ -34,10 +34,10 @@ jobs:
         run: python -m pip install ruff==0.16.2
 
       - name: Run ruff check
-        run: ruff check . --exclude data/ --exclude docs/ --exclude archive/ --exclude .terraform/
+        run: ruff check . --exclude data/ --exclude docs/
 
       - name: Run ruff format --check
-        run: ruff format . --exclude data/ --exclude docs/ --exclude archive/ --exclude .terraform/ --check
+        run: ruff format . --exclude data/ --exclude docs/ --check
 
   workflow-lint:
     name: GitHub Actions workflow lint
@@ -82,7 +82,7 @@ jobs:
           DOC_REF_SCAN_SUFFIXES = {".py", ".sql", ".yml", ".yaml", ".tf", ".md"}
           DOC_REF_SKIP_DIRS = {
               ".git", ".venv", "venv", "node_modules", ".terraform",
-              "docs", "data", "archive",
+              "docs", "data",
           }
           MAX_PHASE = 40
           _SUBPHASE = re.compile(
@@ -169,8 +169,8 @@ jobs:
       - name: Run unit tests
         env:
           PYTHONPATH: ${{ github.workspace }}
-        # Marker-based selection across the whole tests/ tree (tests/schemas/,
-        # tests/silver/, tests/gold/, tests/unit/) -- a test collects here
+        # Marker-based selection across the whole tests/ tree (tests/models/,
+        # tests/unit/ and tests/test_repository_rules.py) -- a test collects here
         # because it carries @pytest.mark.unit, not because of which
         # directory it lives in. No empty-suite tolerance: a real unit-test
         # suite exists now, so a zero-collected result is a real regression,

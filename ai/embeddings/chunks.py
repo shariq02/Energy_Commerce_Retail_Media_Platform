@@ -232,7 +232,7 @@ def read_wikipedia(wiki_dir: Path, progress=None) -> Corpus:
     chunk_file = wiki_dir / wc.CHUNKS_NAME
     if not chunk_file.is_file():
         raise FileNotFoundError(
-            f"{chunk_file} not found: run notebook 05, then fetch the chunks part"
+            f"{chunk_file} not found: run notebook 02_wikipedia_embeddings, then fetch the chunks part"
         )
     by_id = {int(a["unit_id"].removeprefix(wp.UNIT_PREFIX)): a for a in articles}
     chunks, seen, models = [], set(), set()

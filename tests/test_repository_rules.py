@@ -1,0 +1,3449 @@
+"""Unit tests for the repository rules: the pure (non-Spark-API) parts of the shared
+notebook libraries, the static rules of the notebook sources, the schema, mapping and
+contract rules, and the Wikipedia notebook library.
+
+ECRMAP -- Ecosystem-Centric Real-World Multi-Domain Analytics Platform
+Author: Sharique Mohammad
+Date: November 2026
+
+The ML libraries (`_ml_common.py`, the label-proxy check of `_ml_inspect.py`), the
+Silver libraries with their genomics part, the Gold library, the EDA library, the
+Wikipedia library, and the registry rows that the generator builds from the Silver
+structures. The libraries are loaded through `tests/_notebook_loader.py`, which
+reproduces the notebooks' own `%run` chain. Only functions that do not call a live
+Spark API are exercised: those need a real cluster, which this suite does not have.
+
+The layer rules that `lint.py` and CI do not check: a notebook that writes a table
+calls the hard-fail gate, `toPandas` stays in the files that may use it, the build
+code never reads the test partition, shared tables are reached through the helpers,
+and the findings call of every model notebook is complete. The header, the cell limit
+and the document references are checked by `lint.py`, not here.
+
+The source contracts and their mappings (energy and weather), the Bronze merge rules,
+the source-to-ecosystem map, the cross-ecosystem join rules and the static structure
+of the shared_conformed setup notebook. The Bronze data lives in Databricks, so no test
+validates rows.
+
+The Wikipedia library is loaded after the Silver and Gold libraries; tokens are counted
+as words and the model is a fake, so nothing is read from Databricks. All tests write
+only to a temporary folder.
+"""
+
+from __future__ import annotations
+
+import ast
+import copy
+import datetime as dt
+import json
+import re
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pandas as pd
+import pytest
+import yaml
+
+from ai.embeddings import chunks as local_chunks
+from scripts.knowledge import wikipedia_prepare as wp
+from src.schemas._generate_field_classes import (
+    _genomics_namespace,
+    _semantic_namespace,
+    assert_registry_complete,
+    build_rows,
+)
+from src.schemas._silver_notebook_scan import (
+    all_read_silver_tables,
+    silver_notebooks,
+    write_silver_targets,
+)
+from src.schemas.reference.cross_ecosystem_join_rules import (
+    CONFORMED_DIMENSIONS,
+    ENERGY_LOCAL_DIMENSIONS,
+    JoinMechanism,
+    JoinRequest,
+    validate_cross_ecosystem_join,
+)
+from tests._notebook_loader import (
+    REPO_ROOT,
+    genomics_bronze_sources,
+    load_eda_common,
+    load_genomics_common,
+    load_gold_common,
+    load_ml_common,
+    load_ml_inspect,
+    load_model_common,
+    load_model_libs,
+    load_silver_common,
+    load_wikipedia_library,
+)
+
+pytestmark = [pytest.mark.unit, pytest.mark.schema, pytest.mark.ai]
+
+_SILVER = REPO_ROOT / "databricks" / "silver"
+_GOLD = REPO_ROOT / "databricks" / "gold"
+
+
+CALENDARS = [
+    "energy_daily",
+    "quarter_hour",
+    "redispatch",
+    "honda",
+    "clinvar_snapshot",
+    "trial_start",
+    "faers_quarter",
+    "cross_border",
+    "energy_daily_week",
+    "buildout_month",
+    "unit_year",
+    "retail_month",
+]
+
+
+@pytest.fixture(scope="module")
+def ml():
+    return load_ml_common()
+
+
+def _d(s):
+    return dt.date.fromisoformat(s)
+
+
+@pytest.mark.parametrize("key", CALENDARS)
+def test_split_calendars_are_ordered_and_do_not_overlap(ml, key):
+    cal = ml["SPLIT_CALENDARS"][key]
+    assert _d(cal["train"][0]) < _d(cal["train"][1]) < _d(cal["validation"][0])
+    assert _d(cal["validation"][1]) < _d(cal["test"][0])
+
+
+@pytest.mark.parametrize("key", CALENDARS)
+def test_every_calendar_has_an_embargo_and_rolling_blocks_inside_train(ml, key):
+    cal = ml["SPLIT_CALENDARS"][key]
+    assert ml["EMBARGO_DAYS"][key] >= 1
+    for a, b in ml["ROLLING_BLOCKS"][key]:
+        assert _d(cal["train"][0]) <= _d(a) <= _d(b) <= _d(cal["train"][1])
+
+
+@pytest.mark.parametrize(
+    ("date", "expected"),
+    [
+        ("2018-09-30", "excluded"),
+        ("2018-10-01", "train"),
+        ("2023-12-29", "train"),
+        ("2023-12-30", "embargo"),
+        ("2023-12-31", "embargo"),
+        ("2024-01-01", "validation"),
+        ("2024-12-29", "validation"),
+        ("2024-12-30", "embargo"),
+        ("2025-01-01", "test"),
+        ("2026-09-01", "test"),
+    ],
+)
+def test_energy_daily_partition_boundaries(ml, date, expected):
+    assert ml["partition_for_date_py"](date, "energy_daily") == expected
+
+
+def test_redispatch_test_partition_closes_with_the_old_regime(ml):
+    f = ml["partition_for_date_py"]
+    assert f("2020-12-31", "redispatch") == "test"
+    assert f("2021-01-01", "redispatch") == "excluded"
+
+
+def test_partition_dates_never_reappear_after_the_embargo(ml):
+    # walking the calendar day by day must move train -> embargo -> validation
+    # -> embargo -> test and never go backwards
+    order = {"excluded": 0, "train": 1, "embargo": 2, "validation": 3, "test": 4}
+    day = _d("2018-09-25")
+    last = "excluded"
+    seen_test = False
+    while day < _d("2026-01-01"):
+        p = ml["partition_for_date_py"](day.isoformat(), "energy_daily")
+        if p == "embargo":
+            day += dt.timedelta(days=1)
+            continue
+        assert order[p] >= order[last]
+        last = p
+        seen_test = seen_test or p == "test"
+        day += dt.timedelta(days=1)
+    assert seen_test
+
+
+@pytest.mark.parametrize(
+    ("year", "easter"),
+    [(2024, "2024-03-31"), (2025, "2025-04-20"), (2026, "2026-04-05")],
+)
+def test_easter_sunday(ml, year, easter):
+    assert ml["easter_sunday"](year).isoformat() == easter
+
+
+def test_german_holidays_include_the_movable_and_fixed_dates(ml):
+    days = {d.isoformat() for d in ml["holiday_dates"]("DE", 2025)}
+    assert {
+        "2025-04-18",
+        "2025-04-21",
+        "2025-05-29",
+        "2025-06-09",
+        "2025-10-03",
+    } <= days
+
+
+def test_every_market_area_country_has_holiday_rules(ml):
+    assert set(ml["MARKET_AREA_COUNTRY"].values()) <= set(ml["HOLIDAY_RULES"])
+
+
+def test_gap_caps_and_never_filled_are_disjoint_and_non_negative(ml):
+    caps = ml["GAP_LIMIT_CAPS_HOURS"]
+    assert all(v >= 0 for v in caps.values())
+    assert not set(caps) & set(ml["NEVER_FILLED"])
+    assert caps["wind_direction"] == 1
+
+
+def test_realised_lags_below_two_days_are_refused_before_any_spark_call(ml):
+    with pytest.raises(ValueError):
+        ml["add_date_lags"](None, keys=[], date_col="d", cols=["x"], lags=[1])
+    with pytest.raises(ValueError):
+        ml["add_timestamp_lags"](None, keys=[], ts_col="t", cols=["x"], lag_days=[0])
+
+
+def test_derive_contract_classifies_columns_by_clock(ml):
+    contract, classes, defaulted = ml["derive_contract"](
+        [
+            "market_area_code",
+            "local_date",
+            "target_price",
+            "price_lag2",
+            "forecast_total_mwh",
+            "day_of_week",
+            "capacity_net_mw",
+            "mystery",
+            "hub_height_is_missing",
+            "prefix_view_count",
+            "user_hist_session_count",
+        ],
+        keys=["market_area_code"],
+        time_col="local_date",
+        registry=("capacity_net_mw",),
+    )
+    by = {c[0]: c for c in contract}
+    assert by["market_area_code"][1] == "key"
+    assert by["local_date"][1] == "time"
+    assert by["target_price"][1] == "target"
+    assert by["price_lag2"][1:4] == ("feature", "observation_realised", 2)
+    assert by["forecast_total_mwh"][2] == "publication_before_day"
+    assert by["day_of_week"][2] == "calendar"
+    assert by["capacity_net_mw"][2] == "registry_effective"
+    assert by["hub_height_is_missing"][1] == "flag"
+    assert by["prefix_view_count"][2] == "session_prefix"
+    assert by["user_hist_session_count"][2] == "user_history_before_session"
+    assert defaulted == ["mystery"]
+    assert {c[0]: c[1] for c in classes}["target_price"] == "F"
+
+
+def test_derive_contract_skips_provenance_columns(ml):
+    contract, _, _ = ml["derive_contract"](
+        ["dataset_id", "_ml_run_id", "x"], keys=[], time_col=None
+    )
+    assert [c[0] for c in contract] == ["x"]
+
+
+def test_derive_contract_marks_a_declared_label_derived_column(ml):
+    contract, classes, _ = ml["derive_contract"](
+        ["variant_key", "target_flag", "leaky_score", "plain_score"],
+        keys=["variant_key"],
+        time_col=None,
+        label_derived=("leaky_score",),
+        default_clock="static_annotation",
+    )
+    by = {c[0]: c for c in contract}
+    assert by["leaky_score"][1] == "label_derived"
+    assert by["plain_score"][1:3] == ("feature", "static_annotation")
+    assert "leaky_score" not in {c[0] for c in classes}
+
+
+def test_derive_contract_marks_the_columns_named_by_a_part_of_their_name(ml):
+    contract, _, _ = ml["derive_contract"](
+        [
+            "variant_key",
+            "target_is_rare",
+            "gnomad_eur_allele_frequency",
+            "is_rare_variant",
+            "plain_score",
+        ],
+        keys=["variant_key"],
+        time_col=None,
+        label_derived_like=("allele_frequency", "is_rare"),
+        default_clock="static_annotation",
+    )
+    by = {c[0]: c[1] for c in contract}
+    assert by["gnomad_eur_allele_frequency"] == "label_derived"
+    assert by["is_rare_variant"] == "label_derived"
+    assert by["plain_score"] == "feature"
+    # a target is a target even when a part of its name is declared
+    assert by["target_is_rare"] == "target"
+
+
+def test_a_biological_target_class_column_is_no_target(ml):
+    contract, classes, _ = ml["derive_contract"](
+        ["gene_key", "target_class_count", "target_class_enzyme", "target_is_rare"],
+        keys=["gene_key"],
+        time_col=None,
+        default_clock="static_annotation",
+    )
+    by = {c[0]: c[1] for c in contract}
+    assert by["target_class_count"] == "feature"
+    assert by["target_class_enzyme"] == "feature"
+    assert by["target_is_rare"] == "target"
+    assert [c[0] for c in classes if c[1] == "F"] == ["target_is_rare"]
+
+
+def test_is_label_derived_reads_names_and_parts_of_names(ml):
+    f = ml["is_label_derived"]
+    assert f("a", ("a",), ())
+    assert f("x_allele_count", (), ("allele_count",))
+    assert not f("x_score", ("a",), ("allele_count",))
+
+
+def test_the_benchmark_datasets_do_not_read_the_frequency_or_the_coordinates(ml):
+    frequency = {
+        "allele_count",
+        "allele_number",
+        "allele_frequency",
+        "minor_allele_frequency",
+        "minor_allele_count",
+    }
+    for name, dataset in ml["ML_SPEC"]["datasets"].items():
+        if dataset.get("benchmark_set") is None:
+            continue
+        assert frequency <= set(dataset["label_derived"]), name
+        overrides = dataset["contract"]["overrides"]
+        for column in ("variant_key", "contig", "position", "reference_allele"):
+            assert overrides[column][0] == "key", name
+
+
+def test_every_label_derived_like_entry_is_a_non_empty_text(ml):
+    for name, dataset in ml["ML_SPEC"]["datasets"].items():
+        for part in dataset.get("label_derived_like", []):
+            assert isinstance(part, str) and part, name
+
+
+def test_the_registry_tables_that_every_ecosystem_shares_live_once(ml):
+    for name in ml["ML_SHARED_TABLES"]:
+        energy, commerce = ml["ml_fqn"](name, "energy"), ml["ml_fqn"](name, "commerce")
+        assert energy == commerce
+        assert energy.endswith(f".ml_datasets_shared.{name}")
+    assert ".energy_ml_datasets." in ml["ml_fqn"]("dataset_unit", "energy")
+    assert ".commerce_ml_datasets." in ml["ml_fqn"]("dataset_lapse", "commerce")
+    assert ".genomics_ml_datasets." in ml["ml_fqn"]("dataset_variant", "genomics")
+
+
+def test_only_registry_tables_are_shared_and_there_are_seven(ml):
+    assert set(ml["ML_SHARED_TABLES"]) <= set(ml["REGISTRY_DDL"])
+    assert len(ml["ML_SHARED_TABLES"]) == len(ml["REGISTRY_DDL"]) == 7
+    for merged in ("split_specification", "null_rate_profile", "gap_limits"):
+        assert merged not in ml["REGISTRY_DDL"]
+
+
+def test_the_merged_registry_tables_carry_the_columns_they_took_over(ml):
+    manifest = ml["REGISTRY_DDL"]["dataset_manifest"]
+    for column in ("family string", "split_rule string", "embargo_days int"):
+        assert column in manifest
+    classes = ml["REGISTRY_DDL"]["null_class_registry"]
+    assert "null_rate_train double" in classes
+    assert "decision string" in classes
+
+
+def test_every_dataset_belongs_to_a_family_of_its_ecosystem(ml):
+    spec = ml["ML_SPEC"]
+    for name, dataset in spec["datasets"].items():
+        if dataset.get("registered_only"):
+            continue
+        family = spec["families"][dataset["family"]]
+        assert family["ecosystem"] == dataset["ecosystem"], name
+        assert ml["dataset_table"](name) == f"dataset_{dataset['family']}"
+        assert ml["dataset_table"](name) in ml["family_tables"](dataset["ecosystem"])
+
+
+def test_every_built_dataset_declares_a_split_a_fit_and_a_known_calendar(ml):
+    spec = ml["ML_SPEC"]
+    for ecosystem in ("energy", "commerce", "genomics"):
+        for name in ml["built_datasets"](ecosystem):
+            dataset = spec["datasets"][name]
+            assert {"grain", "split", "fit", "target_name"} <= set(dataset), name
+            split = dataset["split"]
+            for key in ("calendar", "default_calendar", "honda_calendar"):
+                if key in split:
+                    assert split[key] in ml["SPLIT_CALENDARS"], name
+            assert dataset["fit"]["fold_mode"] in ("rolling", "grouped", "none")
+
+
+def test_every_built_dataset_declares_every_fit_key(ml):
+    for ecosystem in ("energy", "commerce", "genomics"):
+        for name in ml["built_datasets"](ecosystem):
+            fit = ml["ML_SPEC"]["datasets"][name]["fit"]
+            assert set(ml["FIT_KEYS"]) <= set(fit), name
+
+
+def test_spec_problems_is_empty_for_a_dataset_whose_frame_has_its_columns(ml):
+    datasets = ml["ML_SPEC"]["datasets"]
+    columns = {*datasets["price_daily"]["grain"], "local_date", "market_area_code"}
+    assert ml["spec_problems"]("price_daily", columns) == []
+
+
+def _probe_problems(ml, base, columns, **changes):
+    """spec_problems of a copy of the dataset `base` with `changes`, named `_probe`."""
+    datasets = ml["ML_SPEC"]["datasets"]
+    datasets["_probe"] = {**datasets[base], **changes}
+    try:
+        return ml["spec_problems"]("_probe", columns)
+    finally:
+        del datasets["_probe"]
+
+
+def _price_daily_columns(ml):
+    base = ml["ML_SPEC"]["datasets"]["price_daily"]
+    return {*base["grain"], "local_date", "market_area_code"}
+
+
+def test_spec_problems_names_a_missing_fit_key_and_a_missing_column(ml):
+    base = ml["ML_SPEC"]["datasets"]["price_daily"]
+    fit = {k: v for k, v in base["fit"].items() if k != "date_col"}
+    problems = _probe_problems(ml, "price_daily", {"market_area_code"}, fit=fit)
+    assert "_probe: no fit key date_col" in problems
+    assert "_probe: split column local_date is not in the frame" in problems
+    assert "_probe: grain column local_date is not in the frame" in problems
+
+
+@pytest.mark.parametrize("key", ["max_rows", "min_labelled_rows"])
+@pytest.mark.parametrize("bad", [0, -5, 1.5, "10", True])
+def test_spec_problems_rejects_a_bad_row_limit(ml, key, bad):
+    problems = _probe_problems(
+        ml, "price_daily", _price_daily_columns(ml), **{key: bad}
+    )
+    assert f"_probe: {key} must be a positive whole number" in problems
+
+
+@pytest.mark.parametrize(
+    ("key", "good"), [("max_rows", 1_000_000), ("min_labelled_rows", 10)]
+)
+def test_spec_problems_accepts_a_positive_row_limit(ml, key, good):
+    problems = _probe_problems(
+        ml, "price_daily", _price_daily_columns(ml), **{key: good}
+    )
+    assert problems == []
+
+
+def test_the_monthly_retail_dataset_declares_its_own_label_floor(ml):
+    spec = ml["ML_SPEC"]["datasets"]
+    assert spec["retail_demand_monthly"]["min_labelled_rows"] == 10
+    others = [k for k, v in spec.items() if "min_labelled_rows" in v]
+    assert others == ["retail_demand_monthly"]
+
+
+def test_spec_problems_reports_a_dataset_that_is_not_in_the_spec(ml):
+    assert ml["spec_problems"]("_unknown", set()) == ["_unknown: not in the spec file"]
+
+
+def test_a_label_derived_column_is_never_the_target_or_a_key(ml):
+    for name, dataset in ml["ML_SPEC"]["datasets"].items():
+        derived = set(dataset.get("label_derived", []))
+        assert not derived & set(dataset.get("grain", [])), name
+        assert dataset.get("target_name") not in derived, name
+
+
+def test_the_manifest_row_carries_the_split_specification(ml):
+    columns = ml["split_columns"]("price_daily")
+    assert columns[0] == ml["SPLIT_VERSION"]
+    assert columns[1] == "calendar"
+    assert columns[2] == "calendar:energy_daily"
+    assert columns[3:9] == (
+        *ml["SPLIT_CALENDARS"]["energy_daily"]["train"],
+        *ml["SPLIT_CALENDARS"]["energy_daily"]["validation"],
+        *ml["SPLIT_CALENDARS"]["energy_daily"]["test"],
+    )
+    assert columns[9] == ml["EMBARGO_DAYS"]["energy_daily"]
+    assert len(ml["split_columns"]("survival")) == 13
+
+
+def test_zone_codes_in_the_spec_are_four_distinct_market_areas(ml):
+    rows = ml["ML_SPEC"]["zone_code_map"]
+    assert len({r[0] for r in rows}) == len({r[1] for r in rows}) == 4
+
+
+def test_ecosystem_helpers_scope_a_shared_table(ml):
+    assert ml["ddl_with_ecosystem"]("a string") == "a string, ecosystem string"
+    assert ml["ddl_with_ecosystem"]("a string, ecosystem string") == (
+        "a string, ecosystem string"
+    )
+    assert ml["ecosystem_predicate"]("energy", "dataset_id = 'x'") == (
+        "ecosystem = 'energy' AND (dataset_id = 'x')"
+    )
+
+
+def test_columns_to_drop_uses_the_threshold_and_the_exemptions(ml):
+    rates = {"a": 0.5, "b": 0.95, "c": 1.0, "d": 0.99, "e": 0.0}
+    assert ml["columns_to_drop"](rates, exempt={"d"}) == ["b", "c"]
+
+
+def test_static_imputation_scores_three_methods_on_masked_values(ml):
+    rng = np.random.default_rng(0)
+    n = 400
+    cap = rng.uniform(500, 6000, n)
+    df = pd.DataFrame(
+        {
+            "capacity": cap,
+            "year": rng.integers(2005, 2024, n),
+            "hub": 60 + cap / 60 + rng.normal(0, 2, n),
+        }
+    )
+    scores = ml["static_impute_scores"](df, "hub", ["capacity", "year"], ["year"])
+    assert set(scores) == {"group_median", "knn", "regression"}
+    assert scores["regression"] < scores["group_median"]
+    pred = ml["static_impute_predict"](
+        df.iloc[:300],
+        df.iloc[300:],
+        "hub",
+        ["capacity", "year"],
+        "regression",
+        ["year"],
+    )
+    assert len(pred) == 100
+
+
+def test_a_source_split_with_train_rows_also_gives_a_validation_partition(ml):
+    """Training and evaluation need train and validation rows; a source split gives
+    only train and test, so every trained source-split dataset declares a share."""
+    root = REPO_ROOT / "src" / "schemas" / "mappings"
+    tasks = yaml.safe_load((root / "model_tasks.yml").read_text(encoding="utf-8"))
+    trained = {t["dataset_id"] for t in tasks["tasks"].values()}
+    for name in trained:
+        split = ml["ML_SPEC"]["datasets"][name]["split"]
+        if split["rule"] == "source_defined":
+            assert split.get("validation_percent"), name
+            assert split.get("group_cols"), name
+
+
+def test_spec_problems_names_a_validation_group_column_the_frame_lacks(ml):
+    datasets = ml["ML_SPEC"]["datasets"]
+    name = "benchmark_maps"
+    columns = {*datasets[name]["grain"], "split", "protein_id"}
+    assert ml["spec_problems"](name, columns) == []
+    split = {**datasets[name]["split"], "group_cols": ["missing_column"]}
+    problems = _probe_problems(ml, name, columns, split=split)
+    assert "_probe: split column missing_column is not in the frame" in problems
+
+
+def test_the_new_calendars_close_each_partition_on_their_own_dates(ml):
+    f = ml["partition_for_date_py"]
+    assert f("2022-01-01", "clinvar_snapshot") == "train"
+    assert f("2023-01-01", "clinvar_snapshot") == "validation"
+    assert f("2026-10-26", "clinvar_snapshot") == "test"
+    assert f("2021-12-31", "unit_year") == "embargo"
+    assert f("2022-01-01", "unit_year") == "validation"
+    assert f("2025-12-31", "unit_year") == "test"
+    assert f("2026-01-01", "unit_year") == "excluded"
+    assert f("2018-09-30", "cross_border") == "excluded"
+    assert f("2018-10-01", "cross_border") == "train"
+    assert f("2024-06-01", "cross_border") == "validation"
+    assert f("2023-12-01", "buildout_month") == "embargo"
+    assert f("2024-01-01", "buildout_month") == "validation"
+
+
+def test_a_source_split_carves_its_validation_by_gene_or_protein_group(ml):
+    datasets = ml["ML_SPEC"]["datasets"]
+    expected = {
+        "benchmark_causal_eqtl": ["split_group"],
+        "benchmark_maps": ["protein_id"],
+        "benchmark_pathogenic_coding": ["split_group"],
+    }
+    for name, columns in expected.items():
+        assert datasets[name]["split"]["validation_group_cols"] == columns, name
+
+
+def test_spec_problems_names_a_validation_group_column_by_its_name(ml):
+    datasets = ml["ML_SPEC"]["datasets"]
+    name = "benchmark_maps"
+    problems = ml["spec_problems"](name, {*datasets[name]["grain"], "split"})
+    assert f"{name}: split column protein_id is not in the frame" in problems
+
+
+def test_reclassification_reads_the_label_derived_list_of_the_variant_label(ml):
+    datasets = ml["ML_SPEC"]["datasets"]
+    assert (
+        datasets["variant_reclassification"]["label_derived"]
+        == datasets["variant_pathogenicity"]["label_derived"]
+    )
+
+
+def test_the_second_wave_datasets_are_declared_in_the_families_of_their_tables(ml):
+    spec = ml["ML_SPEC"]
+    second_wave = {
+        "variant_reclassification": "reclassification",
+        "trial_termination": "trial",
+        "faers_outcome": "faers",
+        "depmap_essentiality": "dependency",
+        "gtex_expression": "expression",
+        "gene_disease_progression": "association",
+        "clingen_validity": "association",
+        "dms_effect": "assay",
+        "mhc_binding": "assay",
+        "allele_frequency": "frequency",
+        "cancer_type": "tumor",
+        "haploinsufficiency": "gene",
+        "cross_border_spread": "cross_border",
+        "price_volatility": "market_daily",
+        "price_spike": "market_daily",
+        "solar_storage_buildout": "buildout",
+        "unit_decommissioning": "unit",
+        "cart_abandonment": "session_purchase",
+        "session_revenue": "session_purchase",
+        "retail_demand_monthly": "demand_monthly",
+    }
+    for name, family in second_wave.items():
+        assert spec["datasets"][name]["family"] == family, name
+        assert spec["datasets"][name]["target_name"].startswith("target_"), name
+
+
+# --- the label-proxy check of the ML inspect library -------------------------
+
+ROWS = 6000
+
+
+@pytest.fixture(scope="module")
+def proxy_check():
+    return load_ml_inspect()["label_proxy_columns"]
+
+
+def _frame(**columns):
+    return pd.DataFrame(columns)
+
+
+def test_a_column_that_is_null_exactly_for_one_class_gives_the_label_away(proxy_check):
+    rng = np.random.default_rng(0)
+    y = rng.integers(0, 2, ROWS)
+    frequency = np.where(y == 1, np.nan, rng.uniform(0.0, 1.0, ROWS))
+    noise = rng.normal(size=ROWS)
+    found = proxy_check(
+        _frame(y=y, frequency=frequency, noise=noise), "y", ["frequency", "noise"]
+    )
+    assert ("frequency", "one column") in found
+    assert "noise" not in {c for c, _how in found}
+
+
+def test_two_columns_that_make_the_rule_are_found_by_the_tree(proxy_check):
+    rng = np.random.default_rng(1)
+    a = rng.uniform(0.0, 1.0, ROWS)
+    b = rng.integers(0, 2, ROWS)
+    y = ((a < 0.3) & (b == 1)).astype(int)
+    noise = rng.normal(size=ROWS)
+    frame = _frame(y=y, a=a, b=b, noise=noise)
+    found = dict(proxy_check(frame, "y", ["a", "b", "noise"]))
+    assert {"a", "b"} <= set(found)
+    assert "noise" not in found
+
+
+def test_columns_that_do_not_know_the_label_are_not_flagged(proxy_check):
+    rng = np.random.default_rng(2)
+    y = rng.integers(0, 2, ROWS)
+    frame = _frame(y=y, x=rng.normal(size=ROWS), z=rng.integers(0, 5, ROWS))
+    assert proxy_check(frame, "y", ["x", "z"]) == []
+
+
+def test_a_strong_but_honest_column_is_not_flagged(proxy_check):
+    rng = np.random.default_rng(3)
+    x = rng.normal(size=ROWS)
+    y = (x + rng.normal(scale=1.0, size=ROWS) > 0).astype(int)
+    assert proxy_check(_frame(y=y, x=x), "y", ["x"]) == []
+
+
+def test_a_unique_identifier_is_pure_by_size_and_is_not_flagged(proxy_check):
+    rng = np.random.default_rng(4)
+    y = rng.integers(0, 2, ROWS)
+    frame = _frame(y=y, record_id=[f"id{i}" for i in range(ROWS)])
+    assert proxy_check(frame, "y", ["record_id"]) == []
+
+
+def test_a_label_that_is_not_binary_or_has_one_class_returns_nothing(proxy_check):
+    rng = np.random.default_rng(5)
+    x = rng.normal(size=ROWS)
+    assert proxy_check(_frame(y=x, x=x), "y", ["x"]) == []
+    assert proxy_check(_frame(y=np.zeros(ROWS, dtype=int), x=x), "y", ["x"]) == []
+
+
+def test_a_boolean_label_and_a_text_column_work(proxy_check):
+    rng = np.random.default_rng(6)
+    y = rng.integers(0, 2, ROWS).astype(bool)
+    origin = np.where(y, "germline", "somatic")
+    found = proxy_check(_frame(y=y, origin=origin), "y", ["origin"])
+    assert ("origin", "one column") in found
+
+
+# --- the Silver library -------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def silver():
+    return load_silver_common()
+
+
+def test_repo_root_resolves_to_the_actual_repo(silver):
+    root = silver["repo_root"]()
+    assert Path(root) == REPO_ROOT
+
+
+def test_load_yaml_reads_a_real_file(silver):
+    doc = silver["load_yaml"]("src/schemas/reference/source_ecosystem_map.yml")
+    assert doc["version"] == 1
+    assert "mappings" in doc
+
+
+def test_load_contract_and_load_mapping_resolve_the_conventional_path(silver):
+    contract = silver["load_contract"]("dwd")
+    mapping = silver["load_mapping"]("dwd")
+    assert isinstance(contract, dict) and contract
+    assert isinstance(mapping, dict) and mapping
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("smard", "energy"),
+        ("dwd", "energy"),
+        ("mastr", "energy"),
+        ("honda_iot", "energy"),
+        ("rees46", "commerce"),
+        ("ga4", "commerce"),
+        ("clinvar", "genomics"),
+        ("gencode", "genomics"),
+    ],
+)
+def test_ecosystem_for_matches_the_governed_map(silver, source, expected):
+    assert silver["ecosystem_for"](source) == expected
+
+
+def test_ecosystem_for_strict_raises_on_an_unknown_source(silver):
+    with pytest.raises(ValueError, match="source_ecosystem_map"):
+        silver["ecosystem_for"]("a_source_that_does_not_exist", strict=True)
+
+
+def test_ecosystem_for_strict_accepts_a_mapped_source(silver):
+    assert silver["ecosystem_for"]("clinvar", strict=True) == "genomics"
+
+
+def test_ecosystem_for_unknown_source_falls_back_to_the_documented_default(silver):
+    # _DEFAULT_ECOSYSTEM in _silver_common.py -- asserted by value, not by
+    # re-reading the constant, so this catches an accidental default change.
+    assert silver["ecosystem_for"]("a_source_that_does_not_exist") == "energy"
+
+
+def test_contract_tables_accepts_the_multi_table_form(silver):
+    contract = {
+        "tables": [
+            {"name": "a", "columns": [{"name": "x"}]},
+            {"name": "b", "columns": [{"name": "y"}]},
+            {"name": "c_no_columns"},
+        ]
+    }
+    tables = silver["contract_tables"](contract)
+    assert set(tables) == {"a", "b"}
+    assert tables["a"]["columns"] == [{"name": "x"}]
+
+
+def test_contract_tables_accepts_the_legacy_single_table_form(silver):
+    contract = {
+        "source": "dwd",
+        "bronze_table": "bronze.dwd_hourly_air_temperature",
+        "columns": [{"name": "mess_datum"}],
+    }
+    tables = silver["contract_tables"](contract)
+    assert set(tables) == {"dwd_hourly_air_temperature"}
+
+
+def test_contract_tables_returns_empty_for_neither_form(silver):
+    assert silver["contract_tables"]({"unrelated": True}) == {}
+
+
+def test_flatten_business_names_is_a_real_dwd_mapping(silver):
+    mapping = silver["load_mapping"]("dwd")
+    business_names = silver["flatten_business_names"](mapping, "dwd")
+    assert isinstance(business_names, dict) and business_names
+    assert all(isinstance(v, str) for v in business_names.values())
+
+
+def test_coded_columns_returns_the_dwd_decode_maps(silver):
+    mapping = silver["load_mapping"]("dwd")
+    coded = silver["coded_columns"](mapping, "dwd")
+    assert isinstance(coded, dict) and coded
+    # WW is a real DWD coded column with no map (present-quantity code table
+    # too large to enumerate) -- confirms the None-passthrough case, not just
+    # the populated-map case
+    assert "WW" in coded
+    assert coded["WW"] is None
+
+
+def test_coded_columns_mastr_uses_the_named_category_binding_shape(silver):
+    mapping = silver["load_mapping"]("mastr")
+    coded = silver["coded_columns"](mapping, "mastr")
+    assert isinstance(coded, dict)
+
+
+def test_untranslated_source_columns_flags_source_names_only(silver):
+    # a MaStR `_nv` flag is decoded before this check, so one left over is flagged
+    found = silver["untranslated_source_columns"](
+        ["unit_id", "Strasse", "MastrNummer", "Fax_nv", "capacity_gross_kw"]
+    )
+    assert found == ["Strasse", "MastrNummer", "Fax_nv"]
+
+
+def test_mastr_not_available_name_uses_the_english_field(silver):
+    name = silver["mastr_not_available_name"]
+    assert name("Hausnummer_nv", {"Hausnummer": "house_number"}) == (
+        "house_number_not_available"
+    )
+
+
+def test_a_not_available_flag_is_no_mastr_date(silver):
+    is_date = silver["_is_mastr_date"]
+    assert not is_date("water_rights_expiry_date_not_available")
+    assert is_date("water_rights_expiry_date")
+    assert is_date("authorisation_deadline")
+
+
+def test_biomethane_first_use_is_a_mastr_date(silver):
+    assert silver["_is_mastr_date"]("biomethane_first_use")
+
+
+class _Writer:
+    def __init__(self, spark_stub):
+        self.spark_stub = spark_stub
+
+    def format(self, _name):
+        return self
+
+    def mode(self, _name):
+        return self
+
+    def saveAsTable(self, table):
+        self.spark_stub.inserts.append((table, len(self.spark_stub.frame_rows)))
+
+
+class _SparkStub:
+    """Records one insert per `flush_logs` table; no Spark behaviour."""
+
+    def __init__(self):
+        self.inserts = []
+        self.frame_rows = []
+
+    def createDataFrame(self, rows, _ddl):
+        self.frame_rows = list(rows)
+        return type("Frame", (), {"write": _Writer(self)})()
+
+
+def test_log_rows_wait_for_one_insert_per_log_table(silver, monkeypatch):
+    stub = _SparkStub()
+    monkeypatch.setitem(silver, "spark", stub)
+    silver["_AUDIT_ROWS"].clear()
+    silver["_WATERMARK_ROWS"].clear()
+    started = silver["now_utc"]()
+    for name in ("a", "b", "c"):
+        silver["audit"]("comp", "src", name, 1.0, rid="run")
+    silver["watermark"]("comp", "src", 5, "COMPLETE", "run", started)
+    assert stub.inserts == []
+    silver["flush_logs"]()
+    tables = [table for table, _ in stub.inserts]
+    assert tables == [silver["AUDIT_TABLE"], silver["WATERMARK_TABLE"]]
+    assert silver["_AUDIT_ROWS"] == [] and silver["_WATERMARK_ROWS"] == []
+    silver["flush_logs"]()
+    assert len(stub.inserts) == 2
+
+
+def test_audit_row_matches_the_log_table_columns(silver):
+    silver["_AUDIT_ROWS"].clear()
+    silver["audit"]("comp", "src", "rows_written", 7, status="PASS", rid="run")
+    row = silver["_AUDIT_ROWS"].pop()
+    assert len(row) == len(silver["_AUDIT_DDL"].split(","))
+    assert (row[0], row[2], row[4], row[5], row[6], row[8]) == (
+        "run",
+        "src",
+        "comp",
+        "rows_written",
+        7.0,
+        "PASS",
+    )
+
+
+class _HistoryStub:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def sql(self, _statement):
+        return self
+
+    def select(self, *_columns):
+        return self
+
+    def collect(self):
+        return self.rows
+
+
+def test_delta_write_result_reads_rows_and_the_version_before(silver, monkeypatch):
+    history = [
+        {"version": 4, "operationMetrics": {"numOutputRows": "120"}},
+        {"version": 3, "operationMetrics": {}},
+    ]
+    monkeypatch.setitem(silver, "spark", _HistoryStub(history))
+    assert silver["delta_write_result"]("t") == (120, 3)
+
+
+def test_delta_write_result_of_a_new_table_has_no_version_before(silver, monkeypatch):
+    history = [{"version": 0, "operationMetrics": {"numOutputRows": "9"}}]
+    monkeypatch.setitem(silver, "spark", _HistoryStub(history))
+    assert silver["delta_write_result"]("t") == (9, None)
+
+
+# --- the genomics Silver library ----------------------------------------------
+
+_GOVERNANCE = {
+    "source_system",
+    "source_record_id",
+    "ecosystem",
+    "_silver_loaded_at",
+    "_silver_run_id",
+}
+# Silver is flat: no array, struct or map type.
+_SPARK_TYPES = re.compile(r"^(string|int|bigint|double|boolean|date|timestamp)$")
+
+
+@pytest.fixture(scope="module")
+def genomics():
+    return load_genomics_common()
+
+
+@pytest.fixture(scope="module")
+def rules(genomics):
+    return genomics["load_genomics_rules"]()
+
+
+def test_the_two_schemas_hold_twelve_and_twenty_eight_tables(genomics):
+    reference = genomics["GENOMICS_REFERENCE_TABLES"]
+    main = genomics["GENOMICS_MAIN_TABLES"]
+    assert len(reference) == 12
+    assert len(main) == 28
+    assert reference.isdisjoint(main)
+
+
+def test_the_batch_four_tables_are_declared_in_the_main_schema(genomics):
+    for table in (
+        "clinical_trial",
+        "protein_residue_score",
+        "gene_dependency",
+        "regulatory_element_gene_link",
+        "epitope",
+        "epitope_mhc_assay",
+        "gene_disease_score_year",
+    ):
+        assert table in genomics["GENOMICS_STRUCTURES"], table
+        assert genomics["genomics_target_schema"](table) == "genomics_silver"
+
+
+def test_clinvar_tables_carry_the_snapshot_run(genomics):
+    for table in (
+        "entity_claim",
+        "variant_hgvs",
+        "variant_condition",
+        "variant_classification",
+    ):
+        columns = dict(genomics["GENOMICS_STRUCTURES"][table])
+        assert columns["first_source_snapshot"] == "string", table
+        assert columns["last_source_snapshot"] == "string", table
+        assert "source_snapshot" not in columns, table
+
+
+def test_cell_lines_carry_the_depmap_model_columns(genomics):
+    columns = {name for name, _ in genomics["GENOMICS_STRUCTURES"]["cell_line"]}
+    assert {"in_tahoe", "in_depmap", "oncotree_lineage", "cosmic_id"} <= columns
+
+
+def test_tumor_samples_carry_the_cohort_of_their_site(genomics):
+    columns = dict(genomics["GENOMICS_STRUCTURES"]["tumor_sample"])
+    assert columns["cohort"] == "string"
+    assert "tissue_source_site" in columns
+
+
+def test_every_table_has_a_grain_and_no_stray_table_has_one(genomics):
+    tables = genomics["GENOMICS_REFERENCE_TABLES"] | genomics["GENOMICS_MAIN_TABLES"]
+    assert set(genomics["GENOMICS_TABLE_GRAIN"]) == tables
+
+
+def test_target_schema_follows_the_table_sets(genomics):
+    assert (
+        genomics["genomics_target_schema"]("entity_master")
+        == "genomics_silver_reference"
+    )
+    assert genomics["genomics_target_schema"]("variant") == "genomics_silver"
+    with pytest.raises(KeyError):
+        genomics["genomics_target_schema"]("not_a_genomics_table")
+
+
+def test_declared_columns_are_lower_snake_case_with_known_types(genomics):
+    tables = genomics["GENOMICS_REFERENCE_TABLES"] | genomics["GENOMICS_MAIN_TABLES"]
+    for table, columns in genomics["GENOMICS_STRUCTURES"].items():
+        assert table in tables, table
+        names = [name for name, _ in columns]
+        assert len(names) == len(set(names)), f"duplicate column in {table}"
+        assert not _GOVERNANCE & set(names), f"{table} repeats a governance column"
+        for name, spark_type in columns:
+            assert re.fullmatch(r"[a-z][a-z0-9_]*", name), (table, name)
+            assert _SPARK_TYPES.match(spark_type), (table, name, spark_type)
+
+
+def test_a_window_reads_the_bases_around_a_variant(genomics):
+    # the chunk starts at position 11 and the flank is 2: the sequence starts at 9
+    out = genomics["window_features"]("TTACGTAAC", 11, 2, 11, "A", "G")
+    assert out["sequence_window"] == "TTACG"
+    assert out["reference_base"] == "A"
+    assert out["reference_matches_genome"] is True
+    assert out["is_transition"] is True
+
+
+def test_a_window_flags_a_cpg_site_and_a_homopolymer(genomics):
+    out = genomics["window_features"]("AACGAA", 3, 1, 4, "C", "T")
+    assert out["is_cpg_site"] is True
+    run = genomics["window_features"]("AAAAAAA", 4, 3, 4, "A", "T")
+    assert run["homopolymer_length"] == 7
+    assert run["is_transition"] is False
+
+
+def test_a_window_beyond_the_chunk_is_none(genomics):
+    assert genomics["window_features"]("ACG", 3, 5, 3, "A", "G") is None
+
+
+def _substitutions(genomics, rules):
+    claim = rules["claim_attributes"]
+    acids = claim["amino_acids"]
+    blosum = {(a, b): 0 for a in acids for b in acids}
+    rows = genomics["substitution_rows"](acids, claim["grantham"], blosum)
+    return {(r["from_amino_acid"], r["to_amino_acid"]): r for r in rows}
+
+
+def test_the_substitution_table_has_every_ordered_pair(genomics, rules):
+    rows = _substitutions(genomics, rules)
+    assert len(rows) == 400
+    assert rows[("L", "L")]["grantham_distance"] == 0
+
+
+@pytest.mark.parametrize(
+    ("pair", "distance"),
+    [(("L", "I"), 5), (("C", "W"), 215), (("S", "R"), 110), (("A", "G"), 60)],
+)
+def test_grantham_distances_match_the_published_values(genomics, rules, pair, distance):
+    rows = _substitutions(genomics, rules)
+    assert abs(rows[pair]["grantham_distance"] - distance) <= 1
+    reverse = rows[pair[::-1]]["grantham_distance"]
+    assert reverse == pytest.approx(rows[pair]["grantham_distance"])
+
+
+def test_the_claim_attribute_rules_are_declared(rules):
+    claim = rules["claim_attributes"]
+    for key in (
+        "therapeutic_area_minimum_diseases",
+        "drug_stage_order",
+        "locus_block_bases",
+        "sequence_window_flank",
+        "allele_fraction_low_below",
+        "tumor_mutational_burden_high_from",
+    ):
+        assert key in claim, key
+    assert len(claim["amino_acids"]) == 20
+
+
+def test_the_protein_master_carries_the_amino_acid_sequence(genomics):
+    assert "amino_acid_sequence" in genomics["PROTEIN_FIELDS"]
+
+
+def test_the_real_rules_file_is_sound(genomics, rules):
+    assert genomics["validate_genomics_rules"](rules, genomics_bronze_sources()) == []
+
+
+def _problems_of(genomics, rules, change):
+    """validate_genomics_rules of a copy of the rules that `change` has altered."""
+    broken = copy.deepcopy(rules)
+    change(broken)
+    return genomics["validate_genomics_rules"](broken, genomics_bronze_sources())
+
+
+def test_a_missing_section_is_reported(genomics, rules):
+    problems = _problems_of(genomics, rules, lambda r: r.pop("precedence"))
+    assert problems == ["missing section 'precedence'"]
+
+
+def test_an_unknown_source_in_a_precedence_list_is_reported(genomics, rules):
+    problems = _problems_of(
+        genomics,
+        rules,
+        lambda r: r["precedence"]["gene"]["symbol"].append("nosuchsource.table.column"),
+    )
+    assert any("nosuchsource.table.column" in p for p in problems)
+
+
+def test_review_stars_outside_the_scale_are_reported(genomics, rules):
+    problems = _problems_of(
+        genomics,
+        rules,
+        lambda r: r["clinvar_review_stars"].update({"practice guideline": 9}),
+    )
+    assert any("practice guideline" in p for p in problems)
+
+
+def test_a_repeated_crosswalk_method_is_reported(genomics, rules):
+    problems = _problems_of(
+        genomics, rules, lambda r: r["crosswalk_method_precedence"].append("exact_id")
+    )
+    assert any("crosswalk_method_precedence" in p for p in problems)
+
+
+def test_a_rising_feature_band_is_reported(genomics, rules):
+    problems = _problems_of(
+        genomics, rules, lambda r: r["clinical_features"]["mutation_burden"].reverse()
+    )
+    assert any("clinical_features.mutation_burden" in p for p in problems)
+
+
+def test_unordered_band_limits_are_reported(genomics, rules):
+    bands = [{"label": "a", "below": 0.05}, {"label": "b", "below": 0.01}]
+    problems = _problems_of(
+        genomics, rules, lambda r: r.update({"frequency_bands": bands})
+    )
+    assert any("frequency_bands" in problem for problem in problems)
+
+
+def test_a_rising_from_list_is_reported(genomics, rules):
+    tiers = [{"from": 1, "label": "Low Quality"}, {"from": 3, "label": "High Quality"}]
+    problems = _problems_of(
+        genomics, rules, lambda r: r.update({"review_quality_tiers": tiers})
+    )
+    assert any("review_quality_tiers" in problem for problem in problems)
+
+
+def test_an_unknown_flag_in_the_gene_category_rules_is_reported(genomics, rules):
+    problems = _problems_of(
+        genomics,
+        rules,
+        lambda r: r["primary_gene_category"][0]["any"].append(
+            {"flag": "has_no_such_flag"}
+        ),
+    )
+    assert any("has_no_such_flag" in problem for problem in problems)
+
+
+def test_the_crosswalk_precedence_starts_with_the_exact_id(rules):
+    assert rules["crosswalk_method_precedence"][0] == "exact_id"
+
+
+def test_the_clinvar_snapshot_rule_names_a_snapshot(rules):
+    assert rules["clinvar_current_snapshot"] == "current"
+    assert "current" in rules["clinvar_snapshot_dates"]
+
+
+def test_every_dbvar_study_has_an_assembly(rules):
+    assert set(rules["dbvar_assembly_by_study"].values()) == {"GRCh38"}
+
+
+def test_orthologue_species_name_every_depth_level(rules):
+    depth = rules["orthologue_depth"]
+    named = {entry["level"] for entry in depth["species"].values()}
+    assert named == set(depth["levels"])
+    assert len(depth["consensus_classes"]) == 8
+
+
+def test_plddt_bands_follow_alphafold(rules):
+    bands = rules["plddt_bands"]
+    assert [b["from"] for b in bands["bands"]] == [90, 70, 50]
+    assert bands["band_default"] == "very_low"
+
+
+def test_the_dose_record_number_is_declared(genomics):
+    columns = dict(genomics["GENOMICS_STRUCTURES"]["faers_case_drug"])
+    assert columns["dose_record_number"] == "int"
+
+
+def test_conflicting_classifications_get_one_star(rules):
+    stars = rules["clinvar_review_stars"]
+    assert stars["criteria provided, conflicting classifications"] == 1
+    assert stars["criteria provided, multiple submitters, no conflicts"] == 2
+
+
+def test_precedence_rank_is_the_one_based_place_in_the_list(genomics, rules):
+    rank = genomics["precedence_rank"]
+    assert rank(rules, "gene", "symbol", "ncbi_gene.gene_info", "Symbol") == 2
+    assert rank(rules, "gene", "hgnc_id", "gencode.annotation", "attributes") == 3
+    assert rank(rules, "gene", "symbol", "ncbi_gene.gene_info", "dbXrefs") is None
+    assert rank(rules, "no_such_entity", "symbol", "x.y", "z") is None
+    assert rank(rules, "coordinate", "symbol", "x.y", "z") is None
+
+
+def test_the_gene_coordinate_order_lists_gencode_first(rules):
+    assert rules["precedence"]["coordinate"][0] == "gencode.annotation"
+    assert "tcga.mc3_somatic_mutations" not in rules["precedence"]["coordinate"]
+
+
+def test_tcga_is_not_a_source_of_the_variant_coordinate(rules):
+    order = rules["precedence"]["variant"]["coordinate"]
+    assert not any(entry.startswith("tcga.") for entry in order)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("chr1", "1"),
+        ("chrX", "X"),
+        ("chrx", "X"),
+        ("M", "MT"),
+        ("chrM", "MT"),
+        ("MT", "MT"),
+        ("22", "22"),
+        ("KI270706.1", "KI270706.1"),
+        ("chrUn_GL000220v1", "Un_GL000220v1"),
+        (" 7 ", "7"),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_normalise_chromosome(genomics, value, expected):
+    assert genomics["normalise_chromosome"](value) == expected
+
+
+def test_variant_key_joins_the_five_parts(genomics):
+    assert genomics["variant_key"]("GRCh38", "chr1", "976215", "a", "g") == (
+        "GRCh38:1:976215:A:G"
+    )
+    assert genomics["variant_key"]("GRCh38", "chrM", 5, "A", "G") == "GRCh38:MT:5:A:G"
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("GRCh38", "1", None, "A", "G"),
+        ("GRCh38", "1", "12x", "A", "G"),
+        ("GRCh38", "1", "100", "", "G"),
+        ("GRCh38", None, "100", "A", "G"),
+        (None, "1", "100", "A", "G"),
+    ],
+)
+def test_variant_key_is_none_when_a_part_is_missing(genomics, args):
+    assert genomics["variant_key"](*args) is None
+
+
+def test_bed_start_becomes_one_based(genomics):
+    assert genomics["bed_to_closed"](0, 10) == (1, 10)
+
+
+@pytest.mark.parametrize(
+    ("accession", "expected"),
+    [
+        ("ENSG00000135596.20", ("ENSG00000135596", "20")),
+        ("NC_000019.10", ("NC_000019", "10")),
+        ("ENSG00000135596", ("ENSG00000135596", None)),
+        (None, (None, None)),
+        ("", (None, None)),
+    ],
+)
+def test_strip_version(genomics, accession, expected):
+    assert genomics["strip_version"](accession) == expected
+
+
+def test_split_values_can_keep_the_empty_positions(genomics):
+    text = "a|b||d|"
+    assert genomics["split_values"](text) == ["a", "b", "d"]
+    assert genomics["split_values"](text, keep_empty=True) == ["a", "b", "", "d", ""]
+    assert genomics["split_values"](None) == []
+
+
+def test_gtf_attributes_keep_a_repeated_key_in_order(genomics):
+    text = (
+        'gene_id "ENSG00000135596.20"; transcript_id "ENST00000856847.2"; '
+        'gene_type "protein_coding"; gene_name "MICAL1"; level 2; '
+        'protein_id "ENSP00000526906.1"; hgnc_id "HGNC:20619"; tag "basic"; '
+        'tag "TAGENE"; havana_gene "OTTHUMG00000015350.9";'
+    )
+    found = genomics["parse_gtf_attributes"](text)
+    assert found["gene_id"] == ["ENSG00000135596.20"]
+    assert found["hgnc_id"] == ["HGNC:20619"]
+    assert found["level"] == ["2"]
+    assert found["tag"] == ["basic", "TAGENE"]
+    assert genomics["parse_gtf_attributes"](None) == {}
+
+
+def test_gtf_attributes_of_a_refseq_row(genomics):
+    text = 'gene_id "TRNP"; transcript_id "rna-TRNP";  gene_name "TRNP";'
+    assert genomics["parse_gtf_attributes"](text) == {
+        "gene_id": ["TRNP"],
+        "transcript_id": ["rna-TRNP"],
+        "gene_name": ["TRNP"],
+    }
+
+
+def test_assembly_label_uses_the_rules(genomics, rules):
+    label = genomics["assembly_label"]
+    assert label("Reference GRCh38.p14 Primary Assembly", rules) == "GRCh38"
+    assert label("Alternate T2T-CHM13v2.0", rules) == "T2T-CHM13v2.0"
+    assert label("GRCh38.p14 PATCHES", rules) is None
+    assert label(None, rules) is None
+
+
+def test_clinvar_conditions_keep_the_empty_group_and_pair_by_position(genomics):
+    rows = genomics["parse_clinvar_conditions"](
+        "MONDO:MONDO:0013342,MedGen:C3150901,OMIM:613647,Orphanet:306511"
+        "||MedGen:C3661900",
+        "Hereditary spastic paraplegia 48|Macular dystrophy with or without "
+        "extraocular features|not provided",
+        "RCV000000012|RCV005255549|RCV004998069",
+    )
+    assert [r["position"] for r in rows] == [1, 2, 3]
+    assert rows[0]["ids"] == [
+        "MONDO:MONDO:0013342",
+        "MedGen:C3150901",
+        "OMIM:613647",
+        "Orphanet:306511",
+    ]
+    assert rows[1]["ids"] == []
+    assert rows[1]["name"] == "Macular dystrophy with or without extraocular features"
+    assert rows[2]["accession"] == "RCV004998069"
+    assert {r["pairing_status"] for r in rows} == {"paired"}
+
+
+def test_clinvar_conditions_with_a_trailing_empty_group(genomics):
+    rows = genomics["parse_clinvar_conditions"](
+        "MedGen:C1|MedGen:C2|MedGen:C3|",
+        "a|b|c|FOXRED1-related disorder",
+        "RCV1|RCV2|RCV3|RCV4",
+    )
+    assert len(rows) == 4
+    assert rows[3]["ids"] == []
+    assert rows[3]["name"] == "FOXRED1-related disorder"
+
+
+def test_clinvar_conditions_with_unequal_lists_are_marked(genomics):
+    rows = genomics["parse_clinvar_conditions"]("MedGen:C1|MedGen:C2", "a", "RCV1|RCV2")
+    assert len(rows) == 2
+    assert {r["pairing_status"] for r in rows} == {"count_mismatch"}
+    assert rows[1]["name"] is None
+
+
+def test_hgvs_name_delins(genomics):
+    out = genomics["parse_hgvs_name"](
+        "NM_014855.3(AP5Z1):c.80_83delinsTGCTGTAAACTGTAACTGTAAA "
+        "(p.Arg27_Ile28delinsLeuLeuTer)"
+    )
+    assert out["parse_status"] == "ok"
+    assert (out["transcript_accession"], out["transcript_version"]) == (
+        "NM_014855",
+        3,
+    )
+    assert out["gene_symbol"] == "AP5Z1"
+    assert (out["c_start"], out["c_end"], out["c_edit_type"]) == (80, 83, "delins")
+    assert out["c_inserted"] == "TGCTGTAAACTGTAACTGTAAA"
+    assert (out["p_reference"], out["p_position"]) == ("R", 27)
+    assert (out["p_end_reference"], out["p_end_position"]) == ("I", 28)
+    assert (out["p_edit_type"], out["p_inserted"]) == ("delins", "LeuLeuTer")
+
+
+def test_hgvs_name_frameshift_and_deletion(genomics):
+    out = genomics["parse_hgvs_name"]("NM_014855.3(AP5Z1):c.1413_1426del (p.Leu473fs)")
+    assert out["c_edit_type"] == "deletion"
+    assert (out["p_edit_type"], out["p_position"], out["p_alternate"]) == (
+        "frameshift",
+        473,
+        None,
+    )
+
+
+def test_hgvs_name_missense_and_nonsense(genomics):
+    missense = genomics["parse_hgvs_name"](
+        "NM_014630.3(ZNF592):c.3136G>A (p.Gly1046Arg)"
+    )
+    assert missense["c_edit_type"] == "substitution"
+    assert (missense["c_reference"], missense["c_alternate"]) == ("G", "A")
+    assert (missense["p_edit_type"], missense["p_alternate"]) == ("missense", "R")
+    nonsense = genomics["parse_hgvs_name"](
+        "NM_017547.4(FOXRED1):c.694C>T (p.Gln232Ter)"
+    )
+    assert (nonsense["p_edit_type"], nonsense["p_alternate"]) == ("nonsense", "*")
+
+
+def test_hgvs_name_without_a_protein_part_is_ok(genomics):
+    out = genomics["parse_hgvs_name"]("NM_000546.6(TP53):c.-30+1G>A")
+    assert out["parse_status"] == "ok"
+    assert out["p_notation"] is None
+    assert out["c_start"] == -30
+    assert out["c_start_offset"] == 1
+    assert out["c_region"] == "intronic"
+
+
+def test_hgvs_name_with_an_unreadable_protein_part_is_partial(genomics):
+    out = genomics["parse_hgvs_name"]("NM_000001.1(GENE1):c.5A>G (p.?)")
+    assert out["parse_status"] == "partial"
+    assert out["c_edit_type"] == "substitution"
+
+
+def test_hgvs_name_of_a_copy_number_variant_is_unparsed(genomics):
+    out = genomics["parse_hgvs_name"]("GRCh38/hg38 1p36.33(chr1:1-100)x3")
+    assert out["parse_status"] == "unparsed"
+    assert out["c_notation"] is None
+
+
+@pytest.mark.parametrize(
+    ("name", "edit"),
+    [
+        ("NM_000145.4(FSHR):c.1A>G (p.Met1Val)", "missense"),  # a symbol with fs
+        ("NM_000207.3(INS):c.188G>A (p.Gly63Asp)", "missense"),  # a symbol with ins
+    ],
+)
+def test_a_gene_symbol_that_looks_like_an_edit_does_not_change_the_edit(
+    genomics, name, edit
+):
+    assert genomics["parse_hgvs_name"](name)["p_edit_type"] == edit
+
+
+@pytest.mark.parametrize(
+    ("text", "region", "start", "offset"),
+    [
+        ("c.-71C>A", "five_prime_utr", -71, None),
+        ("c.*45G>A", "three_prime_utr", 45, None),
+        ("c.123+5G>A", "intronic", 123, 5),
+        ("c.123-2A>G", "intronic", 123, -2),
+        ("c.100C>T", "coding", 100, None),
+    ],
+)
+def test_hgvs_coding_regions(genomics, text, region, start, offset):
+    out = genomics["parse_hgvs_coding"](text)
+    assert (out["c_region"], out["c_start"], out["c_start_offset"]) == (
+        region,
+        start,
+        offset,
+    )
+
+
+def test_hgvs_coding_of_a_dot_or_empty_text_is_all_none(genomics):
+    assert set(genomics["parse_hgvs_coding"](".").values()) == {None}
+    assert set(genomics["parse_hgvs_coding"](None).values()) == {None}
+
+
+@pytest.mark.parametrize(
+    ("text", "edit", "reference", "position", "alternate"),
+    [
+        ("p.R835W", "missense", "R", 835, "W"),
+        ("p.R100*", "nonsense", "R", 100, "*"),
+        ("p.Leu10=", "synonymous", "L", 10, "L"),
+        ("p.Met1?", "unknown", "M", 1, None),
+        ("p.Lys2del", "deletion", "K", 2, None),
+        ("p.Lys2_Gly4dup", "duplication", "K", 2, None),
+        ("p.Arg123Profs*45", "frameshift", "R", 123, "P"),
+        ("p.Ter100Glnext*?", "extension", "*", 100, None),
+        ("p.(Arg27Gly)", "missense", "R", 27, "G"),
+    ],
+)
+def test_hgvs_protein_edit_types(genomics, text, edit, reference, position, alternate):
+    out = genomics["parse_hgvs_protein"](text)
+    assert (
+        out["p_edit_type"],
+        out["p_reference"],
+        out["p_position"],
+        out["p_alternate"],
+    ) == (edit, reference, position, alternate)
+
+
+def test_hgvs_protein_that_is_not_notation_is_all_none(genomics):
+    assert set(genomics["parse_hgvs_protein"](".").values()) == {None}
+
+
+def test_one_letter_amino_acid(genomics):
+    code = genomics["one_letter_amino_acid"]
+    assert (code("Arg"), code("Ter"), code("R"), code("*")) == ("R", "*", "R", "*")
+    assert code(None) is None
+    assert code("Xyz") is None
+
+
+def test_tcga_barcode(genomics):
+    out = genomics["parse_tcga_barcode"]("TCGA-NH-A5IV-01A-42D-A36X-10")
+    assert out["parse_status"] == "ok"
+    assert out["participant_barcode"] == "TCGA-NH-A5IV"
+    assert out["sample_barcode"] == "TCGA-NH-A5IV-01A"
+    assert (out["sample_type_code"], out["vial"]) == ("01", "A")
+    assert (out["portion"], out["analyte"]) == ("42", "D")
+    assert (out["plate"], out["center"]) == ("A36X", "10")
+
+
+def test_a_short_tcga_barcode_is_partial_and_a_foreign_one_is_unparsed(genomics):
+    short = genomics["parse_tcga_barcode"]("TCGA-NH-A5IV-01A")
+    assert short["parse_status"] == "partial"
+    assert short["portion"] is None
+    assert genomics["parse_tcga_barcode"]("XYZ-1-2-3")["parse_status"] == "unparsed"
+    assert genomics["parse_tcga_barcode"](None)["parse_status"] == "unparsed"
+
+
+def test_bronze_table_name(genomics):
+    assert genomics["bronze_table_name"]("ncbi_gene.gene_info") == "ncbi_gene_gene_info"
+
+
+def test_xref_pairs_keep_later_colons_in_the_value(genomics):
+    pairs = genomics["parse_xref_pairs"](
+        "MIM:138670|HGNC:HGNC:5|Ensembl:ENSG00000121410|AllianceGenome:HGNC:5"
+    )
+    assert pairs == [
+        ("MIM", "138670"),
+        ("HGNC", "HGNC:5"),
+        ("Ensembl", "ENSG00000121410"),
+        ("AllianceGenome", "HGNC:5"),
+    ]
+
+
+def test_xref_pairs_of_a_comma_list_and_of_bad_input(genomics):
+    pairs = genomics["parse_xref_pairs"](
+        "Comparative Toxicogenomics Database:1, NCBI Gene:1, no colon, :x, y:",
+        ",",
+    )
+    assert pairs == [("Comparative Toxicogenomics Database", "1"), ("NCBI Gene", "1")]
+    assert genomics["parse_xref_pairs"](None) == []
+
+
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    [
+        ("NCBI Gene", "ncbi_gene"),
+        ("MIM", "omim"),
+        ("OMIM", "omim"),
+        ("RefSeq RNA", "refseq_rna"),
+        ("UniProtKB", "uniprot"),
+        ("Alliance-Genome", "alliance_genome"),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_normalise_id_type_uses_the_rule_aliases(genomics, rules, label, expected):
+    assert genomics["normalise_id_type"](label, rules["id_type_aliases"]) == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("5", "HGNC:5"),
+        ("HGNC:5", "HGNC:5"),
+        ("HGNC:HGNC:5", "HGNC:5"),
+        (" HGNC:20619 ", "HGNC:20619"),
+        ("not an id", "not an id"),
+        (None, None),
+    ],
+)
+def test_normalise_hgnc(genomics, value, expected):
+    assert genomics["normalise_hgnc"](value) == expected
+
+
+def test_a_json_empty_list_is_a_placeholder(rules):
+    assert "[]" in rules["placeholders"]["general"]
+
+
+def test_the_entity_master_declares_each_field_of_all_five_types(genomics):
+    columns = {name for name, _ in genomics["GENOMICS_STRUCTURES"]["entity_master"]}
+    for fields in genomics["MASTER_FIELDS"].values():
+        for field in fields:
+            assert {field, f"{field}_source", f"{field}_method"} <= columns
+    assert set(genomics["MASTER_FIELDS"]) == {
+        "gene",
+        "transcript",
+        "protein",
+        "disease",
+        "drug",
+    }
+    assert {
+        "entity_type",
+        "entity_key",
+        "key_source",
+        "grch38_contig",
+        "cytoband_arm",
+    } <= columns
+
+
+def test_the_flat_relation_table_names_its_kinds_and_publications(genomics):
+    columns = {name for name, _ in genomics["GENOMICS_STRUCTURES"]["entity_relation"]}
+    assert {"relation_kind", "relation_subkind", "pubmed_id"} <= columns
+    assert {f"channel_{c}_score" for c in genomics["STRING_CHANNELS"]} <= columns
+    assert {"subject_id", "member_id", "member_key", "variation_interpreted"} <= columns
+
+
+def test_every_variant_source_has_a_flag_column(genomics):
+    columns = {name for name, _ in genomics["GENOMICS_STRUCTURES"]["variant"]}
+    assert set(genomics["VARIANT_SOURCE_FLAGS"].values()) <= columns
+
+
+def test_every_gene_field_has_a_precedence_list_or_is_unranked(genomics, rules):
+    ranked = set(rules["precedence"]["gene"])
+    unranked = {"chromosome", "map_location"}
+    assert set(genomics["GENE_FIELDS"]) == ranked | unranked
+
+
+def test_all_thirty_one_tables_have_a_declared_structure(genomics):
+    declared = set(genomics["GENOMICS_STRUCTURES"])
+    tables = genomics["GENOMICS_REFERENCE_TABLES"] | genomics["GENOMICS_MAIN_TABLES"]
+    assert declared == tables
+
+
+def test_the_variant_master_declares_each_field_with_source_and_method(genomics):
+    columns = {name for name, _ in genomics["GENOMICS_STRUCTURES"]["variant"]}
+    for field in genomics["VARIANT_FIELDS"]:
+        assert {field, f"{field}_source", f"{field}_method"} <= columns
+    assert {"variant_key", "key_source", "assembly", "position"} <= columns
+
+
+def test_every_ranked_variant_field_is_a_declared_variant_field(genomics, rules):
+    ranked = set(rules["precedence"]["variant"]) - {"coordinate"}
+    assert ranked <= set(genomics["VARIANT_FIELDS"])
+
+
+def test_the_frequency_bands_rise_and_end_in_common(rules):
+    limits = [band["below"] for band in rules["frequency_bands"]]
+    assert limits == sorted(limits)
+    assert [band["label"] for band in rules["frequency_bands"]] == [
+        "ultra_rare",
+        "rare",
+        "low_frequency",
+    ]
+    assert rules["frequency_band_default"] == "common"
+
+
+def test_clinvar_writes_minus_one_for_no_dbsnp_id_and_no_gene(rules):
+    by_column = rules["placeholders"]["by_column"]
+    assert by_column["clinvar.variant_summary.RS_dbSNP"] == ["-1"]
+    assert by_column["clinvar.variant_summary.GeneID"] == ["-1"]
+
+
+@pytest.mark.parametrize(
+    "column",
+    [
+        "dbvar.variants.QUAL",
+        "dbvar.variants.SVLEN",
+        "thousand_genomes.variants.QUAL",
+        "gencode.annotation.score",
+        "refseq.annotation.score",
+    ],
+)
+def test_the_vcf_and_gff_missing_value_is_a_placeholder(rules, column):
+    assert rules["placeholders"]["by_column"][column] == ["."]
+
+
+def test_the_gene_ages_none_text_is_a_placeholder(rules):
+    by_column = rules["placeholders"]["by_column"]
+    assert by_column["gene_ages.consensus.NodeError"] == ["None"]
+
+
+def test_proteingym_clinical_labels_map_to_one_and_zero(rules):
+    labels = rules["proteingym_clinical_label_numbers"]
+    assert labels == {"Pathogenic": 1, "Benign": 0}
+
+
+@pytest.mark.parametrize(
+    ("text", "is_number"),
+    [
+        ("12", True),
+        ("-1.5", True),
+        (".5", True),
+        ("5.", True),
+        ("1e-05", True),
+        ("1,013.39", False),
+        (".", False),
+        ("NaN", False),
+    ],
+)
+def test_the_number_text_pattern(genomics, text, is_number):
+    assert bool(re.fullmatch(genomics["NUMBER_TEXT"], text)) is is_number
+
+
+def test_alphamissense_genome_names_map_to_assembly_labels(rules):
+    assert rules["ucsc_assembly_names"] == {"hg38": "GRCh38", "hg19": "GRCh37"}
+
+
+def test_the_frequency_bands_keep_the_old_cutoffs(rules):
+    assert [(band["label"], band["below"]) for band in rules["frequency_bands"]] == [
+        ("ultra_rare", 0.001),
+        ("rare", 0.01),
+        ("low_frequency", 0.05),
+    ]
+
+
+def test_the_conservation_cutoffs_are_the_old_ones(rules):
+    assert rules["conservation"] == {
+        "phylop_conserved_above": 2.7,
+        "gerp_constrained_above": 4.0,
+        "cadd_deleterious_above": 20.0,
+        "allele_frequency_common_above": 0.01,
+        "allele_frequency_rare_below": 0.001,
+    }
+
+
+def test_the_old_gene_importance_weights_are_in_the_rules(rules):
+    importance = rules["gene_importance"]
+    assert [(e["from"], e["points"]) for e in importance["disease_count_points"]] == [
+        (50, 10),
+        (20, 8),
+        (10, 5),
+        (5, 3),
+        (1, 2),
+    ]
+    assert importance["function_keyword_points"] == 2
+    assert importance["cancer_points"] == 3
+    assert [e["label"] for e in rules["gene_annotation_quality"]] == [
+        "Excellent",
+        "Good",
+        "Moderate",
+    ]
+
+
+def test_relations_carry_the_source_detail_columns(genomics):
+    columns = {name for name, _ in genomics["GENOMICS_STRUCTURES"]["entity_relation"]}
+    assert {
+        "standard_operating_procedure",
+        "novelty_score",
+        "clinpgx_level",
+        "phenotype_name",
+        "official_symbol_a",
+        "refseq_accessions_b",
+    } <= columns
+
+
+def test_ontology_relations_carry_the_medgen_ids(genomics):
+    columns = {name for name, _ in genomics["GENOMICS_STRUCTURES"]["ontology_relation"]}
+    assert {"relation_id", "parent_atom_id", "child_atom_id"} <= columns
+
+
+# --- the registry rows that the generator builds from the Silver structures ----
+
+_SHORTHAND = {"ags", "eeg", "kwk", "chp", "tso", "pv", "sme", "nuts2", "ts", "alt"}
+_SHORTHAND |= {"src", "ord", "elec", "hg"}
+
+
+@pytest.fixture(scope="module")
+def registry_rows():
+    return build_rows()
+
+
+def test_every_semantic_structure_is_classified_column_for_column(
+    registry_rows,
+) -> None:
+    """SEMANTIC_STRUCTURES is the declared inventory; the registry must carry
+    exactly its columns, in the schema allocated to each structure."""
+    ns = _semantic_namespace()
+    for table, columns in ns["SEMANTIC_STRUCTURES"].items():
+        mine = [r for r in registry_rows if r["table_name"] == table]
+        assert {r["column_name"] for r in mine} == {c for c, _ in columns}, table
+        expected = ns["semantic_target_schema"](table)
+        assert {r["target_schema"] for r in mine} == {expected}, table
+
+
+@pytest.mark.parametrize("layer", ["semantic", "genomics"])
+def test_no_declared_column_is_an_array_struct_or_map(layer, genomics) -> None:
+    """Silver is flat: a closed list of values is columns, a many-side is rows."""
+    structures = (
+        _semantic_namespace()["SEMANTIC_STRUCTURES"]
+        if layer == "semantic"
+        else genomics["GENOMICS_STRUCTURES"]
+    )
+    nested = {
+        f"{table}.{column}": kind
+        for table, columns in structures.items()
+        for column, kind in columns
+        if kind.startswith(("array", "struct", "map"))
+    }
+    assert not nested, nested
+
+
+def test_the_energy_and_commerce_tables_number_36() -> None:
+    ns = _semantic_namespace()
+    tables = set(ns["SEMANTIC_STRUCTURES"]) | set(ns["SEMANTIC_MEMBER_STRUCTURES"])
+    assert len(tables) == 36
+
+
+def test_every_member_structure_carries_its_members_and_discriminators(
+    registry_rows,
+) -> None:
+    ns = _semantic_namespace()
+    by_table: dict[str, set[str]] = {}
+    for r in registry_rows:
+        by_table.setdefault(r["table_name"], set()).add(r["column_name"])
+    for table, (members, discriminators) in ns["SEMANTIC_MEMBER_STRUCTURES"].items():
+        member_cols = set().union(*(by_table[m] for m in members)) - {"ecosystem"}
+        assert by_table[table] == member_cols | {*discriminators, "source_dataset"}
+
+
+def test_generator_build_rows_covers_every_written_table(registry_rows) -> None:
+    """The live mechanism 00_silver_setup.py actually runs. This is what makes
+    a newly added Silver notebook self-registering: no seed file exists."""
+    produced = {r["table_name"] for r in registry_rows}
+    missing: dict[str, set[str]] = {}
+    for nb in silver_notebooks(_SILVER):
+        targets = write_silver_targets(ast.parse(nb.read_text(encoding="utf-8")))
+        gap = targets - produced
+        if gap:
+            missing[nb.name] = gap
+    assert not missing, f"Silver tables build_rows() does not produce: {missing}"
+
+
+def test_assert_registry_complete_fails_on_a_missing_table(registry_rows) -> None:
+    """Proves the fail-early mechanism itself, not just today's repo state --
+    an incomplete registry must raise, never be silently accepted."""
+    incomplete_rows = [
+        r for r in registry_rows if r["table_name"] != "reference_code_list"
+    ]
+    with pytest.raises(RuntimeError, match="reference_code_list"):
+        assert_registry_complete(incomplete_rows)
+
+
+def test_assert_registry_complete_passes_on_the_real_repo(registry_rows) -> None:
+    assert_registry_complete(registry_rows)
+
+
+def test_silver_columns_are_english_and_spelled_out(registry_rows) -> None:
+    """Source-style (uppercase) names and abbreviations must not reach a Silver
+    structure; a MaStR `_nv` flag arrives as `<English field>_not_available`."""
+    ns = _semantic_namespace()
+    tables = set(ns["SEMANTIC_STRUCTURES"]) | set(ns["SEMANTIC_MEMBER_STRUCTURES"])
+    untranslated: dict[str, list[str]] = {}
+    for r in registry_rows:
+        col = r["column_name"]
+        if r["table_name"] not in tables:
+            continue
+        german = col != col.lower()
+        if german or _SHORTHAND & set(col.split("_")):
+            untranslated.setdefault(r["table_name"], []).append(col)
+    assert not untranslated, untranslated
+
+
+def test_mastr_not_available_flags_get_english_names(registry_rows) -> None:
+    columns = {r["column_name"] for r in registry_rows}
+    assert "house_number_not_available" in columns
+    assert not any(c.endswith("_nv") for c in columns)
+
+
+def test_every_genomics_table_is_classified_in_its_own_schema(registry_rows):
+    ns = _genomics_namespace()
+    tables = ns["GENOMICS_REFERENCE_TABLES"] | ns["GENOMICS_MAIN_TABLES"]
+    for table in tables:
+        mine = [r for r in registry_rows if r["table_name"] == table]
+        columns = {r["column_name"] for r in mine}
+        declared = {c for c, _ in ns["GENOMICS_STRUCTURES"].get(table, [])}
+        assert columns == declared | _GOVERNANCE, table
+        expected = ns["genomics_target_schema"](table)
+        assert {r["target_schema"] for r in mine} == {expected}, table
+
+
+def test_the_registry_places_twelve_and_twenty_eight_genomics_tables(registry_rows):
+    per_schema: dict[str, set[str]] = {}
+    for r in registry_rows:
+        per_schema.setdefault(r["target_schema"], set()).add(r["table_name"])
+    assert len(per_schema["genomics_silver_reference"]) == 12
+    assert len(per_schema["genomics_silver"]) == 28
+
+
+def test_every_gold_read_silver_target_is_registered(registry_rows) -> None:
+    """Static emulation of 00_gold_setup.py's preflight -- every table a Gold
+    notebook's read_silver() names must be produced by the field-class
+    generator, or the real preflight would (correctly) hard-fail before any
+    Gold processing starts."""
+    produced = {r["table_name"] for r in registry_rows}
+    required = all_read_silver_tables(_GOLD)
+    missing = sorted(required - produced)
+    assert not missing, f"Gold reads unregistered Silver table(s): {missing}"
+
+
+def test_gold_preflight_would_reject_an_unregistered_dependency(registry_rows) -> None:
+    """Proves the preflight's own comparison logic, not just today's repo
+    state -- an unregistered Gold dependency must be detectable as a gap."""
+    produced = {r["table_name"] for r in registry_rows}
+    required = all_read_silver_tables(_GOLD) | {"a_table_nobody_registered"}
+    missing = sorted(required - produced)
+    assert missing == ["a_table_nobody_registered"]
+
+
+# --- the Gold library -----------------------------------------------------------
+
+_SILVER_08 = _SILVER / "genomics" / "08_derived_attributes.py"
+
+
+@pytest.fixture(scope="module")
+def gold():
+    return load_gold_common()
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("smard", "energy_gold"),
+        ("dwd", "energy_gold"),
+        ("rees46", "commerce_gold"),
+        ("ga4", "commerce_gold"),
+        ("clinvar", "genomics_gold"),
+    ],
+)
+def test_gold_schema_for_matches_the_governed_ecosystem_map(gold, source, expected):
+    assert gold["gold_schema_for"](source) == expected
+
+
+def _silver_rules() -> dict[str, set[str]]:
+    """Entity type -> the rule names that genomics Silver `08` writes with a
+    literal entity type and rule name (row helpers, `derived_rows` and keyword
+    groups)."""
+    positions = {"number_rows": 5, "text_rows": 5, "flag_rows": 5, "attribute_rows": 3}
+    tree = ast.parse(_SILVER_08.read_text(encoding="utf-8"))
+    rules: dict[str, set[str]] = {}
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
+            continue
+        keywords = {k.arg: k.value for k in node.keywords}
+        if node.func.id in positions and len(node.args) > positions[node.func.id]:
+            entity, rule = node.args[1], node.args[positions[node.func.id]]
+        elif node.func.id in (*positions, "derived_rows"):
+            entity, rule = keywords.get("entity_type"), keywords.get("rule_name")
+        elif node.func.id in ("keyword_rows", "captured_rows"):
+            entity, rule = keywords.get("entity_type"), keywords.get("group")
+        else:
+            continue
+        if isinstance(entity, ast.Constant) and isinstance(rule, ast.Constant):
+            rules.setdefault(entity.value, set()).add(rule.value)
+    return rules
+
+
+def test_every_structural_rule_is_a_rule_that_silver_writes(gold):
+    # A rule name that Silver does not write keeps nothing out of variant_profile.
+    unknown = set(gold["STRUCTURAL_RULES"]) - _silver_rules()["variant"]
+    assert not unknown, f"rules Silver 08 does not write: {sorted(unknown)}"
+
+
+@pytest.mark.parametrize(
+    ("dtypes", "expected"),
+    [
+        ([[("a", "int"), ("b", "string")], [("a", "int")]], set()),
+        ([[("a", "int")], [("a", "string"), ("b", "int")]], {"a"}),
+        ([], set()),
+    ],
+)
+def test_mixed_columns_names_a_column_with_two_types(gold, dtypes, expected):
+    assert gold["mixed_columns"](dtypes) == expected
+
+
+def test_unfed_tables_lists_the_silver_tables_no_gold_table_uses(gold):
+    feeds = {"gene_profile": ("entity_master",), "benchmark": ("variant",)}
+    catalog = {"entity_master", "variant", "locus_score"}
+    assert gold["unfed_tables"](feeds, catalog) == ["locus_score"]
+
+
+def test_the_typed_table_width_is_the_owner_ceiling(gold):
+    assert gold["MAX_TYPED_COLUMNS"] == 140
+
+
+@pytest.mark.parametrize(
+    ("columns", "attribute", "rule", "expected"),
+    [
+        (["gene_key", "is_pharmacogene"], "is_pharmacogene", None, "is_pharmacogene"),
+        (
+            ["pharmacogene__is_pharmacogene", "other_rule__is_pharmacogene"],
+            "is_pharmacogene",
+            "pharmacogene",
+            "pharmacogene__is_pharmacogene",
+        ),
+        (
+            ["review_quality__quality_tier"],
+            "quality_tier",
+            None,
+            "review_quality__quality_tier",
+        ),
+    ],
+)
+def test_pick_column_finds_the_pivoted_attribute(
+    gold, columns, attribute, rule, expected
+):
+    frame = SimpleNamespace(columns=columns)
+    assert gold["pick_column"](frame, attribute, rule) == expected
+
+
+@pytest.mark.parametrize("columns", [[], ["a__score", "b__score"]])
+def test_pick_column_raises_on_no_or_two_matches(gold, columns):
+    with pytest.raises(RuntimeError):
+        gold["pick_column"](SimpleNamespace(columns=columns), "score")
+
+
+def test_findings_keep_counts_and_drop_data_values(gold):
+    header = "| check | metric |\n|---|---|"
+    blocks = [
+        ("numeric", f"{header}\n| min:price | min |\n| zero_count:price | count |"),
+        ("dq", f"{header}\n| value_counts:overall_status | count |"),
+    ]
+    kept = gold["without_values"](blocks)
+    assert kept == [("numeric", f"{header}\n| zero_count:price | count |")]
+
+
+def test_gold_run_ids_tell_the_stage_apart_and_never_look_like_a_silver_run_id(gold):
+    # gold_run_id() and the Silver run_id() layered in underneath it must never
+    # collide in prefix, or a run_id alone stops telling you which stage made it.
+    rid = gold["gold_run_id"]()
+    assert re.match(r"^gold-\d{8}T\d{6}Z$", rid)
+    assert gold["stage_of"](rid) == "gold"
+    assert gold["stage_of"](gold["analytics_run_id"]()) == "analytics"
+    assert rid.split("-", 1)[0] != gold["run_id"]().split("-", 1)[0]
+
+
+# --- the EDA library -------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def eda():
+    return load_eda_common()
+
+
+@pytest.mark.parametrize(
+    ("dtype", "low", "high", "distinct", "kind"),
+    [
+        ("boolean", None, None, None, "binary"),
+        ("string", None, None, None, "text"),
+        ("int", 0, 1, 2, "binary"),
+        ("double", 0.0, 1.0, 2, "binary"),
+        ("double", 0.0, 1.0, 500, "numeric"),
+        ("bigint", -3, 9, 2, "numeric"),
+        ("double", None, None, 0, "numeric"),
+        ("array<string>", None, None, None, "other"),
+    ],
+)
+def test_the_ml_target_kind_follows_the_type_and_the_values(
+    eda, dtype, low, high, distinct, kind
+):
+    assert eda["ml_target_kind"](dtype, low, high, distinct) == kind
+
+
+def _days(*offsets):
+    return [dt.date(2024, 1, 1) + dt.timedelta(days=o) for o in offsets]
+
+
+def test_date_gaps_count_the_missing_steps_the_longest_gap_and_the_own_step(eda):
+    found = eda["date_gaps"](
+        {
+            "train": _days(0, 1, 2, 5, 6),
+            "test": _days(0, 1, 2, 3),
+            "single": _days(0),
+            "yearly": [dt.date(y, 1, 1) for y in (2019, 2020, 2021, 2023)],
+        }
+    )
+    assert found["train"] == {"dates": 5, "step": 1, "missing": 2, "longest": 3}
+    assert (found["test"]["missing"], found["test"]["longest"]) == (0, 1)
+    assert found["single"] == {"dates": 1, "step": None, "missing": 0, "longest": 0}
+    assert found["yearly"]["missing"] == 1
+
+
+def test_the_ml_eda_blocks_hold_the_tables_of_the_results(eda):
+    assert eda["batches"](range(5), 2) == [[0, 1], [2, 3], [4]]
+    rows = [("a", "feature"), ("t", "target"), ("b", "feature")]
+    assert eda["ml_roles"](rows) == {"feature": ["a", "b"], "target": ["t"]}
+    base = {"target": "t", "kind": "binary", "features": 2, "numbers": 2}
+    base.update({"dominant": {}, "pairs": [], "checked": 2})
+    result = {
+        **base,
+        "partitions": {
+            "train": {"rows": 10, "labelled": 9, "mean": 0.5, "std": 0.1, "zero": 0.5}
+        },
+        "shift": {"a": {"test": (1.5, 0.2)}, "b": {}},
+        "association": [("a", 0.95)],
+        "above_limit": 1,
+        "gaps": {"train": {"dates": 3, "step": 1, "missing": 1, "longest": 2}},
+        "wikipedia": {
+            "columns": 16,
+            "partitions": {"train": (10, 0.5), "test": (4, 0.25)},
+            "correlation": ("wikipedia_lead_component_03", -0.3),
+            "shift": 0.8,
+        },
+    }
+    blocks = dict(
+        eda["ml_eda_blocks"](
+            {"demo": result, "bare": {**base, "target": None, "kind": None}}
+        )
+    )
+    assert "| demo | binary | train | 10 | 9 |" in blocks["Target by partition"]
+    shift = blocks["Feature shift from train (ten largest per dataset)"]
+    assert "`a` | test | 1.5 | 0.2" in shift
+    rows = blocks["Wikipedia lead components: rows with a lead"]
+    assert "| demo | test | 4 | 0.25" in rows
+    effect = blocks["Wikipedia lead components: correlation and shift"]
+    assert "| demo | 16 | `wikipedia_lead_component_03` | -0.3" in effect
+    assert "demo: 1" in blocks["ML-Readiness Evidence"]
+    assert "['demo']" in blocks["ML-Readiness Evidence"]
+    assert blocks["Datasets without a readable target"] == "bare"
+
+
+_DB = REPO_ROOT / "databricks"
+_ML = _DB / "ml"
+_MODELS = _DB / "models"
+_ANALYTICS = _DB / "analytics"
+
+
+def _read(path):
+    return path.read_text(encoding="utf-8")
+
+
+def _py(root):
+    return sorted(root.rglob("*.py"))
+
+
+def _notebooks(root):
+    return [p for p in _py(root) if not p.name.startswith("_")]
+
+
+def _rel(root):
+    return lambda p: p.relative_to(root).as_posix()
+
+
+def _calls(tree):
+    return {
+        n.func.id
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+    }
+
+
+def _first_call_line(tree, name):
+    lines = [
+        n.lineno
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call)
+        and isinstance(n.func, ast.Name)
+        and n.func.id == name
+    ]
+    return min(lines) if lines else None
+
+
+def _name(path):
+    return path.relative_to(_DB).as_posix()
+
+
+# --- a notebook that writes a table calls the hard-fail gate -----------------
+
+_WRITE_AND_GATE = {
+    "ml": {
+        "files": _notebooks(_ML),
+        "write": {
+            "write_ml",
+            "write_dataset_rows",
+            "write_stored_table",
+            "build_datasets",
+        },
+        "gate": {
+            "check",
+            "assert_unique_grain",
+            "record_check",
+            "assert_values_present",
+            "assert_no_forbidden_columns",
+            # these library functions call the gates themselves
+            "build_datasets",
+            "write_stored_table",
+        },
+    },
+    # the analytics notebooks write with the same library and the same gate
+    "gold": {
+        "files": [*_notebooks(_GOLD), *_notebooks(_ANALYTICS)],
+        "write": {"write_tables"},
+        "gate": {"check", "assert_unique_grain", "gate_tables"},
+    },
+}
+_WRITERS = [
+    (layer, path)
+    for layer, rule in _WRITE_AND_GATE.items()
+    for path in rule["files"]
+    if _calls(ast.parse(_read(path))) & rule["write"]
+]
+_GOLD_WRITERS = [p for layer, p in _WRITERS if layer == "gold"]
+
+
+@pytest.mark.parametrize(
+    ("layer", "path"), _WRITERS, ids=[f"{layer}:{_name(p)}" for layer, p in _WRITERS]
+)
+def test_writing_notebooks_call_the_hard_fail_gate(layer, path):
+    calls = _calls(ast.parse(_read(path)))
+    assert calls & _WRITE_AND_GATE[layer]["gate"], (
+        f"{_name(path)} writes without a gate"
+    )
+
+
+@pytest.mark.parametrize("path", _GOLD_WRITERS, ids=_name)
+def test_the_grain_gate_runs_on_the_written_tables(path):
+    """`gate_tables` checks the written tables and restores a failing one, so
+    it must come after `write_tables` (the first gate call of the notebook)."""
+    tree = ast.parse(_read(path))
+    gate = _first_call_line(tree, "gate_tables")
+    write = _first_call_line(tree, "write_tables")
+    assert gate is not None and write is not None and write < gate
+
+
+def test_no_gold_notebook_creates_a_view() -> None:
+    """Every Gold object is a table."""
+    creators = [
+        p.name
+        for p in _WRITE_AND_GATE["gold"]["files"]
+        if "write_gold_view" in _calls(ast.parse(_read(p)))
+        or "CREATE OR REPLACE VIEW" in _read(p).upper()
+    ]
+    assert not creators, f"Gold notebooks that create a view: {creators}"
+
+
+# --- toPandas stays in the files that may use it ------------------------------
+
+_TO_PANDAS = [
+    # (folder, text that marks a call, files of that folder that may call it)
+    (
+        _ML,
+        ".toPandas()",
+        {
+            "energy/02_unit_and_site_datasets.py",
+            "energy/03_zone_and_weather_datasets.py",
+            "gate/01_ml_gates.py",
+        },
+    ),
+    (_MODELS, ".toPandas(", {"lib/_model_common.py"}),
+]
+_TO_PANDAS_FILES = [
+    (root, needle, ok, p) for root, needle, ok in _TO_PANDAS for p in _py(root)
+]
+
+
+@pytest.mark.parametrize(
+    ("root", "needle", "allowed", "path"),
+    _TO_PANDAS_FILES,
+    ids=[_name(p) for *_, p in _TO_PANDAS_FILES],
+)
+def test_to_pandas_is_limited_to_the_files_that_may_use_it(root, needle, allowed, path):
+    if needle in _read(path):
+        assert _rel(root)(path) in allowed, f"{_name(path)} calls toPandas"
+
+
+# --- ML build code ------------------------------------------------------------
+
+
+def test_the_spec_references_only_defined_calendars():
+    calendars = set(load_ml_common()["SPLIT_CALENDARS"])
+    pat = re.compile(r"(?:calendar_partition|rolling_fold)\([^,]+,\s*\"(\w+)\"")
+    for p in _py(_ML):
+        for key in pat.findall(_read(p)):
+            assert key in calendars, f"{_name(p)} uses unknown calendar {key}"
+
+
+def test_build_code_never_reads_the_test_partition():
+    pat = re.compile(r"""(==|!=)\s*['"]test['"]|isin\([^)]*['"]test['"]""")
+    for p in (*_ML.glob("*/0*.py"), _ML / "_ml_fit.py"):
+        if p.parent.name == "gate":
+            continue
+        assert not pat.search(_read(p)), _name(p)
+
+
+def test_registry_tables_are_defined_and_used():
+    ddl = set(load_ml_common()["REGISTRY_DDL"])
+    used = set()
+    for p in _py(_ML):
+        used |= set(re.findall(r"read_ml\(\"([a-z_]+)\"", _read(p)))
+    registry = {
+        "dataset_manifest",
+        "partition_manifest",
+        "null_class_registry",
+        "imputer_parameters",
+        "mask_specification",
+        "feature_contract",
+        "gate_results",
+    }
+    assert registry == ddl
+    assert used & registry
+
+
+def test_the_ml_folder_stays_under_the_file_target():
+    """Fewer than 15 files: the notebooks, the libraries and the spec file."""
+    spec = REPO_ROOT / "src" / "schemas" / "mappings" / "ml_datasets.yml"
+    assert spec.exists()
+    assert len(_py(_ML)) + 1 < 15, f"{len(_py(_ML))} files in databricks/ml"
+
+
+_SHARED_NAME_ALLOWED = {"_ml_common.py", "00_ml_setup.py", "01_ml_gates.py"}
+
+
+@pytest.mark.parametrize("path", _py(_ML), ids=_rel(_ML))
+def test_shared_registry_tables_are_reached_through_the_helpers(path):
+    """Both ecosystems share these tables, so a read goes through `read_ml` and a
+    write through `replace_rows`; only the setup, the freeze gate and the library
+    name the full table."""
+    if path.name in _SHARED_NAME_ALLOWED:
+        return
+    text = _read(path)
+    for name in load_ml_common()["ML_SHARED_TABLES"]:
+        assert f'ml_fqn("{name}"' not in text, f"{_name(path)}: {name}"
+        assert f"ml_fqn('{name}'" not in text, f"{_name(path)}: {name}"
+
+
+# Each row: file, start of the scope, end of the scope, what comes first, what later.
+_ORDER = [
+    ("_ml_common.py", "def write_ml(", None, "_frozen_guard(", ".saveAsTable("),
+    (
+        "_ml_common.py",
+        "def write_dataset_rows(",
+        None,
+        "_frozen_guard(",
+        ".saveAsTable(",
+    ),
+    ("_ml_fit.py", "def build_datasets(", "\ndef ", "reopen_family(", "build_dataset("),
+    (
+        "gate/01_ml_gates.py",
+        None,
+        None,
+        "error = protect_and_read(full, version)",
+        "SET status = 'frozen'",
+    ),
+    (
+        "gate/01_ml_gates.py",
+        None,
+        None,
+        "if waiting or failed:",
+        "error = protect_and_read(full, version)",
+    ),
+]
+# Each row: file, texts that must be in it, texts that must not be in it.
+_MARKERS = [
+    (
+        "gate/01_ml_gates.py",
+        ['dataset_spec(ds).get("min_labelled_rows", MIN_LABELLED_ROWS)'],
+        ["< MIN_LABELLED_ROWS"],
+    ),
+    (
+        "gate/01_ml_gates.py",
+        [
+            "delta.deletedFileRetentionDuration",
+            "delta.logRetentionDuration",
+            'format("noop")',
+            "waiting = [d for d in built",
+            "if waiting or failed:",
+        ],
+        [],
+    ),
+]
+
+
+@pytest.mark.parametrize(("name", "start", "end", "first", "later"), _ORDER)
+def test_the_ml_code_keeps_the_order_of_its_steps(name, start, end, first, later):
+    """A frozen dataset is refused before any write, a rerun after a freeze reopens
+    the families before the first write, and a family is frozen only when every
+    dataset of it passed."""
+    text = _read(_ML / name)
+    body = text[text.index(start) :] if start else text
+    if end:
+        body = body[: body.index(end)]
+    assert body.index(first) < body.index(later), f"{name}: {first} after {later}"
+
+
+@pytest.mark.parametrize(("name", "present", "absent"), _MARKERS)
+def test_the_ml_code_keeps_its_markers(name, present, absent):
+    text = _read(_ML / name)
+    for marker in present:
+        assert marker in text, f"{name}: {marker}"
+    for marker in absent:
+        assert marker not in text, f"{name}: {marker}"
+
+
+def test_only_the_library_reopens_the_families():
+    """A rerun after a freeze must work in every ML build notebook."""
+    for path in (_ML / "genomics").glob("01_*.py"):
+        assert "reopen_family(" not in _read(path)
+
+
+def test_the_partition_frame_returns_the_fold_as_an_int():
+    """The family table and the manifest keep `fold_id` as int; a grouped fold is
+    a bigint hash, and Delta refuses to merge the two types."""
+    text = _read(_ML / "_ml_common.py")
+    body = text[text.index("def partition_frame(") :]
+    body = body[: body.index("\ndef ")]
+    assert 'F.col("fold_id").cast("int")' in body.rsplit("return", 1)[1]
+
+
+# --- model notebooks ----------------------------------------------------------
+
+_MODEL_FILES = _py(_MODELS)
+_MODEL_NOTEBOOKS = _notebooks(_MODELS)
+_mrel = _rel(_MODELS)
+_RETIRED_NAMES = re.compile(
+    r"foundation_(?:ts|tab|anomaly|survival|rank|rl|stack)|weak_supervision|"
+    r"redispatch_matching|self_supervised_other|chronos|tabpfn|tabicl|momentfm|"
+    r"timesfm|granite_tsfm|task_registry|evaluation_split_manifest"
+)
+_MAY_NAME_THE_TEST_PARTITION = {
+    "lib/_model_common.py",
+    "lib/_model_evaluate.py",
+    "evaluate/01_evaluate.py",
+    "evaluate/02_evaluation_gate.py",
+}
+_MODEL_TABLE_ACCESS = [
+    r"saveAsTable\(model_fqn\(",
+    r"CREATE TABLE IF NOT EXISTS \{model_fqn\(",
+    r"spark\.table\(model_fqn\(",
+]
+_MODEL_FILE_LIST = {
+    "setup/01_model_libraries.py",
+    "setup/02_model_setup.py",
+    "train/01_train.py",
+    "train/02_candidate_gate.py",
+    "evaluate/01_evaluate.py",
+    "evaluate/02_evaluation_gate.py",
+    "approve/01_recommend.py",
+    "approve/02_record_decisions.py",
+    "approve/03_model_cards.py",
+    "approve/04_approval_gate.py",
+    "register/01_register_models.py",
+    "register/02_reproducibility.py",
+    "register/03_registry_gate.py",
+    "operate/01_reference_and_monitor.py",
+    "operate/02_performance_and_triggers.py",
+    "operate/03_score_request.py",
+    "operate/04_operate_gate.py",
+    "lib/_model_common.py",
+    "lib/_model_fit.py",
+    "lib/_model_evaluate.py",
+    "lib/_model_govern.py",
+    "lib/_model_operate.py",
+}
+_APPROVAL = [p for p in _MODEL_NOTEBOOKS if _mrel(p).startswith("approve/")]
+_REGISTER = [p for p in _MODEL_NOTEBOOKS if _mrel(p).startswith("register/")]
+_OPERATE = [p for p in _MODEL_NOTEBOOKS if _mrel(p).startswith("operate/")]
+_REPRODUCIBILITY = _MODELS / "register" / "02_reproducibility.py"
+_RECORD_ONLY = [p for p in _REGISTER if p != _REPRODUCIBILITY]
+
+
+@pytest.mark.parametrize("path", _MODEL_FILES, ids=_mrel)
+def test_no_code_of_a_removed_model_family_remains(path):
+    hits = _RETIRED_NAMES.findall(_read(path))
+    assert not hits, f"{_mrel(path)} names removed code: {hits}"
+
+
+@pytest.mark.parametrize("path", _MODEL_FILES, ids=_mrel)
+def test_model_code_never_names_the_test_partition(path):
+    # The shared library assigns the partition and the evaluation code reads it; the
+    # other libraries and the notebooks only ever read train and validation.
+    if _mrel(path) in _MAY_NAME_THE_TEST_PARTITION:
+        return
+    assert not re.search(r"""['"]test['"]""", _read(path)), _mrel(path)
+
+
+def test_every_notebook_has_a_numbered_name_in_its_folder():
+    for p in _MODEL_NOTEBOOKS:
+        assert re.match(r"\d\d_", p.name), _mrel(p)
+    assert {p.parent.name for p in _MODEL_NOTEBOOKS} == {
+        "setup",
+        "train",
+        "evaluate",
+        "approve",
+        "register",
+        "operate",
+    }
+
+
+def test_the_task_notebooks_hold_no_task_id_of_their_own():
+    task_ids = set(load_model_common()["TASK_BY_ID"])
+    for p in _MODEL_NOTEBOOKS:
+        text = _read(p)
+        assert not [t for t in task_ids if f'"{t}"' in text], _mrel(p)
+
+
+def test_training_and_evaluation_run_every_task_through_the_task_file():
+    for name, entry in (
+        ("train/01_train.py", "run_task("),
+        ("evaluate/01_evaluate.py", "evaluate_by_id("),
+    ):
+        text = _read(_MODELS / name)
+        assert entry in text, name
+        assert "spark.table(" not in text and "spark.read" not in text, name
+        assert "SMOKE = False" in text, name
+        assert re.search(r"^(RETRAIN|REEVALUATE) = False$", text, re.MULTILINE), name
+
+
+@pytest.mark.parametrize("path", _MODEL_FILES, ids=_mrel)
+def test_no_model_file_reads_a_widget(path):
+    assert "dbutils.widgets" not in _read(path), _mrel(path)
+
+
+def test_only_the_volume_schema_keeps_an_ecosystem_name():
+    for p in _MODEL_FILES:
+        names = set(re.findall(r"\b(\w+_ml_models)\b", _read(p)))
+        assert names <= {"energy_ml_models"}, _mrel(p)
+
+
+@pytest.mark.parametrize("path", _MODEL_FILES, ids=_mrel)
+def test_model_tables_are_reached_only_through_the_shared_helpers(path):
+    """The ecosystems share each model table, so every read, create and append goes
+    through `read_model`, `create_model_table` and `append_model_rows`."""
+    if path.name == "_model_common.py":
+        return
+    text = _read(path)
+    for pattern in _MODEL_TABLE_ACCESS:
+        assert not re.search(pattern, text), f"{_mrel(path)}: {pattern}"
+
+
+@pytest.mark.parametrize("path", _MODEL_FILES, ids=_mrel)
+def test_a_delete_on_a_model_table_names_the_ecosystem(path):
+    text = _read(path)
+    if "DELETE FROM {model_fqn(" in text:
+        assert "ecosystem_predicate(" in text, _mrel(path)
+
+
+def test_the_expected_files_exist():
+    for rel in _MODEL_FILE_LIST:
+        assert (_MODELS / rel).exists(), rel
+    assert {_mrel(p) for p in _MODEL_FILES} == _MODEL_FILE_LIST
+    assert (_DB / "schema_registry" / "01_snapshot_schema.py").exists()
+
+
+@pytest.mark.parametrize("path", _APPROVAL, ids=_mrel)
+def test_approval_notebooks_read_recorded_results_only(path):
+    text = _read(path)
+    assert ".toPandas(" not in text
+    assert "evaluate_by_id(" not in text and "load_bundle(" not in text
+    assert "%run ../lib/_model_common" in text
+    assert "%run ../lib/_model_govern" in text
+
+
+@pytest.mark.parametrize("path", _RECORD_ONLY, ids=_mrel)
+def test_registry_record_notebooks_read_recorded_results_only(path):
+    text = _read(path)
+    assert "evaluate_by_id(" not in text and "load_bundle(" not in text
+    assert "%run ../lib/_model_common" in text
+    assert "%run ../lib/_model_govern" in text
+
+
+def test_reproducibility_notebook_uses_the_check_functions_and_scores_no_test_data():
+    text = _read(_REPRODUCIBILITY)
+    for lib in ("_model_common", "_model_fit", "_model_evaluate", "_model_govern"):
+        assert f"%run ../lib/{lib}" in text
+    assert "reproduce_ecosystem(" in text and "record_checks(" in text
+    assert "evaluate_by_id(" not in text
+    library = _read(_MODELS / "lib" / "_model_govern.py")
+    evaluation = _read(_MODELS / "lib" / "_model_evaluate.py")
+    assert "class ReproContext(EvalContext)" in evaluation
+    assert (
+        "ALLOWED_PARTITIONS" in evaluation
+        and 'self.partition = "validation"' in evaluation
+    )
+    assert "class ReproContext" not in library
+    assert "evaluate_task(" not in library and "run_candidate(" not in library
+
+
+@pytest.mark.parametrize("path", _OPERATE, ids=_mrel)
+def test_operate_notebooks_never_change_a_decision_or_a_registry_row(path):
+    text = _read(path)
+    pattern = r"""(?:replace_table_rows|replace_model_rows)\([^)]*['"]model_(?:registry|approval)"""
+    assert not re.search(pattern, text), _mrel(path)
+    assert 'saveAsTable(model_fqn("model_registry"' not in text, _mrel(path)
+    assert 'saveAsTable(model_fqn("model_approval"' not in text, _mrel(path)
+
+
+def test_the_score_request_takes_keys_and_a_window_and_no_feature_values():
+    text = _read(_MODELS / "operate" / "03_score_request.py")
+    for setting in ("TASK_ID", "KEYS", "WINDOW_START", "WINDOW_END"):
+        assert f"{setting} = " in text
+    assert "evaluate_by_id(" not in text and "widgets" not in text
+    assert "key_columns(cfg)" in _read(_MODELS / "lib" / "_model_operate.py")
+
+
+def test_operate_window_library_scores_no_target():
+    text = _read(_MODELS / "lib" / "_model_operate.py")
+    assert ".score(" not in text.replace("bundle.score(", "")
+    assert "evaluate_task(" not in text and "record_evaluation(" not in text
+    assert "window_partition(" in text and "TEST_PARTITION" in text
+
+
+def test_genomics_texts_hold_no_identifier():
+    """Findings and cards of the genomics ecosystem go to the repository as counts,
+    rates and metrics only: no variant, gene, rsID or genomic position."""
+    gate = _read(_MODELS / "approve" / "04_approval_gate.py")
+    assert "genomics_texts_hold_no_identifier" in gate
+    assert "GENOMICS_IDENTIFIER.search(" in gate
+
+
+# --- the findings call of the model notebooks ---------------------------------
+
+_FINDING_FILES = sorted(p for p in _MODELS.rglob("[0-9]*.py") if p.parent.name != "lib")
+# a gate writes the findings files itself and ends with the merge
+_GATES = [p for p in _FINDING_FILES if "FINDINGS_DIR" in _read(p)]
+_FINDING_NOTEBOOKS = [
+    p for p in _FINDING_FILES if p not in _GATES and p.name != "01_model_libraries.py"
+]
+
+
+def _findings_call(path):
+    """The call of `write_model_findings` in a notebook, in any cell."""
+    for node in ast.walk(ast.parse(_read(path))):
+        if isinstance(node, ast.Call) and getattr(node.func, "id", "") == (
+            "write_model_findings"
+        ):
+            return node
+    return None
+
+
+@pytest.fixture(scope="module")
+def lib():
+    return load_model_libs()
+
+
+@pytest.mark.parametrize("path", _FINDING_NOTEBOOKS, ids=_mrel)
+def test_notebook_writes_its_findings(path):
+    assert _findings_call(path) is not None
+
+
+@pytest.mark.parametrize("path", _FINDING_NOTEBOOKS, ids=_mrel)
+def test_findings_call_names_known_tables_and_tasks(path, lib):
+    call = _findings_call(path)
+    tables = call.args[3]
+    if not isinstance(tables, ast.List):
+        return
+    known = set(lib["MODEL_DDL"])
+    named = {e.value for e in tables.elts if isinstance(e, ast.Constant)}
+    assert named <= known, named - known
+    keywords = {k.arg: k.value for k in call.keywords}
+    if "task_ids" in keywords:
+        wanted = {t["task_id"] for t in lib["TASKS"]} | set(lib["CHECK_ONLY"])
+        listed = getattr(keywords["task_ids"], "elts", [])  # a computed list is skipped
+        named = {e.value for e in listed if isinstance(e, ast.Constant)}
+        assert named <= wanted
+
+
+def test_the_findings_key_is_the_notebook_path():
+    keys = set()
+    for path in _FINDING_NOTEBOOKS:
+        key = ast.literal_eval(_findings_call(path).args[1])
+        assert key == _mrel(path)[:-3].replace("/", "__")
+        keys.add(key)
+    assert len(keys) == len(_FINDING_NOTEBOOKS)
+
+
+def test_every_gate_that_writes_findings_is_listed():
+    assert {_mrel(p) for p in _GATES} == {
+        "train/02_candidate_gate.py",
+        "evaluate/02_evaluation_gate.py",
+        "approve/04_approval_gate.py",
+        "register/03_registry_gate.py",
+        "operate/04_operate_gate.py",
+    }
+
+
+@pytest.mark.parametrize("gate", _GATES, ids=lambda p: p.name)
+def test_findings_gates_end_with_the_merge(gate):
+    last = _read(gate).split("# COMMAND ----------")
+    assert last[-1].strip().endswith("merge_notebook_findings()")
+
+
+def test_notebook_findings_group_splits_prefix_smoke_and_key(lib):
+    group = lib["notebook_findings_group"]
+    assert group("energy__split__01_x.md") == ("energy", False, "energy__split__01_x")
+    assert group("commerce__evaluate__01_evaluate_smoke.md") == (
+        "commerce",
+        True,
+        "commerce__evaluate__01_evaluate",
+    )
+
+
+def test_merge_replaces_a_section_and_keeps_the_others(lib):
+    import datetime as dt
+
+    now = dt.datetime(2026, 10, 23, tzinfo=dt.UTC)
+    one = "# H\n\n_x_\n\n## A\n\n### t\n\nrow\n"
+    sections = {"energy__a": lib["section_of_findings_file"](one)}
+    sections["energy__b"] = "## B\n\nold"
+    text = lib["merged_findings_text"]("energy", sections, False, now)
+    again = lib["read_merged_sections"](text)
+    assert again == sections
+    again["energy__b"] = "## B\n\nnew"
+    text = lib["merged_findings_text"]("energy", again, False, now)
+    result = lib["read_merged_sections"](text)
+    assert result["energy__b"] == "## B\n\nnew"
+    assert result["energy__a"].startswith("## A")
+
+
+# --- Silver notebooks ---------------------------------------------------------
+
+_SILVER_NOTEBOOKS = silver_notebooks(_SILVER)
+# forbidden as real code use (quoted column name / function call), not prose
+_FORBIDDEN = ('"canonical_id"', "'canonical_id'", "F.monotonically_increasing_id")
+
+
+def _code_lines(text: str) -> str:
+    """Drop comment / MAGIC lines so prose mentions do not trip token checks."""
+    return "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
+
+
+@pytest.mark.parametrize("nb", _SILVER_NOTEBOOKS, ids=_rel(_SILVER))
+def test_silver_notebook_carries_the_author_the_date_and_the_project_name(nb):
+    text = _read(nb)
+    assert "# MAGIC **Author:** Sharique Mohammad" in text
+    assert "# MAGIC **Date:**" in text
+    assert "ECRMAP" in text
+
+
+@pytest.mark.parametrize("nb", _SILVER_NOTEBOOKS, ids=_rel(_SILVER))
+def test_no_forbidden_silver_boundary_tokens(nb) -> None:
+    code = _code_lines(_read(nb))
+    for token in _FORBIDDEN:
+        assert token not in code, f"{nb.name} references forbidden `{token}`"
+
+
+def test_shared_library_has_no_forbidden_tokens() -> None:
+    code = _code_lines(_read(_SILVER / "_silver_common.py"))
+    for token in _FORBIDDEN:
+        assert token not in code
+
+
+def test_silver_reads_the_clean_dwd_station_coordinate_columns() -> None:
+    """Bronze replaces a dot in a column name with an underscore."""
+    code = _code_lines(_read(_SILVER / "energy" / "01_weather_reference.py"))
+    assert "Geogr_Breite" in code
+    assert "Geogr_Laenge" in code
+    assert "Geogr." not in code
+
+
+_SCHEMAS = REPO_ROOT / "src" / "schemas"
+_CONTRACTS = _SCHEMAS / "contracts"
+_MAPPINGS = _SCHEMAS / "mappings"
+_GENERATED = _CONTRACTS / "generated"
+_REGISTRY_DIR = _SCHEMAS / "bronze_registry"
+_MERGES = _MAPPINGS / "bronze_merges.yml"
+_SNAPSHOT = _REGISTRY_DIR / "bronze_schema_v005.md"
+_MAP_PATH = _SCHEMAS / "reference" / "source_ecosystem_map.yml"
+_ENERGY_LOADER = (
+    REPO_ROOT / "databricks" / "bronze" / "01_load_energy_commerce_bronze.py"
+)
+_SHARED_CONFORMED = REPO_ROOT / "databricks" / "setup" / "02_create_shared_conformed.py"
+
+ENERGY_WEATHER_SOURCES = ("dwd", "smard", "power_plant_list", "redispatch", "mastr")
+# Sources whose logical datasets are stored, in Bronze, as slices of a shared table.
+BRONZE_LAYOUT_SOURCES = ("dwd", "honda_iot", "mastr")
+# bronze: block keys of a shared table, outer pair first.
+DISCRIMINATOR_KEYS = (
+    ("discriminator", "value"),
+    ("inner_discriminator", "inner_value"),
+)
+_DWD_NON_VALUE = re.compile(r"^(STATIONS_ID|city|MESS_DATUM|QN_\d+|eor)$")
+_CONFORMED_TABLES = (
+    "dim_date",
+    "dim_time",
+    "dim_geography",
+    "geo_plz_gemeinde_xref",
+    "dim_weather_context",
+)
+
+
+def _latest_registry() -> Path:
+    return max(_REGISTRY_DIR.glob("bronze_schema_v*.md"))
+
+
+def _registry() -> dict[str, list[str]]:
+    """table name -> ordered column list of the schema `bronze`, parsed from the
+    latest Bronze snapshot. Two row formats: `| table | # | column |` (to v004) and
+    `| schema | table | # | column |` (from v005, `bronze` and `genomics_bronze`)."""
+    with_schema = re.compile(
+        r"\|\s*([a-z0-9_]+)\s*\|\s*([a-z0-9_]+)\s*\|\s*(\d+)\s*\|\s*([^\s|]+)\s*\|"
+    )
+    plain = re.compile(r"\|\s*([a-z0-9_]+)\s*\|\s*(\d+)\s*\|\s*([^\s|]+)\s*\|")
+    acc: dict[str, list[tuple[int, str]]] = {}
+    for line in _latest_registry().read_text(encoding="utf-8").splitlines():
+        m = with_schema.match(line)
+        if m:
+            if m.group(1) != "bronze":
+                continue
+            table, position, column = m.group(2), m.group(3), m.group(4)
+        else:
+            m = plain.match(line)
+            if not m:
+                continue
+            table, position, column = m.groups()
+        acc.setdefault(table, []).append((int(position), column))
+    return {t: [c for _, c in sorted(v)] for t, v in acc.items()}
+
+
+def _contract(source: str) -> dict:
+    return yaml.safe_load((_CONTRACTS / f"{source}.yml").read_text(encoding="utf-8"))
+
+
+def _contract_tables(contract: dict) -> list[dict]:
+    if "tables" in contract:
+        return [t for t in contract["tables"] if "columns" in t]
+    if "columns" in contract:
+        name = contract.get("bronze_table", contract["source"]).split(".")[-1]
+        return [{"name": name, "columns": contract["columns"]}]
+    return []
+
+
+def _physical(table: dict) -> tuple[str, list[str], tuple]:
+    """(Bronze table, its leading discriminator columns, the values of this
+    dataset) a contract table is stored in."""
+    bronze = table.get("bronze", {})
+    pairs = [
+        (bronze[column], bronze[value])
+        for column, value in DISCRIMINATOR_KEYS
+        if bronze.get(column)
+    ]
+    return (
+        bronze.get("table", table["name"]),
+        [column for column, _ in pairs],
+        tuple(value for _, value in pairs),
+    )
+
+
+def _genomics_sources() -> set[str]:
+    """The source folders of genomics_bronze, read from the Bronze config."""
+    return set(genomics_bronze_sources())
+
+
+def _staged_tables() -> set[str]:
+    sources = genomics_bronze_sources()
+    return {f"{s}_{d}" for s, datasets in sources.items() for d in datasets}
+
+
+def _energy_loaded_tables() -> set[str]:
+    """`mastr_<dataset>` for every MaStR dataset the energy loader writes."""
+    tree = ast.parse(_ENERGY_LOADER.read_text(encoding="utf-8"))
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(
+            getattr(t, "id", None) == "MASTR_DATASETS" for t in node.targets
+        ):
+            return {f"mastr_{d}" for d in ast.literal_eval(node.value)}
+    message = "MASTR_DATASETS not found in the energy Bronze loader"
+    raise AssertionError(message)
+
+
+@pytest.fixture(scope="module")
+def registry() -> dict[str, list[str]]:
+    return _registry()
+
+
+@pytest.fixture(scope="module")
+def merges() -> list[dict]:
+    return yaml.safe_load(_MERGES.read_text(encoding="utf-8"))["merges"]
+
+
+@pytest.fixture(scope="module")
+def snapshot() -> dict[tuple[str, str], list[str]]:
+    """(schema, table) -> columns in order, from the Bronze snapshot."""
+    tables: dict[tuple[str, str], list[str]] = {}
+    for line in _SNAPSHOT.read_text(encoding="utf-8").splitlines():
+        cells = [c.strip() for c in line.strip("|").split("|")]
+        if len(cells) == 6 and cells[0] in {"bronze", "genomics_bronze"}:
+            tables.setdefault((cells[0], cells[1]), []).append(cells[3])
+    return tables
+
+
+@pytest.fixture(scope="module")
+def doc() -> dict:
+    return yaml.safe_load(_MAP_PATH.read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def notebook_text() -> str:
+    return _SHARED_CONFORMED.read_text(encoding="utf-8")
+
+
+# --- energy and weather source contracts ------------------------------------
+
+
+@pytest.mark.parametrize("source", ENERGY_WEATHER_SOURCES)
+def test_contract_parses_and_names_the_source(source):
+    contract = _contract(source)
+    assert contract["source"] == source
+    assert contract["source_system"] == source
+    assert contract.get("localisation", {}).get("required") is True
+
+
+@pytest.mark.parametrize("source", ENERGY_WEATHER_SOURCES)
+def test_contract_tables_exist_in_bronze_registry(source, registry):
+    for table in _contract_tables(_contract(source)):
+        physical, _, _ = _physical(table)
+        assert physical in registry, f"{physical} not in the Bronze snapshot"
+
+
+@pytest.mark.parametrize("source", ENERGY_WEATHER_SOURCES)
+def test_contract_columns_match_bronze_registry_order(source, registry):
+    """An own table matches the snapshot column for column; a dataset of a
+    shared table has its columns in that table (which holds the columns of
+    every dataset, ordered by the first dataset that has each)."""
+    for table in _contract_tables(_contract(source)):
+        physical, discriminators, _ = _physical(table)
+        got = [c["name"] for c in table["columns"]]
+        stored = registry[physical]
+        if discriminators:
+            assert stored[: len(discriminators)] == discriminators, (
+                f"{physical}: {discriminators} are not the first Bronze columns"
+            )
+            missing = sorted(set(got) - set(stored[len(discriminators) :]))
+            assert not missing, f"{table['name']}: not in {physical}: {missing}"
+            continue
+        assert got == stored, (
+            f"{table['name']}: contract columns diverge from the Bronze snapshot"
+        )
+
+
+@pytest.mark.parametrize("source", BRONZE_LAYOUT_SOURCES)
+def test_shared_bronze_tables_have_one_value_per_dataset(source, registry):
+    """Every logical dataset stored in a shared Bronze table has its own value."""
+    seen: dict[str, dict[tuple, str]] = {}
+    for table in _contract_tables(_contract(source)):
+        physical, discriminators, value = _physical(table)
+        assert physical in registry, f"{physical} not in the Bronze snapshot"
+        if not discriminators:
+            continue
+        values = seen.setdefault(physical, {})
+        assert value not in values, f"{physical}: value {value!r} used twice"
+        values[value] = table["name"]
+        assert registry[physical][: len(discriminators)] == discriminators
+    assert seen, f"{source} declares no shared Bronze table"
+
+
+@pytest.mark.parametrize("source", BRONZE_LAYOUT_SOURCES)
+def test_shared_bronze_datasets_have_identical_columns(source):
+    """Datasets told apart only by the inner discriminator (one part of a merged
+    table, such as the P and W data of a Honda meter) have the same columns."""
+    by_part: dict[tuple, list[list[str]]] = {}
+    for table in _contract_tables(_contract(source)):
+        physical, discriminators, value = _physical(table)
+        if len(discriminators) > 1:
+            by_part.setdefault((physical, value[0]), []).append(
+                [c["name"] for c in table["columns"]]
+            )
+    for part, column_lists in by_part.items():
+        assert all(cols == column_lists[0] for cols in column_lists), (
+            f"{part}: datasets stored together have different columns"
+        )
+
+
+@pytest.mark.parametrize("source", ENERGY_WEATHER_SOURCES)
+def test_every_column_has_a_logical_type(source):
+    allowed = {
+        "string",
+        "integer",
+        "int",
+        "long",
+        "double",
+        "float",
+        "decimal",
+        "boolean",
+        "date",
+        "timestamp",
+    }
+    for table in _contract_tables(_contract(source)):
+        for col in table["columns"]:
+            assert col["type"] in allowed, (
+                f"{table['name']}.{col['name']}: {col['type']}"
+            )
+
+
+@pytest.mark.parametrize("source", ENERGY_WEATHER_SOURCES)
+def test_generated_schema_present_and_valid(source):
+    jsonschema = pytest.importorskip("jsonschema")
+    for table in _contract_tables(_contract(source)):
+        path = _GENERATED / f"{table['name']}.schema.json"
+        assert path.exists(), (
+            f"missing generated schema for {table['name']} -- run "
+            f"src/schemas/_generate_jsonschema.py"
+        )
+        schema = json.loads(path.read_text(encoding="utf-8"))
+        jsonschema.Draft202012Validator.check_schema(schema)
+        assert set(schema["properties"]) == {c["name"] for c in table["columns"]}
+
+
+def test_generator_check_is_clean():
+    pytest.importorskip("jsonschema")
+    from src.schemas import _generate_jsonschema
+
+    if not any(_GENERATED.glob("*.schema.json")):
+        pytest.skip("generated schemas not built yet -- run _generate_jsonschema.py")
+    assert _generate_jsonschema.generate(None, check=True) == 0, (
+        "a generated schema is stale -- run src/schemas/_generate_jsonschema.py"
+    )
+
+
+@pytest.mark.parametrize("source", ENERGY_WEATHER_SOURCES)
+def test_mapping_references_only_contract_tables(source):
+    mapping = yaml.safe_load((_MAPPINGS / f"{source}.yml").read_text(encoding="utf-8"))
+    assert mapping["source"] == source
+    assert mapping["ecosystem"] == "energy"
+    contract_tables = {t["name"] for t in _contract_tables(_contract(source))}
+    for target in mapping.get("targets", []):
+        for table in target.get("from_tables", []):
+            assert table in contract_tables, (
+                f"{source} mapping references {table}, absent from the contract"
+            )
+
+
+@pytest.mark.parametrize("source", ENERGY_WEATHER_SOURCES)
+def test_mapping_has_business_name_layer(source):
+    """The source -> business-meaning layer must be explicit in the mapping."""
+    mapping = yaml.safe_load((_MAPPINGS / f"{source}.yml").read_text(encoding="utf-8"))
+    assert "business_names" in mapping, f"{source} mapping lacks a business_names block"
+    assert mapping.get("localisation", {}).get("required") is True
+
+
+# --- bronze_merges.yml ------------------------------------------------------
+
+
+def test_every_merge_names_a_schema_a_table_and_parts(merges):
+    for merge in merges:
+        assert merge["schema"] in {"bronze", "genomics_bronze"}, merge
+        assert merge["table"], merge
+        assert "discriminator" in merge, merge
+        assert merge["parts"], merge
+        if merge.get("append"):
+            assert merge["kept"], merge
+
+
+def test_a_table_and_a_part_appear_once(merges):
+    tables = [(m["schema"], m["table"]) for m in merges]
+    parts = [(m["schema"], p) for m in merges for p in m["parts"].values()]
+    assert len(tables) == len(set(tables))
+    assert len(parts) == len(set(parts))
+    assert not set(parts) & {t for t, m in zip(tables, merges) if not m.get("append")}
+
+
+def test_parts_are_loaded_or_staged_tables(merges, snapshot):
+    staged = _staged_tables()
+    loaded = _energy_loaded_tables()
+    for merge in merges:
+        for part in merge["parts"].values():
+            if merge.get("at_load"):
+                assert part in staged, part
+            else:
+                # a table of the snapshot, or one that the loader of its schema writes
+                written = loaded if merge["schema"] == "bronze" else staged
+                assert (merge["schema"], part) in snapshot or part in written, part
+
+
+def test_an_appended_merge_lists_its_kept_values_as_parts(merges):
+    for merge in merges:
+        if merge.get("append") and merge["table"] != "mastr_code_lookup":
+            assert set(merge["kept"]) <= set(merge["parts"]), merge["table"]
+
+
+def test_a_replaced_value_is_a_part_of_an_appended_merge_and_not_kept(merges):
+    for merge in merges:
+        replaced = set(merge.get("replace", []))
+        if replaced:
+            assert merge.get("append"), merge["table"]
+            assert replaced <= set(merge["parts"]), merge["table"]
+            assert not replaced & set(merge["kept"]), merge["table"]
+
+
+def test_a_merge_without_a_discriminator_is_built_at_load(merges):
+    for merge in merges:
+        if not merge["discriminator"]:
+            assert merge.get("at_load"), merge
+
+
+def test_dwd_values_are_the_own_value_columns_of_each_table(snapshot):
+    tables = _semantic_namespace()["DWD_TABLES"]
+    for table, meta in tables.items():
+        own = [c for c in snapshot[("bronze", table)] if not _DWD_NON_VALUE.match(c)]
+        assert sorted(meta["values"]) == sorted(own), table
+
+
+# --- source_ecosystem_map.yml -----------------------------------------------
+
+
+def test_file_exists_and_parses(doc):
+    assert doc["version"] == 1
+    assert "governance" in doc
+
+
+def test_allowed_ecosystems_is_closed_vocabulary(doc):
+    allowed = doc["allowed_ecosystems"]
+    assert allowed == ["energy", "commerce", "genomics"], (
+        "allowed_ecosystems must only grow via a governed change -- if this "
+        "fails because a new value was added, confirm an architecture "
+        "decision backs it."
+    )
+
+
+def test_every_mapping_uses_an_allowed_ecosystem(doc):
+    allowed = set(doc["allowed_ecosystems"])
+    for entry in doc["mappings"]:
+        assert entry["ecosystem"] in allowed, entry
+
+
+def test_every_source_maps_to_exactly_one_ecosystem(doc):
+    sources = [entry["source_system"] for entry in doc["mappings"]]
+    assert len(sources) == len(set(sources)), "duplicate source_system entries"
+
+
+def test_expected_current_scope_sources_present(doc):
+    sources = {entry["source_system"] for entry in doc["mappings"]}
+    expected = {
+        "smard",
+        "dwd",
+        "mastr",
+        "power_plant_list",
+        "redispatch",
+        "honda_iot",
+        "energy_charts",
+        "era5",
+        "entsoe_observatory",
+        "rees46",
+        "ga4",
+        "eurostat",
+        "vg250",
+    } | _genomics_sources()
+    assert sources == expected
+
+
+def test_every_genomics_bronze_source_maps_to_genomics(doc):
+    mapped = {
+        e["source_system"]: e["ecosystem"]
+        for e in doc["mappings"]
+        if e["source_system"] in _genomics_sources()
+    }
+    assert set(mapped) == _genomics_sources()
+    assert set(mapped.values()) == {"genomics"}
+
+
+def test_current_scope_sources_map_to_the_expected_ecosystem(doc):
+    expected_ecosystem = {
+        "smard": "energy",
+        "dwd": "energy",
+        "mastr": "energy",
+        "power_plant_list": "energy",
+        "redispatch": "energy",
+        "honda_iot": "energy",
+        "energy_charts": "energy",
+        "era5": "energy",
+        "entsoe_observatory": "energy",
+        "rees46": "commerce",
+        "ga4": "commerce",
+        "eurostat": "commerce",
+        "vg250": "energy",
+        **dict.fromkeys(_genomics_sources(), "genomics"),
+    }
+    for entry in doc["mappings"]:
+        assert entry["ecosystem"] == expected_ecosystem[entry["source_system"]], entry
+
+
+def test_historical_out_of_scope_sources_are_not_in_mappings(doc):
+    historical = {e["source_system"] for e in doc["historical_out_of_scope"]}
+    current = {e["source_system"] for e in doc["mappings"]}
+    assert historical == {"ipinyou", "criteo_attribution", "kddcup2012_track2"}
+    assert historical.isdisjoint(current), (
+        "a historically out-of-scope source must not also appear in the live mappings"
+    )
+
+
+# --- cross-ecosystem join rules ---------------------------------------------
+
+
+def test_conformed_and_energy_local_sets_are_disjoint():
+    assert CONFORMED_DIMENSIONS.isdisjoint(ENERGY_LOCAL_DIMENSIONS)
+
+
+def test_conformed_set_is_the_expected_closed_set():
+    assert CONFORMED_DIMENSIONS == {
+        "dim_date",
+        "dim_time",
+        "dim_geography",
+        "dim_weather_context",
+    }
+
+
+def _join(mechanism, basis, *, right="mobility", left="energy", description=""):
+    return validate_cross_ecosystem_join(
+        JoinRequest(
+            left_ecosystem=left,
+            right_ecosystem=right,
+            mechanism=mechanism,
+            basis=basis,
+            description=description,
+        )
+    )
+
+
+def test_same_ecosystem_join_is_rejected_as_not_applicable():
+    result = _join(JoinMechanism.CONFORMED_DIMENSION, "dim_date", right="energy")
+    assert not result.allowed
+
+
+def test_legitimate_conformed_dimension_join_is_allowed():
+    assert _join(JoinMechanism.CONFORMED_DIMENSION, "dim_geography").allowed
+
+
+def test_energy_local_dimension_is_not_a_legitimate_conformed_basis():
+    assert not _join(JoinMechanism.CONFORMED_DIMENSION, "dim_customer").allowed
+
+
+@pytest.mark.parametrize(
+    "description",
+    [
+        "patient <-> energy customer by matching name and postcode",
+        "vehicle owner <-> energy customer",
+        "farm operator <-> retail customer",
+        "hospital <-> advertiser",
+        "charging-session user <-> commerce user",
+        "assume it's the same person across both datasets",
+        "same household inferred from shared address",
+    ],
+)
+def test_named_identity_join_anti_patterns_are_rejected(description):
+    result = _join(
+        JoinMechanism.SHARED_AUTHORITATIVE_IDENTIFIER,
+        "looks-like-a-match",
+        right="healthcare",
+        description=description,
+    )
+    assert not result.allowed
+
+
+def test_shared_authoritative_identifier_join_is_allowed_when_named():
+    basis = "AGS (official German administrative code)"
+    assert _join(JoinMechanism.SHARED_AUTHORITATIVE_IDENTIFIER, basis).allowed
+
+
+def test_unnamed_shared_authoritative_identifier_is_rejected():
+    assert not _join(JoinMechanism.SHARED_AUTHORITATIVE_IDENTIFIER, "   ").allowed
+
+
+def test_real_infrastructure_relationship_join_is_allowed_when_named():
+    basis = (
+        "grid connection point present in both an energy-asset register and a "
+        "charging-point register"
+    )
+    assert _join(JoinMechanism.REAL_INFRASTRUCTURE_RELATIONSHIP, basis).allowed
+
+
+# --- shared_conformed setup notebook ----------------------------------------
+
+
+def test_notebook_creates_the_schema(notebook_text):
+    assert "CREATE SCHEMA IF NOT EXISTS {FQ}" in notebook_text
+    assert 'SCHEMA = "shared_conformed"' in notebook_text
+
+
+@pytest.mark.parametrize("table", _CONFORMED_TABLES)
+def test_notebook_defines_each_table(notebook_text, table):
+    assert f"CREATE TABLE IF NOT EXISTS {{FQ}}.{table} (" in notebook_text
+
+
+def test_structure_only_tables_are_not_populated(notebook_text):
+    for table in ("geo_plz_gemeinde_xref", "dim_weather_context"):
+        assert f'saveAsTable(f"{{FQ}}.{table}")' not in notebook_text
+
+
+def _module_consts() -> dict:
+    ns: dict = {}
+    for node in ast.walk(ast.parse(_SHARED_CONFORMED.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
+            name = node.targets[0].id
+            if name in {"DATE_RANGE_START", "DATE_RANGE_END", "_BUNDESLAENDER"}:
+                try:
+                    ns[name] = ast.literal_eval(node.value)
+                except ValueError:
+                    if name in {"DATE_RANGE_START", "DATE_RANGE_END"}:
+                        # datetime.date(y, m, d) call
+                        args = [ast.literal_eval(a) for a in node.value.args]
+                        ns[name] = dt.date(*args)
+    return ns
+
+
+def test_dim_date_range_covers_every_wave_history_window() -> None:
+    consts = _module_consts()
+    start, end = consts["DATE_RANGE_START"], consts["DATE_RANGE_END"]
+    # First-wave and energy/weather-wave histories both start well after 2016.
+    assert start <= dt.date(2016, 1, 1)
+    assert end >= dt.date(2031, 12, 31)
+    assert (end - start).days + 1 > 5000
+
+
+def test_dim_geography_seed_is_nation_plus_sixteen_states() -> None:
+    consts = _module_consts()
+    bl = consts["_BUNDESLAENDER"]
+    assert len(bl) == 16
+    codes = [c for c, _ in bl]
+    assert codes == [f"{i:02d}" for i in range(1, 17)]
+
+
+LIB = load_wikipedia_library()
+TEXT = (
+    "'''Wind power''' is the use of [[wind|moving air]]<ref>note</ref> to make "
+    "electricity.{{Infobox|a=b}} == History == Early mills were used."
+    "[[Category:Energy]] == See also == [[File:Mill.jpg|thumb]]"
+)
+
+
+def words(text):
+    return len(text.split())
+
+
+def write_terms(path, version=1, cap=2, terms=None):
+    terms = terms or {"energy": ["wind power", "solar"], "weather": ["storm"]}
+    lines = [f"version: {version}", f"cap_per_term: {cap}", "terms:"]
+    for ecosystem, items in terms.items():
+        lines.append(f"  {ecosystem}:")
+        lines.extend(f"    - {item}" for item in items)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def small_limit(monkeypatch):
+    monkeypatch.setitem(LIB, "MAX_TOKENS", 5)
+
+
+def test_clean_wikitext_removes_markup():
+    cleaned = LIB["clean_wikitext"](TEXT)
+    for marker in ("[[", "{{", "<ref", "'''", "Category", "File:"):
+        assert marker not in cleaned
+    assert "moving air" in cleaned
+
+
+def test_split_sections_lead_headings_and_empty_dropped():
+    sections = LIB["split_sections"](TEXT)
+    assert [s["section"] for s in sections] == ["Lead", "History"]
+    assert [s["index"] for s in sections] == [0, 1]
+    assert sections[0]["text"].startswith("Wind power is the use of moving air")
+    assert sections[1]["text"] == "Early mills were used."
+    assert LIB["split_sections"]("Plain text only.") == [
+        {"index": 0, "section": "Lead", "text": "Plain text only."}
+    ]
+
+
+def test_redirect_and_template_only_text():
+    assert LIB["is_redirect"]("#REDIRECT [[Other]]")
+    assert not LIB["is_redirect"]("Not a redirect")
+    assert LIB["split_sections"]("{{only a template}}") == []
+
+
+def test_term_pattern_is_whole_word_and_case_free():
+    pattern = re.compile(LIB["term_pattern"]("power plant"))
+    assert pattern.search("A Power Plant opened")
+    assert not pattern.search("empowerment plants")
+
+
+def test_load_terms_order_hash_errors_and_the_local_loader(tmp_path):
+    path = write_terms(tmp_path / "t.yml")
+    terms = LIB["load_terms"](path)
+    assert terms.pairs == (
+        ("energy", "wind power"),
+        ("energy", "solar"),
+        ("weather", "storm"),
+    )
+    assert terms.cap_per_term == 2
+    with pytest.raises(ValueError, match="repeated"):
+        LIB["load_terms"](
+            write_terms(tmp_path / "d.yml", terms={"a": ["x"], "b": ["X"]})
+        )
+    with pytest.raises(ValueError, match="positive integers"):
+        LIB["load_terms"](write_terms(tmp_path / "c.yml", cap=0))
+    local = wp.load_terms(path)
+    assert (terms.version, terms.pairs, terms.file_hash) == (
+        local.version,
+        local.pairs,
+        local.file_hash,
+    )
+    windows = tmp_path / "w.yml"
+    unix_bytes = path.read_bytes().replace(b"\r\n", b"\n")
+    windows.write_bytes(unix_bytes.replace(b"\n", b"\r\n"))
+    assert wp.load_terms(windows).file_hash == local.file_hash
+    assert LIB["load_terms"](windows).file_hash == local.file_hash
+
+
+def test_pack_is_the_rule_of_the_local_build(monkeypatch):
+    monkeypatch.setitem(LIB, "MAX_TOKENS", 4)
+    monkeypatch.setattr(local_chunks, "MAX_TOKENS", 4)
+    parts = ["a b", "c d", "e f g h i j", "k"]
+    here, there = [], []
+    packed = LIB["pack"](parts, " ", words, here.append)
+    assert packed == local_chunks.pack(parts, " ", words, there.append)
+    assert packed == ["a b c d", "k"]
+    assert here == there == ["e f g h i j"]
+
+
+def test_long_section_splits_at_sentences_and_a_long_sentence_is_left_out(small_limit):
+    sections = [
+        {"index": 0, "section": "Lead", "text": "One two. Three four. Five six."},
+        {"index": 1, "section": "Long", "text": "Short one. Long " + "w " * 7 + "end."},
+        {"index": 2, "section": "See also", "text": "A link."},
+    ]
+    rows, left_out, dropped = LIB["chunk_article"](7, "Wind", sections, words)
+    assert [r["text"] for r in rows] == [
+        "One two. Three four.",
+        "Five six.",
+        "Short one.",
+    ]
+    assert [r["chunk_id"] for r in rows] == [f"wikipedia.7#{n}" for n in range(3)]
+    assert [r["section_index"] for r in rows] == [0, 0, 1]
+    assert left_out == 1 and dropped == 1
+
+
+def test_article_hash_matches_the_local_shard_hash():
+    raw = [{"index": np.int64(0), "section": "Lead", "text": "Wind power."}]
+    sections = LIB["normalize_sections"](raw)
+    assert type(sections[0]["index"]) is int
+    assert LIB["unit_hash"]("Wind", sections) == wp.unit_hash("Wind", sections)
+    rows, _, _ = LIB["chunk_article"](3, "Wind", sections, words)
+    assert rows[0]["article_content_hash"] == wp.unit_hash("Wind", sections)
+    assert rows[0]["text_hash"] == LIB["sha256_text"]("Wind power.")
+
+
+class Encoding:
+    def __init__(self, ids, mask):
+        self.ids, self.attention_mask = ids, mask
+
+
+class PaddingTokenizer:
+    """One token per word, padded to the longest text of the batch."""
+
+    def encode_batch(self, texts):
+        width = max(words(text) for text in texts) + 2
+        out = []
+        for text in texts:
+            n = words(text) + 2
+            out.append(
+                Encoding([1] * n + [0] * (width - n), [1] * n + [0] * (width - n))
+            )
+        return out
+
+
+class Session:
+    """Hidden state 1 for real tokens and 100 for padding: pooling must skip padding."""
+
+    def run(self, _, feeds):
+        mask = feeds["attention_mask"]
+        hidden = np.where(mask[:, :, None] == 1, 1.0, 100.0)
+        return [np.repeat(hidden, LIB["DIMENSION"], axis=2).astype(np.float32)]
+
+
+def test_embedding_skips_padding_keeps_the_text_order_and_reports_the_norm():
+    texts = ["a b c d e f", "a", "a b"]
+    vectors = LIB["embed_texts"](Session(), PaddingTokenizer(), texts, batch_size=2)
+    assert vectors.shape == (3, LIB["DIMENSION"])
+    expected = np.full(LIB["DIMENSION"], 1 / np.sqrt(LIB["DIMENSION"]))
+    assert np.allclose(vectors, expected)
+    assert np.allclose(np.linalg.norm(vectors, axis=1), 1.0)
+    again, seconds, error = LIB["embed_with_norm"](
+        Session(), PaddingTokenizer(), texts, 2
+    )
+    assert np.allclose(again, vectors) and seconds >= 0 and error < 1e-6
+
+
+def test_reduce_components_keeps_the_strongest_directions():
+    rng = np.random.default_rng(3)
+    strong = rng.normal(size=(60, 1)) * 10.0
+    vectors = np.hstack([strong, strong * 0.5, rng.normal(size=(60, 4)) * 0.01])
+    scores, share = LIB["reduce_components"](vectors, 2)
+    assert scores.shape == (60, 2)
+    assert share > 0.99
+    assert np.allclose(scores.mean(axis=0), 0.0, atol=1e-9)
+
+
+def test_model_hash_check_reads_the_pinned_hashes_and_names_a_missing_file(tmp_path):
+    with pytest.raises(FileNotFoundError, match="wikipedia_model_upload"):
+        LIB["model_hash_check"](str(tmp_path), "pins.json")
+    (tmp_path / LIB["MODEL_FILE"]).write_bytes(b"model")
+    (tmp_path / LIB["TOKENIZER_FILE"]).write_bytes(b"tokenizer")
+    (tmp_path / "pins.json").write_text('{"model_onnx_sha256": "x"}', encoding="utf-8")
+    found, pinned = LIB["model_hash_check"](str(tmp_path), "pins.json")
+    assert pinned == {"model_onnx_sha256": "x"}
+    assert found["model_onnx_sha256"] == LIB["sha256_text"]("model")
+    assert found["tokenizer_sha256"] == LIB["sha256_text"]("tokenizer")
