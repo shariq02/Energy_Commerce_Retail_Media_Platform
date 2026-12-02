@@ -1,0 +1,5 @@
+src/schemas/
+src/findings/
+src/inventory/
+src/model_cards/
+ai/knowledge_corpus/

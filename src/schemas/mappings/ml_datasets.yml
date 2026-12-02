@@ -286,7 +286,6 @@ datasets:
         - covered_weight_share
       overrides:
         carrier: [key, null, null]
-        trend_years: [feature, calendar, null]
     split: {rule: calendar, rule_id: "calendar:energy_daily", calendar: energy_daily, date_col: local_date}
     fit: {group_cols: [market_area_code, carrier], fold_mode: rolling, calendar_key: energy_daily, date_col: local_date, impute: true}
     diagnostics:
@@ -867,6 +866,8 @@ datasets:
       - has_pharmgkb_annotation
       - drug_target_category
       - drug_metabolism_context
+      - enhanced_druggability_score
+      - gene_average_druggability
     split: {rule: hash_group, rule_id: "hash:gene_key", group_cols: [gene_key]}
     fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
   gene_cancer_role:
@@ -1169,7 +1170,7 @@ datasets:
     dependency_group: 1
     target_name: target_is_essential
     max_rows: 1000000
-    label_derived: [gene_effect]
+    label_derived: [gene_effect, dependent_cell_line_share]
     label_derived_like: [dependency, essential, gene_effect, crispr]
     provenance_tier: sourced
     notes: gene effect below -0.5; the gene columns that come from the same screen are label-derived
@@ -1366,11 +1367,11 @@ datasets:
     family: market_daily
     grain: [market_area_code, local_date]
     time_col: local_date
-    capability: day-ahead price above the 95th percentile of the train days
+    capability: day-ahead price above the 95th percentile of the 365 days before it
     dependency_group: 1
     target_name: target_is_price_spike
     provenance_tier: constructed
-    notes: the threshold is the 95th percentile of the train-partition days, fixed before the target is made
+    notes: the threshold of a day is the 95th percentile of the 365 days before it, so a spike is a high price against the last year; the first 365 days of an area have no target
     contract:
       overrides:
         interval_seconds: [flag, null, null]

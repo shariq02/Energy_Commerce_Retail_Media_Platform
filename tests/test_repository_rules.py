@@ -326,6 +326,35 @@ def test_every_label_derived_like_entry_is_a_non_empty_text(ml):
             assert isinstance(part, str) and part, name
 
 
+def test_the_scores_that_hold_the_label_are_declared_label_derived(ml):
+    datasets = ml["ML_SPEC"]["datasets"]
+    assert {"enhanced_druggability_score", "gene_average_druggability"} <= set(
+        datasets["gene_pharmacogene"]["label_derived"]
+    )
+    assert "dependent_cell_line_share" in set(
+        datasets["depmap_essentiality"]["label_derived"]
+    )
+
+
+def test_no_dataset_declares_a_trend_year_feature(ml):
+    for name, dataset in ml["ML_SPEC"]["datasets"].items():
+        overrides = dataset.get("contract", {}).get("overrides", {})
+        assert "trend_years" not in overrides, name
+
+
+def test_the_energy_builders_use_the_fixed_targets_and_no_year_feature():
+    energy = REPO_ROOT / "databricks" / "ml" / "energy"
+    market = (energy / "01_market_datasets.py").read_text(encoding="utf-8")
+    units = (energy / "02_unit_and_site_datasets.py").read_text(encoding="utf-8")
+    zones = (energy / "03_zone_and_weather_datasets.py").read_text(encoding="utf-8")
+    assert re.search(r'"target_ended",\s*F\.coalesce\(', units)
+    assert "rangeBetween(-SPIKE_WINDOW_DAYS, -1)" in market
+    assert "SPIKE_THRESHOLD" not in market
+    assert not re.search(r'"iso_week",\s*"year"', market)
+    assert '.alias("year")' not in units and '"year": F.year' not in units
+    assert "trend_years" not in zones
+
+
 def test_the_registry_tables_that_every_ecosystem_shares_live_once(ml):
     for name in ml["ML_SHARED_TABLES"]:
         energy, commerce = ml["ml_fqn"](name, "energy"), ml["ml_fqn"](name, "commerce")
@@ -675,6 +704,34 @@ def test_a_boolean_label_and_a_text_column_work(proxy_check):
     origin = np.where(y, "germline", "somatic")
     found = proxy_check(_frame(y=y, origin=origin), "y", ["origin"])
     assert ("origin", "one column") in found
+
+
+@pytest.fixture(scope="module")
+def listed_check():
+    return load_ml_inspect()["single_column_proxies"]
+
+
+def test_a_column_that_halves_the_errors_is_listed_and_no_proxy(
+    proxy_check, listed_check
+):
+    rng = np.random.default_rng(7)
+    y = rng.integers(0, 2, ROWS)
+    frame = _frame(
+        y=y, score=y + rng.normal(scale=0.35, size=ROWS), noise=rng.normal(size=ROWS)
+    )
+    listed = listed_check(frame, "y", ["score", "noise"], 0.5)
+    assert [c for c, _error in listed] == ["score"]
+    assert proxy_check(frame, "y", ["score", "noise"]) == []
+
+
+def test_a_null_pattern_that_follows_the_label_is_listed(listed_check):
+    rng = np.random.default_rng(8)
+    y = (rng.uniform(size=ROWS) < 0.11).astype(int)
+    kept = (y == 1) & (rng.uniform(size=ROWS) > 0.23)
+    # a few levels, so that every group holds the minimum number of rows
+    average = np.where(kept, rng.integers(1, 5, ROWS).astype(float), np.nan)
+    listed = listed_check(_frame(y=y, average=average), "y", ["average"], 0.5)
+    assert [c for c, _error in listed] == ["average"]
 
 
 # --- the Silver library -------------------------------------------------------

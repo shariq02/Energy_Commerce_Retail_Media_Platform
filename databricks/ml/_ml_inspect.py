@@ -249,6 +249,8 @@ PROXY_BUCKETS = 50
 # a column, or a tree of this depth, that makes at most this share of the errors of
 # the best constant guess gives the label away
 PROXY_ERROR_SHARE = 0.02
+# the listed (not failing) tier: a column that halves the errors of the best constant
+PROXY_LISTED_ERROR_SHARE = 0.5
 PROXY_TREE_DEPTH = 3
 
 
@@ -303,6 +305,31 @@ def _group_error_share(codes, y) -> float:
     return float((wrong + small * base) / n / base)
 
 
+def _binary_labels(frame, target: str):
+    """The 0/1 labels of a pandas frame as an array; None when the label has a null,
+    is not binary or has one class only."""
+    y = frame[target]
+    if y.isna().any() or set(y.unique()) - {0, 1}:
+        return None
+    y = y.astype("int64")
+    return y.to_numpy() if y.nunique() == 2 else None
+
+
+def single_column_proxies(frame, target: str, columns, share: float) -> list:
+    """(column, error share) of the columns whose groups (null rows included) make at
+    most `share` of the errors of the best constant guess, sorted by the share. A
+    label that is not binary, or that has one class only, returns an empty list."""
+    labels = _binary_labels(frame, target)
+    if labels is None:
+        return []
+    found = []
+    for c in (c for c in columns if c in frame.columns and c != target):
+        error = _group_error_share(_group_codes(frame[c]), labels)
+        if error <= share:
+            found.append((c, error))
+    return sorted(found, key=lambda pair: pair[1])
+
+
 def label_proxy_columns(frame, target: str, columns) -> list:
     """(column, how) of the columns that give a binary label away: one column whose
     groups (null rows included) predict it almost exactly, or the columns used by a
@@ -310,18 +337,14 @@ def label_proxy_columns(frame, target: str, columns) -> list:
     not binary, or that has one class only, returns an empty list."""
     import numpy as np
 
-    y = frame[target]
-    if y.isna().any() or set(y.unique()) - {0, 1}:
+    labels = _binary_labels(frame, target)
+    if labels is None:
         return []
-    y = y.astype("int64")
-    if y.nunique() < 2:
-        return []
-    labels = y.to_numpy()
     names = [c for c in columns if c in frame.columns and c != target]
-    found = []
-    for c in names:
-        if _group_error_share(_group_codes(frame[c]), labels) <= PROXY_ERROR_SHARE:
-            found.append((c, "one column"))
+    found = [
+        (c, "one column")
+        for c, _error in single_column_proxies(frame, target, names, PROXY_ERROR_SHARE)
+    ]
     try:
         from sklearn.model_selection import train_test_split
         from sklearn.tree import DecisionTreeClassifier

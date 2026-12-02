@@ -587,7 +587,6 @@ target_buildout = _filled.select(
     .over(_cell_window.rowsBetween(-14, -3))
     .alias("units_added_mean_12m_lag90d"),
     F.month("month_start").alias("month_of_year"),
-    F.year("month_start").alias("year"),
     (F.year("month_start") >= 2023).alias("after_registration_wave"),
 ).withColumn("provenance_tier", F.lit("constructed"))
 BLOCKS["solar_storage_buildout"] = [
@@ -637,7 +636,12 @@ unit_years = (
     )
     .withColumn("year_start", F.make_date("calendar_year", F.lit(1), F.lit(1)))
     .withColumn("age_years", F.col("calendar_year") - F.col("commissioning_year"))
-    .withColumn("target_ended", F.col("calendar_year") == F.col("decommissioning_year"))
+    .withColumn(
+        "target_ended",
+        F.coalesce(
+            F.col("calendar_year") == F.col("decommissioning_year"), F.lit(False)
+        ),
+    )
     .drop("decommissioning_year")
 )
 _physical = units_all.filter(F.col("unit_type").isin(*PHYSICAL_TYPES))
@@ -673,10 +677,7 @@ FRAMES["survival"] = assembled_frame(
 FRAMES["capacity_additions"] = assembled_frame(
     target_capacity,
     [],
-    extra={
-        "year": F.year("commissioning_month"),
-        "month": F.month("commissioning_month"),
-    },
+    extra={"month": F.month("commissioning_month")},
 )
 FRAMES["redispatch_matching"] = assembled_frame(
     target_match, [(match_features, ["affected_asset_text"])]

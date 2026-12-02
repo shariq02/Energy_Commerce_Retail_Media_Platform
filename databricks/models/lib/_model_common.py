@@ -555,7 +555,6 @@ CALENDAR_COLUMNS = [
     "month",
     "day_of_year",
     "iso_week",
-    "year",
     "is_holiday",
     "is_bridge_day",
     "local_day_hours",

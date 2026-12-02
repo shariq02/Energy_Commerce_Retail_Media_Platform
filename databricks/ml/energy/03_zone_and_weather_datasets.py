@@ -587,10 +587,6 @@ zone_generation = (
         "left",
     )
     .drop("_capacity_carrier")
-    .withColumn(
-        "trend_years",
-        F.datediff("local_date", F.lit("2018-10-01").cast("date")) / 365.25,
-    )
 )
 BLOCKS["zone_generation"].append(
     (

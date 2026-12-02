@@ -260,6 +260,18 @@ for eco in ECOSYSTEMS:
                 not found,
                 f"columns={[f'{c} ({how})' for c, how in found[:12]]}",
             )
+            listed = single_column_proxies(
+                sample, target, features, PROXY_LISTED_ERROR_SHARE
+            )
+            shown = [f"{c} {e:.2f}" for c, e in listed[:12]]
+            audit(
+                LEAKAGE,
+                eco,
+                ds,
+                "strong_single_column_listed",
+                True,
+                f"error share against the best constant guess: {shown}",
+            )
         rates = (
             frame.groupBy("partition")
             .agg(
