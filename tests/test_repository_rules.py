@@ -473,11 +473,16 @@ def test_every_fold_of_a_dataset_is_one_imputer_write(ml, monkeypatch):
     assert "fold_id IN (-1, 0)" in predicate
 
 
-def test_the_fit_keeps_the_row_count_instead_of_a_second_grain_scan():
+def test_the_fit_keeps_the_used_rows_instead_of_a_second_grain_scan():
+    """The fit drops the embargo and excluded rows, so the fitted rows are compared
+    with the assembled rows of the used partitions, never with all assembled rows."""
     text = (_ML / "_ml_fit.py").read_text(encoding="utf-8")
     body = text[text.index("def build_dataset(") : text.index("def build_datasets(")]
     assert body.count("assert_unique_grain(") == 1
-    assert '"fit_keeps_row_count"' in body
+    assert '"fit_keeps_the_used_rows"' in body
+    assert "fitted_rows == used_rows" in body
+    assert "isin(*USED_PARTITIONS)" in body
+    assert "fitted_rows == assembled_rows" not in body
     assert "with batched_logs():" in text
 
 

@@ -463,14 +463,19 @@ def build_dataset(
     fitted_rows = write_dataset_rows(
         out, dataset_id, source=source, component=component + "/fit", rid=rid
     )
-    # The fit only adds columns, so the grain stays unique when the row count holds;
-    # this replaces a second scan of the whole fitted plan.
+    # The fit drops the embargo and excluded rows and adds columns, so the grain stays
+    # unique when the fitted rows equal the assembled rows of the used partitions; this
+    # replaces a second scan of the whole fitted plan (one count of the partition column).
+    used_rows = assembled.filter(F.col("partition").isin(*USED_PARTITIONS)).count()
     check(
         component,
         source,
-        "fit_keeps_row_count",
-        fitted_rows == assembled_rows,
-        detail=f"assembled={assembled_rows} fitted={fitted_rows}",
+        "fit_keeps_the_used_rows",
+        fitted_rows == used_rows,
+        detail=(
+            f"assembled={assembled_rows} used_partitions={used_rows} "
+            f"fitted={fitted_rows}"
+        ),
         metric_value=float(fitted_rows),
         rid=rid,
     )
