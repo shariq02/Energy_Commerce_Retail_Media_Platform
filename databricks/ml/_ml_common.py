@@ -28,6 +28,7 @@
 # COMMAND ----------
 
 # DBTITLE 1,Imports
+import contextlib as _contextlib
 import datetime as _dt
 import json as _json
 
@@ -310,6 +311,76 @@ def grain_key(*cols: str):
 # DBTITLE 1,Hard-fail gate
 
 
+AUDIT_DDL = (
+    "run_id string, run_date date, source string, stage string, component string, "
+    "metric_name string, metric_value double, status string, error_detail string, "
+    "recorded_at timestamp"
+)
+WATERMARK_DDL = (
+    "run_id string, source string, stage string, component string, "
+    "last_processed_ts timestamp, last_processed_row bigint, rows_written bigint, "
+    "status string, started_at timestamp, completed_at timestamp"
+)
+# Every audit row and every write mark is one Delta commit. Inside `batched_logs()`
+# the rows wait here and are appended once when the block ends.
+_LOG_BATCH = {"open": False, "audit": [], "watermark": []}
+
+
+def _log_row(kind: str, table: str, ddl: str, row: tuple) -> None:
+    if _LOG_BATCH["open"]:
+        _LOG_BATCH[kind].append(row)
+        return
+    spark.createDataFrame([row], ddl).write.format("delta").mode("append").saveAsTable(
+        table
+    )
+
+
+@_contextlib.contextmanager
+def batched_logs():
+    """Hold the audit and watermark rows of the block and append them once at its
+    end, also when the block fails, so a failed check is still stored."""
+    if _LOG_BATCH["open"]:
+        yield
+        return
+    _LOG_BATCH["open"] = True
+    try:
+        yield
+    finally:
+        _LOG_BATCH["open"] = False
+        for kind, table, ddl in (
+            ("audit", AUDIT_TABLE, AUDIT_DDL),
+            ("watermark", WATERMARK_TABLE, WATERMARK_DDL),
+        ):
+            rows, _LOG_BATCH[kind] = _LOG_BATCH[kind], []
+            if rows:
+                spark.createDataFrame(rows, ddl).write.format("delta").mode(
+                    "append"
+                ).saveAsTable(table)
+
+
+def log_watermark(
+    rid: str, source: str, component: str, rows_written: int | None, started
+) -> None:
+    """One COMPLETE row for a finished write."""
+    _log_row(
+        "watermark",
+        WATERMARK_TABLE,
+        WATERMARK_DDL,
+        (
+            rid,
+            source,
+            ML_STAGE,
+            component,
+            None,
+            None,
+            None if rows_written is None else int(rows_written),
+            "COMPLETE",
+            started,
+            _dt.datetime.now(_dt.UTC),
+        ),
+    )
+
+
 def record_check(
     component: str,
     source: str,
@@ -322,26 +393,23 @@ def record_check(
 ) -> str:
     """Log a check to the audit table with stage='ml' without raising."""
     status = "PASS" if condition else "FAIL"
-    row = spark.createDataFrame(
-        [
-            (
-                rid,
-                _dt.datetime.now(_dt.UTC).date(),
-                source,
-                ML_STAGE,
-                component,
-                metric_name,
-                metric_value,
-                status,
-                detail or None,
-                _dt.datetime.now(_dt.UTC),
-            )
-        ],
-        "run_id string, run_date date, source string, stage string, component string, "
-        "metric_name string, metric_value double, status string, error_detail string, "
-        "recorded_at timestamp",
+    _log_row(
+        "audit",
+        AUDIT_TABLE,
+        AUDIT_DDL,
+        (
+            rid,
+            _dt.datetime.now(_dt.UTC).date(),
+            source,
+            ML_STAGE,
+            component,
+            metric_name,
+            metric_value,
+            status,
+            detail or None,
+            _dt.datetime.now(_dt.UTC),
+        ),
     )
-    row.write.format("delta").mode("append").saveAsTable(AUDIT_TABLE)
     return status
 
 
@@ -518,26 +586,7 @@ def write_ml(
         .saveAsTable(full)
     )
     n = _ml_delta_rows(full)
-    row = spark.createDataFrame(
-        [
-            (
-                rid,
-                source,
-                ML_STAGE,
-                component,
-                None,
-                None,
-                None if n is None else int(n),
-                "COMPLETE",
-                started,
-                _dt.datetime.now(_dt.UTC),
-            )
-        ],
-        "run_id string, source string, stage string, component string, "
-        "last_processed_ts timestamp, last_processed_row bigint, rows_written bigint, "
-        "status string, started_at timestamp, completed_at timestamp",
-    )
-    row.write.format("delta").mode("append").saveAsTable(WATERMARK_TABLE)
+    log_watermark(rid, source, component, n, started)
     print(f"OK  {full}: {n if n is not None else '?'} rows")
     return n
 
@@ -572,26 +621,7 @@ def write_dataset_rows(
     else:
         df.write.format("delta").mode("overwrite").saveAsTable(full)
     n = spark.table(full).filter(F.col("dataset_id") == dataset_id).count()
-    row = spark.createDataFrame(
-        [
-            (
-                rid,
-                source,
-                ML_STAGE,
-                component,
-                None,
-                None,
-                int(n),
-                "COMPLETE",
-                started,
-                _dt.datetime.now(_dt.UTC),
-            )
-        ],
-        "run_id string, source string, stage string, component string, "
-        "last_processed_ts timestamp, last_processed_row bigint, rows_written bigint, "
-        "status string, started_at timestamp, completed_at timestamp",
-    )
-    row.write.format("delta").mode("append").saveAsTable(WATERMARK_TABLE)
+    log_watermark(rid, source, component, n, started)
     print(f"OK  {full}: {n} rows of {dataset_id}")
     return n
 
@@ -704,8 +734,17 @@ def set_dataset_status(dataset_id: str, ecosystem: str, status: str) -> None:
     )
 
 
-def register_null_classes(dataset_id: str, ecosystem: str, rows: list[tuple]) -> None:
-    """rows: (column_name, null_class, method, parameters_dict_or_None)."""
+def register_null_classes(
+    dataset_id: str,
+    ecosystem: str,
+    rows: list[tuple],
+    rates: dict | None = None,
+) -> None:
+    """rows: (column_name, null_class, method, parameters_dict_or_None). rates, when
+    given: column_name -> (null rate of the training rows, decision); a column
+    without an entry keeps both empty. The rates go into the same write."""
+    evaluated = now_utc() if rates is not None else None
+    rates = rates or {}
     data = [
         (
             dataset_id,
@@ -718,41 +757,15 @@ def register_null_classes(dataset_id: str, ecosystem: str, rows: list[tuple]) ->
                 p if isinstance(p, str) else _json.dumps(p, sort_keys=True, default=str)
             ),
             now_utc(),
-            None,
-            None,
-            None,
+            rates.get(c, (None, None))[0],
+            rates.get(c, (None, None))[1],
+            evaluated,
         )
         for c, k, m, p in rows
     ]
     df = spark.createDataFrame(data, REGISTRY_DDL["null_class_registry"])
     replace_rows(
         df,
-        "null_class_registry",
-        ecosystem=ecosystem,
-        predicate=f"dataset_id = '{dataset_id}'",
-    )
-
-
-def record_null_rates(dataset_id: str, ecosystem: str, rows: list[tuple]) -> None:
-    """rows: (column_name, null_rate_train, decision). Adds the rate and the decision
-    to the null class rows of the dataset; a column without a class row is skipped."""
-    rates = spark.createDataFrame(
-        rows, "column_name string, _rate double, _decision string"
-    )
-    registry = read_ml("null_class_registry", ecosystem=ecosystem).filter(
-        F.col("dataset_id") == dataset_id
-    )
-    columns = registry.columns
-    out = (
-        registry.drop("null_rate_train", "decision", "evaluated_at")
-        .join(rates, "column_name", "left")
-        .withColumn("null_rate_train", F.col("_rate"))
-        .withColumn("decision", F.col("_decision"))
-        .withColumn("evaluated_at", F.current_timestamp())
-        .select(*[c for c in columns if c != ECOSYSTEM_COLUMN], ECOSYSTEM_COLUMN)
-    )
-    replace_rows(
-        out,
         "null_class_registry",
         ecosystem=ecosystem,
         predicate=f"dataset_id = '{dataset_id}'",
@@ -798,6 +811,25 @@ def record_imputer(
     split_version: str = SPLIT_VERSION,
 ) -> None:
     """rows: (column_name, method, parameters_dict)."""
+    record_imputers(
+        dataset_id,
+        ecosystem,
+        [(fold_id, rows, fit_rows)],
+        fit_partition=fit_partition,
+        split_version=split_version,
+    )
+
+
+def record_imputers(
+    dataset_id: str,
+    ecosystem: str,
+    folds: list[tuple],
+    *,
+    fit_partition: str = "train",
+    split_version: str = SPLIT_VERSION,
+) -> None:
+    """folds: (fold_id, rows, fit_rows) per fold, rows as in `record_imputer`. All
+    folds go into one write; only the listed fold ids are replaced."""
     data = [
         (
             dataset_id,
@@ -810,8 +842,12 @@ def record_imputer(
             fit_rows,
             now_utc(),
         )
+        for fold_id, rows, fit_rows in folds
         for c, m, p in rows
     ]
+    if not data:
+        return
+    ids = ", ".join(str(int(fold_id)) for fold_id, rows, _n in folds if rows)
     df = spark.createDataFrame(data, REGISTRY_DDL["imputer_parameters"])
     replace_rows(
         df,
@@ -819,7 +855,7 @@ def record_imputer(
         ecosystem=ecosystem,
         predicate=(
             f"dataset_id = '{dataset_id}' AND split_version = '{split_version}' "
-            f"AND fold_id = {fold_id}"
+            f"AND fold_id IN ({ids})"
         ),
     )
 

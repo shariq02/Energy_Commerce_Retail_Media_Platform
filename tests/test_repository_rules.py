@@ -349,10 +349,136 @@ def test_the_energy_builders_use_the_fixed_targets_and_no_year_feature():
     zones = (energy / "03_zone_and_weather_datasets.py").read_text(encoding="utf-8")
     assert re.search(r'"target_ended",\s*F\.coalesce\(', units)
     assert "rangeBetween(-SPIKE_WINDOW_DAYS, -1)" in market
+    assert "SPIKE_WINDOW_DAYS = 90" in market and "SPIKE_RATIO = 1.5" in market
     assert "SPIKE_THRESHOLD" not in market
+    assert 'percentile_approx("target_price_eur_per_mwh", 0.95)' not in market
     assert not re.search(r'"iso_week",\s*"year"', market)
     assert '.alias("year")' not in units and '"year": F.year' not in units
     assert "trend_years" not in zones
+
+
+# Columns the listed leakage check showed at a low error share against the label; each
+# one is built from the label or from one of its inputs (checked in the Silver rules).
+_LABEL_INPUT_COLUMNS = {
+    "variant_high_impact": [
+        "is_highly_conserved_region",
+        "drug_response_priority_score",
+    ],
+    "variant_actionable_rare": [
+        "clinical_impact_priority",
+        "cancer_variant_priority",
+        "drug_response_impact",
+        "polygenic_risk_contribution",
+        "drug_response_significance_points",
+        "clinical_significance_label__matched_text",
+    ],
+    "variant_carrier_screening": ["clinical_significance_frequency_score"],
+}
+
+
+@pytest.mark.parametrize("dataset", sorted(_LABEL_INPUT_COLUMNS))
+def test_the_columns_built_from_the_label_are_declared_label_derived(ml, dataset):
+    spec = ml["ML_SPEC"]["datasets"][dataset]
+    missing = [
+        c
+        for c in _LABEL_INPUT_COLUMNS[dataset]
+        if not ml["is_label_derived"](
+            c, spec.get("label_derived", ()), spec.get("label_derived_like", ())
+        )
+    ]
+    assert not missing, f"{dataset}: {missing}"
+
+
+class _Appends:
+    """A stand-in for `spark`: records every Delta append as (table, rows)."""
+
+    def __init__(self):
+        self.appends = []
+
+    def createDataFrame(self, rows, ddl):
+        return _Frame(self, rows)
+
+
+class _Frame:
+    def __init__(self, owner, rows):
+        self.owner, self.rows = owner, rows
+        self.write = self
+
+    def format(self, _name):
+        return self
+
+    def mode(self, _name):
+        return self
+
+    def saveAsTable(self, table):
+        self.owner.appends.append((table, self.rows))
+
+
+@pytest.fixture
+def appends(ml, monkeypatch):
+    fake = _Appends()
+    monkeypatch.setitem(ml, "spark", fake)
+    return fake
+
+
+def test_audit_and_watermark_rows_are_one_commit_each_inside_a_batch(ml, appends):
+    ml["record_check"]("c", "s", "m1", True, rid="r")
+    assert len(appends.appends) == 1
+    appends.appends.clear()
+    with ml["batched_logs"]():
+        for name in ("a", "b", "c"):
+            ml["record_check"]("c", "s", name, True, rid="r")
+        ml["log_watermark"]("r", "s", "c", 5, ml["now_utc"]())
+        assert appends.appends == []
+    tables = {table: len(rows) for table, rows in appends.appends}
+    assert tables == {ml["AUDIT_TABLE"]: 3, ml["WATERMARK_TABLE"]: 1}
+
+
+def test_a_failed_check_inside_a_batch_is_still_stored(ml, appends):
+    with pytest.raises(RuntimeError, match="ML GATE FAILED"), ml["batched_logs"]():
+        ml["check"]("c", "s", "bad", False, detail="x", rid="r")
+    ((table, rows),) = appends.appends
+    assert table == ml["AUDIT_TABLE"] and rows[0][7] == "FAIL"
+
+
+def test_the_null_rates_go_into_the_same_write_as_the_null_classes(
+    ml, appends, monkeypatch
+):
+    written = []
+    monkeypatch.setitem(ml, "replace_rows", lambda df, *a, **k: written.append(df.rows))
+    ml["register_null_classes"](
+        "d",
+        "energy",
+        [("a", "C", "m", None), ("b", "A", "m", None)],
+        {"a": (0.25, "keep")},
+    )
+    (rows,) = written
+    by_column = {r[1]: r for r in rows}
+    assert by_column["a"][6:8] == (0.25, "keep") and by_column["a"][8] is not None
+    assert by_column["b"][6:8] == (None, None)
+
+
+def test_every_fold_of_a_dataset_is_one_imputer_write(ml, monkeypatch):
+    calls = []
+    monkeypatch.setitem(
+        ml,
+        "replace_rows",
+        lambda df, table, **k: calls.append((table, len(df.rows), k["predicate"])),
+    )
+    monkeypatch.setitem(ml, "spark", _Appends())
+    folds = [(-1, [("c", "m", {})], 10), (0, [("c", "m", {})], 8), (1, [], 6)]
+    ml["record_imputers"]("d", "energy", folds)
+    ((table, count, predicate),) = calls
+    assert table == "imputer_parameters" and count == 2
+    assert "fold_id IN (-1, 0)" in predicate
+
+
+def test_the_fit_keeps_the_row_count_instead_of_a_second_grain_scan():
+    text = (_ML / "_ml_fit.py").read_text(encoding="utf-8")
+    body = text[text.index("def build_dataset(") : text.index("def build_datasets(")]
+    assert body.count("assert_unique_grain(") == 1
+    assert '"fit_keeps_row_count"' in body
+    assert "with batched_logs():" in text
 
 
 def test_the_registry_tables_that_every_ecosystem_shares_live_once(ml):

@@ -191,7 +191,7 @@ def apply_group_medians(df: DataFrame, cols: list[str], params: dict) -> DataFra
 # DBTITLE 1,Record the fitted parameters and the null classes
 
 
-def _record(dataset_id, ecosystem, fold_id, params, numeric, categorical, n_rows):
+def _imputer_rows(params, numeric, categorical):
     rows = []
     for c in numeric:
         rows.append(
@@ -210,14 +210,17 @@ def _record(dataset_id, ecosystem, fold_id, params, numeric, categorical, n_rows
         )
     for c in categorical:
         rows.append((c, "category_levels", {"levels": params["categorical"][c][:500]}))
-    if rows:
-        record_imputer(
-            dataset_id, ecosystem, fold_id=fold_id, rows=rows, fit_rows=n_rows
-        )
+    return rows
 
 
-def merge_null_classes(dataset_id: str, ecosystem: str, updates: list[tuple]) -> None:
-    """Update the recorded null classes without losing the other columns."""
+def merge_null_classes(
+    dataset_id: str,
+    ecosystem: str,
+    updates: list[tuple],
+    rates: dict | None = None,
+) -> None:
+    """Update the recorded null classes without losing the other columns; `rates`
+    (see `register_null_classes`) go into the same write."""
     prev = {
         r["column_name"]: (
             r["column_name"],
@@ -231,7 +234,7 @@ def merge_null_classes(dataset_id: str, ecosystem: str, updates: list[tuple]) ->
     }
     for c, k, m, p in updates:
         prev[c] = (c, k, m, p)
-    register_null_classes(dataset_id, ecosystem, list(prev.values()))
+    register_null_classes(dataset_id, ecosystem, list(prev.values()), rates)
 
 
 # COMMAND ----------
@@ -292,9 +295,17 @@ def fit_transform(
     fits = fit_memberships(fold_mode, calendar_key, date_col)
     medians, n_rows = fit_medians(df, numeric, group_cols, fits)
     levels = fit_levels(df, categorical, fits)
-    for j in fits:
-        params = {"numeric": medians[j], "categorical": levels[j]}
-        _record(dataset_id, ecosystem, j, params, numeric, categorical, n_rows[j])
+    folds = [
+        (
+            j,
+            _imputer_rows(
+                {"numeric": medians[j], "categorical": levels[j]}, numeric, categorical
+            ),
+            n_rows[j],
+        )
+        for j in fits
+    ]
+    record_imputers(dataset_id, ecosystem, folds)
     final = {"numeric": medians[-1], "categorical": levels[-1]}
 
     out = df
@@ -318,13 +329,8 @@ def fit_transform(
             for c in feats
             if c not in numeric and c not in categorical
         ],
-    )
-    record_null_rates(
-        dataset_id,
-        ecosystem,
-        [
-            (
-                c,
+        rates={
+            c: (
                 float(r),
                 "exempt_missingness_is_signal"
                 if c in classed
@@ -335,7 +341,7 @@ def fit_transform(
                 else "keep",
             )
             for c, r in rates.items()
-        ],
+        },
     )
     return out
 
@@ -422,7 +428,7 @@ def build_dataset(
     grain = list(spec["grain"])
     frame = cap_rows(frame, grain, spec.get("max_rows"))
     columns = frame.columns
-    write_dataset_rows(
+    assembled_rows = write_dataset_rows(
         add_ml_provenance(partition_frame(frame, dataset_id), dataset_id, eco, rid),
         dataset_id,
         source=source,
@@ -453,10 +459,20 @@ def build_dataset(
         source=source,
     )
     out = add_ml_provenance(out, dataset_id, eco, rid)
-    assert_unique_grain(out, grain, component=component, source=source, rid=rid)
     assert_no_forbidden_columns(out, component=component, source=source, rid=rid)
-    write_dataset_rows(
+    fitted_rows = write_dataset_rows(
         out, dataset_id, source=source, component=component + "/fit", rid=rid
+    )
+    # The fit only adds columns, so the grain stays unique when the row count holds;
+    # this replaces a second scan of the whole fitted plan.
+    check(
+        component,
+        source,
+        "fit_keeps_row_count",
+        fitted_rows == assembled_rows,
+        detail=f"assembled={assembled_rows} fitted={fitted_rows}",
+        metric_value=float(fitted_rows),
+        rid=rid,
     )
     set_dataset_status(dataset_id, eco, "fitted")
     final = read_dataset(dataset_id).select(*out.columns)
@@ -494,13 +510,14 @@ def build_datasets(frames: dict, *, rid: str, source: str, blocks: dict | None =
         reopen_family(dataset_id)
     for dataset_id, frame in frames.items():
         print(f"=== {dataset_id}")
-        build_dataset(
-            dataset_id,
-            frame,
-            rid=rid,
-            source=source,
-            blocks=(blocks or {}).get(dataset_id),
-        )
+        with batched_logs():
+            build_dataset(
+                dataset_id,
+                frame,
+                rid=rid,
+                source=source,
+                blocks=(blocks or {}).get(dataset_id),
+            )
 
 
 def register_waiting_datasets(ecosystem: str) -> None:

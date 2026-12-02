@@ -771,6 +771,8 @@ datasets:
       - is_pathogenic
       - is_benign
       - is_vus
+      - is_highly_conserved_region
+      - drug_response_priority_score
     split: {rule: hash_group, rule_id: "hash:gene_key", group_cols: [gene_key]}
     fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
   variant_carrier_screening:
@@ -806,6 +808,7 @@ datasets:
       - is_benign
       - is_vus
       - clinical_significance_label
+      - clinical_significance_frequency_score
     split: {rule: hash_group, rule_id: "hash:gene_key", group_cols: [gene_key]}
     fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
   variant_actionable_rare:
@@ -841,6 +844,12 @@ datasets:
       - frequency_tier
       - frequency_band
       - rarity_score
+      - clinical_impact_priority
+      - cancer_variant_priority
+      - drug_response_impact
+      - polygenic_risk_contribution
+      - drug_response_significance_points
+      - clinical_significance_label__matched_text
     split: {rule: hash_group, rule_id: "hash:gene_key", group_cols: [gene_key]}
     fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
   gene_pharmacogene:
@@ -903,7 +912,7 @@ datasets:
     # the label is a pharmacogene or an OMIM gene among the genes the variant overlaps
     label_derived_like: [pharmacogenes, omim_genes]
     provenance_tier: rule_derived
-    notes: the variant rows of structural_variant_profile (the gene overlap rows are left out); the label is derived from the gene overlap columns
+    notes: the variant rows of structural_variant_profile (the gene overlap rows are left out); the label is derived from the gene overlap columns; the disease-link counts of the same genes stay features although they follow the label closely (the label is a pharmacogene or OMIM overlap, not a disease count)
     group_col: variant_key
     label_derived:
       - has_critical_gene_disruption
@@ -1367,11 +1376,11 @@ datasets:
     family: market_daily
     grain: [market_area_code, local_date]
     time_col: local_date
-    capability: day-ahead price above the 95th percentile of the 365 days before it
+    capability: day-ahead price above 1.5 times the median of the 90 days before it
     dependency_group: 1
     target_name: target_is_price_spike
     provenance_tier: constructed
-    notes: the threshold of a day is the 95th percentile of the 365 days before it, so a spike is a high price against the last year; the first 365 days of an area have no target
+    notes: the baseline of a day is the median of the 90 days before it, so a spike is a short jump against recent prices and not against the price level of the last year; the first 90 days of an area have no target
     contract:
       overrides:
         interval_seconds: [flag, null, null]

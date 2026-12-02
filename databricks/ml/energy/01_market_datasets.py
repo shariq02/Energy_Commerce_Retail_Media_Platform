@@ -905,10 +905,12 @@ target_volatility = (
 volatility_features = _volatility.select(
     "market_area_code", "local_date", "price_volatility_trailing_7d_lag2"
 )
-# the spike threshold of a day is the 95th percentile of the 365 days before it; the
-# first 365 days of an area have no history and no target
-SPIKE_WINDOW_DAYS = 365
-_prior_year = (
+# a day is a spike when its price is above SPIKE_RATIO times the median of the
+# SPIKE_WINDOW_DAYS days before it, so the label follows short jumps and not the
+# price level of the year; the first days of an area have no history and no target
+SPIKE_WINDOW_DAYS = 90
+SPIKE_RATIO = 1.5
+_prior_days = (
     Window.partitionBy("market_area_code")
     .orderBy(F.datediff("local_date", F.lit("1970-01-01")))
     .rangeBetween(-SPIKE_WINDOW_DAYS, -1)
@@ -919,18 +921,22 @@ target_spike = (
         "market_area_code",
         "local_date",
         "target_price_eur_per_mwh",
-        F.percentile_approx("target_price_eur_per_mwh", 0.95)
-        .over(_prior_year)
-        .alias("spike_threshold"),
+        F.percentile_approx("target_price_eur_per_mwh", 0.5)
+        .over(_prior_days)
+        .alias("spike_baseline"),
         F.date_add(_first_day, SPIKE_WINDOW_DAYS).alias("first_target_day"),
     )
     .filter(F.col("local_date") >= F.col("first_target_day"))
     .select(
         "market_area_code",
         "local_date",
-        (F.col("target_price_eur_per_mwh") > F.col("spike_threshold")).alias(
-            "target_is_price_spike"
-        ),
+        (
+            (F.col("spike_baseline") > 0)
+            & (
+                F.col("target_price_eur_per_mwh")
+                > F.lit(SPIKE_RATIO) * F.col("spike_baseline")
+            )
+        ).alias("target_is_price_spike"),
     )
     .withColumn("provenance_tier", F.lit("constructed"))
 )
