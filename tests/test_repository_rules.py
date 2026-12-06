@@ -6,7 +6,7 @@ ECRMAP -- Ecosystem-Centric Real-World Multi-Domain Analytics Platform
 Author: Sharique Mohammad
 Date: November 2026
 
-The ML libraries (`_ml_common.py`, the label-proxy check of `_ml_inspect.py`), the
+The ML library (`_ml_lib.py`, with its label-proxy check), the
 Silver libraries with their genomics part, the Gold library, the EDA library, the
 Wikipedia library, and the registry rows that the generator builds from the Silver
 structures. The libraries are loaded through `tests/_notebook_loader.py`, which
@@ -441,6 +441,31 @@ def test_a_failed_check_inside_a_batch_is_still_stored(ml, appends):
     assert table == ml["AUDIT_TABLE"] and rows[0][7] == "FAIL"
 
 
+def test_a_long_batch_is_flushed_by_size_and_stopped_at_the_end(ml, appends):
+    ml["start_log_batch"]()
+    for i in range(3):
+        ml["record_check"]("c", "s", f"m{i}", True, rid="r")
+    ml["flush_log_batch"](5)
+    assert appends.appends == []
+    for i in range(3, 5):
+        ml["record_check"]("c", "s", f"m{i}", True, rid="r")
+    ml["flush_log_batch"](5)
+    assert [len(rows) for _table, rows in appends.appends] == [5]
+    ml["record_check"]("c", "s", "last", True, rid="r")
+    ml["stop_log_batch"]()
+    assert [len(rows) for _table, rows in appends.appends] == [5, 1]
+    ml["record_check"]("c", "s", "after", True, rid="r")
+    assert [len(rows) for _table, rows in appends.appends] == [5, 1, 1]
+
+
+def test_the_gate_stores_its_audit_rows_in_batches_and_before_it_can_fail():
+    text = (_ML / "gate" / "01_ml_gates.py").read_text(encoding="utf-8")
+    assert text.index("start_log_batch()") < text.index("def audit(")
+    assert "flush_log_batch(AUDIT_BATCH_ROWS)" in text
+    cell = text.split("# DBTITLE 1,Write the gate results and fail on any FAIL")[1]
+    assert cell.index("stop_log_batch()") < cell.index("raise RuntimeError(")
+
+
 def test_the_null_rates_go_into_the_same_write_as_the_null_classes(
     ml, appends, monkeypatch
 ):
@@ -476,7 +501,7 @@ def test_every_fold_of_a_dataset_is_one_imputer_write(ml, monkeypatch):
 def test_the_fit_keeps_the_used_rows_instead_of_a_second_grain_scan():
     """The fit drops the embargo and excluded rows, so the fitted rows are compared
     with the assembled rows of the used partitions, never with all assembled rows."""
-    text = (_ML / "_ml_fit.py").read_text(encoding="utf-8")
+    text = (_ML / "_ml_lib.py").read_text(encoding="utf-8")
     body = text[text.index("def build_dataset(") : text.index("def build_datasets(")]
     assert body.count("assert_unique_grain(") == 1
     assert '"fit_keeps_the_used_rows"' in body
@@ -863,6 +888,69 @@ def test_a_null_pattern_that_follows_the_label_is_listed(listed_check):
     average = np.where(kept, rng.integers(1, 5, ROWS).astype(float), np.nan)
     listed = listed_check(_frame(y=y, average=average), "y", ["average"], 0.5)
     assert [c for c, _error in listed] == ["average"]
+
+
+@pytest.fixture(scope="module")
+def tree_tools():
+    inspect = load_ml_inspect()
+    return inspect["label_kind"], inspect["tree_error_share"]
+
+
+def test_the_label_kind_is_read_from_the_labelled_rows(tree_tools):
+    kind, _share = tree_tools
+    rng = np.random.default_rng(9)
+    assert kind(_frame(y=[0, 1, None, 1]), "y") == "binary"
+    assert kind(_frame(y=list("abca")), "y") == "multiclass"
+    assert kind(_frame(y=rng.normal(size=ROWS)), "y") == "regression"
+    # a decimal column arrives as text that is all numbers
+    assert kind(_frame(y=[str(v) for v in rng.normal(size=ROWS)]), "y") == "regression"
+    assert kind(_frame(y=[1, 1, None]), "y") is None
+
+
+def test_a_tree_finds_a_multiclass_label_that_two_columns_give_away(tree_tools):
+    _kind, share = tree_tools
+    rng = np.random.default_rng(10)
+    a, b = rng.uniform(size=ROWS), rng.integers(0, 2, ROWS)
+    y = np.where(a < 0.33, "x", np.where(b == 1, "y", "z"))
+    noise = rng.normal(size=ROWS)
+    error, used = share(_frame(y=y, a=a, b=b, noise=noise), "y", ["a", "b", "noise"])
+    assert error <= 0.02
+    assert {"a", "b"} <= set(used) and "noise" not in used
+
+
+def test_a_tree_finds_a_number_that_two_columns_give_away(tree_tools):
+    _kind, share = tree_tools
+    rng = np.random.default_rng(11)
+    a, b = rng.uniform(size=ROWS), rng.normal(size=ROWS)
+    y = np.where(a < 0.5, 10.0, 0.0) + np.where(b > 0, 5.0, 0.0)
+    y = y + rng.normal(scale=0.01, size=ROWS)
+    error, used = share(_frame(y=y, a=a, b=b), "y", ["a", "b"])
+    assert error <= 0.02 and set(used) == {"a", "b"}
+
+
+def test_columns_that_do_not_know_a_multiclass_or_number_label_keep_the_share_high(
+    tree_tools,
+):
+    _kind, share = tree_tools
+    rng = np.random.default_rng(12)
+    noise = {f"c{i}": rng.normal(size=ROWS) for i in range(16)}
+    classes = rng.integers(0, 3, ROWS)
+    assert share(_frame(y=classes, **noise), "y", list(noise))[0] > 0.9
+    assert share(_frame(y=rng.normal(size=ROWS), **noise), "y", list(noise))[0] > 0.9
+
+
+def test_a_block_with_one_noisy_copy_of_the_label_has_a_low_share_and_nulls_are_left_out(
+    tree_tools,
+):
+    _kind, share = tree_tools
+    rng = np.random.default_rng(13)
+    y = rng.integers(0, 2, ROWS).astype(float)
+    block = {f"c{i}": rng.normal(size=ROWS) for i in range(15)}
+    block["copy"] = y + rng.normal(scale=0.3, size=ROWS)
+    y[: ROWS // 10] = np.nan
+    error, used = share(_frame(y=y, **block), "y", list(block))
+    assert error < 0.5 and used[0] == "copy"
+    assert share(_frame(y=y), "y", [])[0] is None
 
 
 # --- the Silver library -------------------------------------------------------
@@ -2389,7 +2477,7 @@ _TO_PANDAS = [
             "gate/01_ml_gates.py",
         },
     ),
-    (_MODELS, ".toPandas(", {"lib/_model_common.py"}),
+    (_MODELS, ".toPandas(", {"lib/_model_lib.py"}),
 ]
 _TO_PANDAS_FILES = [
     (root, needle, ok, p) for root, needle, ok in _TO_PANDAS for p in _py(root)
@@ -2419,7 +2507,7 @@ def test_the_spec_references_only_defined_calendars():
 
 def test_build_code_never_reads_the_test_partition():
     pat = re.compile(r"""(==|!=)\s*['"]test['"]|isin\([^)]*['"]test['"]""")
-    for p in (*_ML.glob("*/0*.py"), _ML / "_ml_fit.py"):
+    for p in (*_ML.glob("*/0*.py"), _ML / "_ml_lib.py"):
         if p.parent.name == "gate":
             continue
         assert not pat.search(_read(p)), _name(p)
@@ -2450,7 +2538,7 @@ def test_the_ml_folder_stays_under_the_file_target():
     assert len(_py(_ML)) + 1 < 15, f"{len(_py(_ML))} files in databricks/ml"
 
 
-_SHARED_NAME_ALLOWED = {"_ml_common.py", "00_ml_setup.py", "01_ml_gates.py"}
+_SHARED_NAME_ALLOWED = {"_ml_lib.py", "00_ml_setup.py", "01_ml_gates.py"}
 
 
 @pytest.mark.parametrize("path", _py(_ML), ids=_rel(_ML))
@@ -2468,15 +2556,15 @@ def test_shared_registry_tables_are_reached_through_the_helpers(path):
 
 # Each row: file, start of the scope, end of the scope, what comes first, what later.
 _ORDER = [
-    ("_ml_common.py", "def write_ml(", None, "_frozen_guard(", ".saveAsTable("),
+    ("_ml_lib.py", "def write_ml(", None, "_frozen_guard(", ".saveAsTable("),
     (
-        "_ml_common.py",
+        "_ml_lib.py",
         "def write_dataset_rows(",
         None,
         "_frozen_guard(",
         ".saveAsTable(",
     ),
-    ("_ml_fit.py", "def build_datasets(", "\ndef ", "reopen_family(", "build_dataset("),
+    ("_ml_lib.py", "def build_datasets(", "\ndef ", "reopen_family(", "build_dataset("),
     (
         "gate/01_ml_gates.py",
         None,
@@ -2543,7 +2631,7 @@ def test_only_the_library_reopens_the_families():
 def test_the_partition_frame_returns_the_fold_as_an_int():
     """The family table and the manifest keep `fold_id` as int; a grouped fold is
     a bigint hash, and Delta refuses to merge the two types."""
-    text = _read(_ML / "_ml_common.py")
+    text = _read(_ML / "_ml_lib.py")
     body = text[text.index("def partition_frame(") :]
     body = body[: body.index("\ndef ")]
     assert 'F.col("fold_id").cast("int")' in body.rsplit("return", 1)[1]
@@ -2560,10 +2648,8 @@ _RETIRED_NAMES = re.compile(
     r"timesfm|granite_tsfm|task_registry|evaluation_split_manifest"
 )
 _MAY_NAME_THE_TEST_PARTITION = {
-    "lib/_model_common.py",
-    "lib/_model_evaluate.py",
+    "lib/_model_lib.py",
     "evaluate/01_evaluate.py",
-    "evaluate/02_evaluation_gate.py",
 }
 _MODEL_TABLE_ACCESS = [
     r"saveAsTable\(model_fqn\(",
@@ -2574,31 +2660,21 @@ _MODEL_FILE_LIST = {
     "setup/01_model_libraries.py",
     "setup/02_model_setup.py",
     "train/01_train.py",
-    "train/02_candidate_gate.py",
     "evaluate/01_evaluate.py",
-    "evaluate/02_evaluation_gate.py",
     "approve/01_recommend.py",
     "approve/02_record_decisions.py",
     "approve/03_model_cards.py",
-    "approve/04_approval_gate.py",
     "register/01_register_models.py",
-    "register/02_reproducibility.py",
-    "register/03_registry_gate.py",
     "operate/01_reference_and_monitor.py",
-    "operate/02_performance_and_triggers.py",
     "operate/03_score_request.py",
-    "operate/04_operate_gate.py",
-    "lib/_model_common.py",
-    "lib/_model_fit.py",
-    "lib/_model_evaluate.py",
-    "lib/_model_govern.py",
-    "lib/_model_operate.py",
+    "lib/_model_lib.py",
 }
 _APPROVAL = [p for p in _MODEL_NOTEBOOKS if _mrel(p).startswith("approve/")]
 _REGISTER = [p for p in _MODEL_NOTEBOOKS if _mrel(p).startswith("register/")]
 _OPERATE = [p for p in _MODEL_NOTEBOOKS if _mrel(p).startswith("operate/")]
-_REPRODUCIBILITY = _MODELS / "register" / "02_reproducibility.py"
-_RECORD_ONLY = [p for p in _REGISTER if p != _REPRODUCIBILITY]
+_REPRODUCIBILITY = _MODELS / "register" / "01_register_models.py"
+# a gate is a cell group of the notebook it audits; a smoke run ends before it
+_GATE_MARK = "# DBTITLE 1,The gate reads the full record"
 
 
 @pytest.mark.parametrize("path", _MODEL_FILES, ids=_mrel)
@@ -2643,7 +2719,9 @@ def test_training_and_evaluation_run_every_task_through_the_task_file():
     ):
         text = _read(_MODELS / name)
         assert entry in text, name
-        assert "spark.table(" not in text and "spark.read" not in text, name
+        # the gate cells after the mark read the record tables; the task cells do not
+        tasks_part = text.split(_GATE_MARK)[0]
+        assert "spark.table(" not in tasks_part and "spark.read" not in tasks_part, name
         assert "SMOKE = False" in text, name
         assert re.search(r"^(RETRAIN|REEVALUATE) = False$", text, re.MULTILINE), name
 
@@ -2663,7 +2741,7 @@ def test_only_the_volume_schema_keeps_an_ecosystem_name():
 def test_model_tables_are_reached_only_through_the_shared_helpers(path):
     """The ecosystems share each model table, so every read, create and append goes
     through `read_model`, `create_model_table` and `append_model_rows`."""
-    if path.name == "_model_common.py":
+    if path.name == "_model_lib.py":
         return
     text = _read(path)
     for pattern in _MODEL_TABLE_ACCESS:
@@ -2689,33 +2767,49 @@ def test_approval_notebooks_read_recorded_results_only(path):
     text = _read(path)
     assert ".toPandas(" not in text
     assert "evaluate_by_id(" not in text and "load_bundle(" not in text
-    assert "%run ../lib/_model_common" in text
-    assert "%run ../lib/_model_govern" in text
+    assert "%run ../lib/_model_lib" in text
 
 
-@pytest.mark.parametrize("path", _RECORD_ONLY, ids=_mrel)
-def test_registry_record_notebooks_read_recorded_results_only(path):
-    text = _read(path)
-    assert "evaluate_by_id(" not in text and "load_bundle(" not in text
-    assert "%run ../lib/_model_common" in text
-    assert "%run ../lib/_model_govern" in text
-
-
-def test_reproducibility_notebook_uses_the_check_functions_and_scores_no_test_data():
-    text = _read(_REPRODUCIBILITY)
-    for lib in ("_model_common", "_model_fit", "_model_evaluate", "_model_govern"):
-        assert f"%run ../lib/{lib}" in text
-    assert "reproduce_ecosystem(" in text and "record_checks(" in text
-    assert "evaluate_by_id(" not in text
-    library = _read(_MODELS / "lib" / "_model_govern.py")
-    evaluation = _read(_MODELS / "lib" / "_model_evaluate.py")
-    assert "class ReproContext(EvalContext)" in evaluation
-    assert (
-        "ALLOWED_PARTITIONS" in evaluation
-        and 'self.partition = "validation"' in evaluation
+def _model_parts() -> dict:
+    """The parts of the one model library, cut at the first cell of each: the fit part
+    (baselines and candidates), the evaluation part, the governance part and the
+    operate part. The plumbing part (common) comes before the fit part."""
+    text = _read(_MODELS / "lib" / "_model_lib.py")
+    fit = text.index("# DBTITLE 1,Baselines")
+    evaluate = text.rindex(
+        "# COMMAND ----------", 0, text.index('TEST_PARTITION = "test"')
     )
-    assert "class ReproContext" not in library
-    assert "evaluate_task(" not in library and "run_candidate(" not in library
+    govern = text.index("# DBTITLE 1,Decisions and the rule table")
+    operate = text.index("# DBTITLE 1,Default request settings")
+    return {
+        "common": text[:fit],
+        "fit": text[fit:evaluate],
+        "evaluate": text[evaluate:govern],
+        "govern": text[govern:operate],
+        "operate": text[operate:],
+    }
+
+
+def test_register_notebook_uses_the_check_functions_and_scores_no_test_data():
+    text = _read(_REPRODUCIBILITY)
+    assert "%run ../lib/_model_lib" in text
+    assert "reproduce_ecosystem(" in text and "record_checks(" in text
+    assert "evaluate_by_id(" not in text and "load_bundle(" not in text
+    parts = _model_parts()
+    assert "class ReproContext(EvalContext)" in parts["evaluate"]
+    assert (
+        "ALLOWED_PARTITIONS" in parts["evaluate"]
+        and 'self.partition = "validation"' in parts["evaluate"]
+    )
+    assert "class ReproContext" not in parts["govern"]
+    assert "evaluate_task(" not in parts["govern"]
+    assert "run_candidate(" not in parts["govern"]
+
+
+def test_the_fit_governance_and_operate_parts_never_name_the_test_partition():
+    parts = _model_parts()
+    for name in ("fit", "govern", "operate"):
+        assert not re.search(r"""['"]test['"]""", parts[name]), name
 
 
 @pytest.mark.parametrize("path", _OPERATE, ids=_mrel)
@@ -2732,11 +2826,11 @@ def test_the_score_request_takes_keys_and_a_window_and_no_feature_values():
     for setting in ("TASK_ID", "KEYS", "WINDOW_START", "WINDOW_END"):
         assert f"{setting} = " in text
     assert "evaluate_by_id(" not in text and "widgets" not in text
-    assert "key_columns(cfg)" in _read(_MODELS / "lib" / "_model_operate.py")
+    assert "key_columns(cfg)" in _model_parts()["operate"]
 
 
 def test_operate_window_library_scores_no_target():
-    text = _read(_MODELS / "lib" / "_model_operate.py")
+    text = _model_parts()["operate"]
     assert ".score(" not in text.replace("bundle.score(", "")
     assert "evaluate_task(" not in text and "record_evaluation(" not in text
     assert "window_partition(" in text and "TEST_PARTITION" in text
@@ -2745,7 +2839,7 @@ def test_operate_window_library_scores_no_target():
 def test_genomics_texts_hold_no_identifier():
     """Findings and cards of the genomics ecosystem go to the repository as counts,
     rates and metrics only: no variant, gene, rsID or genomic position."""
-    gate = _read(_MODELS / "approve" / "04_approval_gate.py")
+    gate = _read(_MODELS / "approve" / "03_model_cards.py")
     assert "genomics_texts_hold_no_identifier" in gate
     assert "GENOMICS_IDENTIFIER.search(" in gate
 
@@ -2808,12 +2902,22 @@ def test_the_findings_key_is_the_notebook_path():
 
 def test_every_gate_that_writes_findings_is_listed():
     assert {_mrel(p) for p in _GATES} == {
-        "train/02_candidate_gate.py",
-        "evaluate/02_evaluation_gate.py",
-        "approve/04_approval_gate.py",
-        "register/03_registry_gate.py",
-        "operate/04_operate_gate.py",
+        "train/01_train.py",
+        "evaluate/01_evaluate.py",
+        "approve/03_model_cards.py",
+        "register/01_register_models.py",
+        "operate/01_reference_and_monitor.py",
     }
+
+
+def test_the_gates_are_cell_groups_of_the_notebooks_they_audit():
+    assert not list(_MODELS.rglob("*_gate.py"))
+    for name in ("train/01_train.py", "evaluate/01_evaluate.py"):
+        text = _read(_MODELS / name)
+        assert "if SMOKE:\n    dbutils.notebook.exit(" in text, name
+        assert text.index(_GATE_MARK) < text.index("merge_notebook_findings()"), name
+    for p in _MODEL_NOTEBOOKS:
+        assert len(_read(p).split("# COMMAND ----------")) <= 45, _mrel(p)
 
 
 @pytest.mark.parametrize("gate", _GATES, ids=lambda p: p.name)

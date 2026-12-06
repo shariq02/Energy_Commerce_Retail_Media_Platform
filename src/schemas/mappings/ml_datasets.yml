@@ -1,6 +1,6 @@
 # ML datasets -- split calendars, cutoffs, dataset families and the declaration of
 # every dataset (grain, contract, split rule, fit parameters, label-derived columns).
-# Read by databricks/ml/_ml_common.py; one file for energy, commerce and genomics.
+# Read by databricks/ml/_ml_lib.py; one file for energy, commerce and genomics.
 version: s1
 
 calendars:
@@ -181,7 +181,7 @@ families:
   frequency: {ecosystem: genomics}
   tumor: {ecosystem: genomics}
 
-# Split rules (functions in _ml_common.partition_frame):
+# Split rules (functions in _ml_lib.partition_frame):
 #   calendar               train/validation/test by date, rolling folds; optional group_col
 #   calendar_per_series    calendar by series family
 #   hash_unit_stratified   hash of unit_id inside strata, grouped folds, calendar diagnostic
@@ -195,7 +195,7 @@ families:
 #                          is the validation partition, the source gives none
 #
 # Optional spec key max_rows: a dataset with more rows keeps about that many, chosen by a
-# stable hash of its grain (_ml_fit.cap_rows), before the partition is made.
+# stable hash of its grain (_ml_lib.cap_rows), before the partition is made.
 datasets:
   # ---------------------------------------------------------------- energy
   price_daily:

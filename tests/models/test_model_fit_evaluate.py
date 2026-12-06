@@ -237,14 +237,45 @@ def test_only_train_and_validation_may_be_read(c):
 
 def test_task_file_is_complete(c):
     tasks = c["TASKS"]
-    assert len(tasks) == 36
-    assert len({t["task_id"] for t in tasks}) == 36
+    assert len(tasks) == 56
+    assert len({t["task_id"] for t in tasks}) == 56
     by_ecosystem = {e: sum(t["ecosystem"] == e for t in tasks) for e in c["ECOSYSTEMS"]}
-    assert by_ecosystem == {"energy": 16, "commerce": 7, "genomics": 13}
+    assert by_ecosystem == {"energy": 21, "commerce": 10, "genomics": 25}
     runners = load_model_libs()["RUNNERS"]
     for t in tasks:
         assert t["ecosystem"] in c["MODEL_SCHEMAS"]
         assert t["runner"] in runners, t["task_id"]
+
+
+# tasks that share a dataset with another task, or learn a policy from logged rows: their
+# target is not the target of the dataset
+_OWN_TARGET = {
+    "price_quarter_hour.negative_price",
+    "honda_anomaly.anomaly",
+    "redispatch.event_energy",
+    "rl_pumped_storage.policy",
+    "rl_redispatch.policy",
+    "rl_session_sequences.policy",
+}
+
+
+def test_every_task_names_a_dataset_of_the_spec_with_its_target_and_keys(c):
+    datasets = c["ML_SPEC"]["datasets"]
+    problems = []
+    for task in c["TASKS"]:
+        spec = datasets.get(task["dataset_id"])
+        if spec is None:
+            problems.append((task["task_id"], "no dataset in the spec"))
+            continue
+        if task["ecosystem"] != spec["ecosystem"]:
+            problems.append((task["task_id"], "ecosystem"))
+        keys = task["fit"].get("key_cols")
+        if keys is not None and list(keys) != list(spec["grain"]):
+            problems.append((task["task_id"], "key columns differ from the grain"))
+        own = task["task_id"] in _OWN_TARGET
+        if not own and task.get("target") != spec["target_name"]:
+            problems.append((task["task_id"], "target differs from the spec"))
+    assert not problems, problems
 
 
 def test_check_only_sets_are_scored_by_a_trained_task(c):
@@ -285,6 +316,42 @@ def test_ecosystem_predicate_scopes_every_row_predicate(c):
         c["ecosystem_predicate"]("commerce", "task_id = 'x' OR smoke")
         == "ecosystem = 'commerce' AND (task_id = 'x' OR smoke)"
     )
+
+
+def test_eight_logical_tables_share_three_physical_tables_so_there_are_14(c):
+    physical = {c["physical_table"](t) for t in c["MODEL_DDL"]}
+    assert len(physical) == 14
+    shared = {c["physical_table"](t) for t in c["SHARED_KINDS"]}
+    assert shared == {"run_context", "model_spec", "flags"}
+    assert len(set(c["SHARED_KINDS"].values())) == len(c["SHARED_KINDS"]) == 8
+    for table in c["SHARED_KINDS"]:
+        names = [
+            n
+            for n, _t in c["ddl_columns"](c["physical_ddl"](c["physical_table"](table)))
+        ]
+        assert names[0] == c["KIND_COLUMN"]
+        wanted = [n for n, _t in c["ddl_columns"](c["MODEL_DDL"][table])]
+        assert set(wanted) <= set(names), table
+
+
+def test_a_shared_column_has_one_type_in_every_kind(c):
+    for physical in {c["physical_table"](t) for t in c["SHARED_KINDS"]}:
+        seen = {}
+        for logical in (
+            t for t in c["SHARED_KINDS"] if c["physical_table"](t) == physical
+        ):
+            for name, kind in c["ddl_columns"](c["MODEL_DDL"][logical]):
+                assert seen.setdefault(name, kind) == kind, (physical, name)
+
+
+def test_a_logical_table_adds_its_kind_to_a_predicate_and_a_plain_table_does_not(c):
+    assert (
+        c["kind_predicate"]("monitoring_flags", "task_id = 'x'")
+        == "kind = 'monitoring' AND (task_id = 'x')"
+    )
+    assert c["kind_predicate"]("model_registry", "task_id = 'x'") == "task_id = 'x'"
+    assert c["table_kind"]("model_registry") is None
+    assert c["physical_table"]("monitoring_triggers") == "flags"
 
 
 def test_model_ddl_holds_the_agreed_tables(c):
@@ -616,16 +683,16 @@ def _check(component, name, stamp, status="PASS"):
 def test_current_check_rows_keep_the_latest_row_of_a_current_component(c):
     task = next(iter(c["TASK_BY_ID"]))
     rows = [
-        _check("models/approve/04_approval_gate", "x", 1, "FAIL"),
-        _check("models/approve/04_approval_gate", "x", 2, "PASS"),
+        _check("models/approve/03_model_cards", "x", 1, "FAIL"),
+        _check("models/approve/03_model_cards", "x", 2, "PASS"),
         _check(f"models/evaluate/{task}", "baseline_evaluated", 3),
         _check("models/approve/gate/01_approval_guards", "x", 4),
         _check("models/evaluate/weak_supervision.labels", "x", 5),
         _check("models/approve/00_approval_setup", "x", 6),
     ]
-    out = c["current_check_rows"](rows, {"04_approval_gate"})
+    out = c["current_check_rows"](rows, {"03_model_cards"})
     assert [(r["component"], r["status"]) for r in out] == [
-        ("models/approve/04_approval_gate", "PASS"),
+        ("models/approve/03_model_cards", "PASS"),
         (f"models/evaluate/{task}", "PASS"),
     ]
 
@@ -638,8 +705,10 @@ def test_a_check_only_task_is_a_current_component(c):
 
 def test_notebook_stems_name_the_notebooks_of_the_stage_folders(c):
     stems = c["notebook_stems"](("approve",))
-    assert {"01_recommend", "04_approval_gate"} <= stems
-    assert "01_train" not in stems
+    assert {"01_recommend", "03_model_cards"} == {
+        s for s in stems if s != "02_record_decisions"
+    }
+    assert "01_train" not in stems and "04_approval_gate" not in stems
 
 
 def test_near_perfect_is_one_rule_for_the_train_flag_and_the_evaluation_flag(c, lib):
@@ -751,11 +820,6 @@ def test_ranking_metrics(lib):
     assert out["recall_at_2"] == pytest.approx(2 / 3)
     assert out["ndcg_at_2"] == pytest.approx((1 + 1 / math.log2(3)) / 3)
     assert out["mrr"] == pytest.approx(0.5)
-
-
-def test_masked_mae_uses_only_masked_positions(lib):
-    masked = lib["masked_mae"]([1, 2, 3], [2, 2, 5], [True, False, True])
-    assert masked == pytest.approx(1.5)
 
 
 def test_detection_metrics(lib):

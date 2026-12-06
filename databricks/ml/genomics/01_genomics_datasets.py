@@ -25,18 +25,8 @@
 
 # COMMAND ----------
 
-# DBTITLE 1,ML shared library
-# MAGIC %run ../_ml_common
-
-# COMMAND ----------
-
-# DBTITLE 1,ML inspection library
-# MAGIC %run ../_ml_inspect
-
-# COMMAND ----------
-
-# DBTITLE 1,ML build library
-# MAGIC %run ../_ml_fit
+# DBTITLE 1,ML library
+# MAGIC %run ../_ml_lib
 
 # COMMAND ----------
 

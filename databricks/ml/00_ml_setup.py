@@ -18,8 +18,8 @@
 
 # COMMAND ----------
 
-# DBTITLE 1,ML shared library
-# MAGIC %run ./_ml_common
+# DBTITLE 1,ML library
+# MAGIC %run ./_ml_lib
 
 # COMMAND ----------
 

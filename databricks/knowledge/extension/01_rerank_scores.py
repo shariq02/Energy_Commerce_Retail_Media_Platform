@@ -1,7 +1,7 @@
 # Databricks notebook source
 # /// script
 # [tool.databricks.environment]
-# environment_version = "5"
+# environment_version = "6"
 # ///
 # MAGIC %md
 # MAGIC # KNOWLEDGE EXTENSION -- RERANKER SCORES
@@ -22,8 +22,8 @@
 
 # COMMAND ----------
 
-# DBTITLE 1,Model shared library
-# MAGIC %run ../../models/lib/_model_common
+# DBTITLE 1,Model library
+# MAGIC %run ../../models/lib/_model_lib
 
 # COMMAND ----------
 

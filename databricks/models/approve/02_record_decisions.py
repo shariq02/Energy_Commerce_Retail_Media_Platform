@@ -18,13 +18,8 @@
 
 # COMMAND ----------
 
-# DBTITLE 1,Model shared library
-# MAGIC %run ../lib/_model_common
-
-# COMMAND ----------
-
-# DBTITLE 1,Model governance library
-# MAGIC %run ../lib/_model_govern
+# DBTITLE 1,Model library
+# MAGIC %run ../lib/_model_lib
 
 # COMMAND ----------
 
