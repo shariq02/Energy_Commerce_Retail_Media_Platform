@@ -372,13 +372,28 @@ def row_columns(table: str, *, ecosystem: str) -> list[str]:
     ]
 
 
+_CREATED_TABLES: set = set()
+_TABLE_FIELDS: dict = {}
+
+
 def create_model_table(table: str, ddl: str, ecosystem: str) -> str:
-    """Create the shared model table if it is missing; returns its full name."""
+    """Create the shared model table if it is missing; returns its full name. A table
+    is created once per session."""
     full = model_fqn(table, ecosystem)
+    if full in _CREATED_TABLES:
+        return full
     use = physical_ddl(physical_table(table)) if table in SHARED_KINDS else ddl
     columns = ddl_with_ecosystem(use)
     spark.sql(f"CREATE TABLE IF NOT EXISTS {full} ({columns}) USING delta")
+    _CREATED_TABLES.add(full)
     return full
+
+
+def _table_fields(full: str) -> list:
+    """The schema fields of a model table, read once per session."""
+    if full not in _TABLE_FIELDS:
+        _TABLE_FIELDS[full] = list(spark.table(full).schema.fields)
+    return _TABLE_FIELDS[full]
 
 
 def _as_table_rows(df: DataFrame, table: str, full: str, ecosystem: str) -> DataFrame:
@@ -394,7 +409,7 @@ def _as_table_rows(df: DataFrame, table: str, full: str, ecosystem: str) -> Data
             F.col(f.name)
             if f.name in have
             else F.lit(None).cast(f.dataType).alias(f.name)
-            for f in spark.table(full).schema.fields
+            for f in _table_fields(full)
         ]
     )
 
@@ -405,12 +420,47 @@ def kind_predicate(table: str, predicate: str) -> str:
     return predicate if kind is None else f"{KIND_COLUMN} = '{kind}' AND ({predicate})"
 
 
-def append_model_rows(df: DataFrame, table: str, *, ecosystem: str) -> None:
-    """Append rows to a shared model table, in the column order of the table."""
+_ROW_BUFFER = {"open": False, "frames": {}}
+
+
+def append_model_rows(
+    df: DataFrame, table: str, *, ecosystem: str, immediate: bool = False
+) -> None:
+    """Append rows to a shared model table, in the column order of the table. Inside
+    `buffered_model_rows` the rows are held and appended once at the end of the block,
+    unless `immediate` is set."""
+    if _ROW_BUFFER["open"] and not immediate:
+        _ROW_BUFFER["frames"].setdefault((table, ecosystem), []).append(df)
+        return
     full = model_fqn(table, ecosystem)
     _as_table_rows(df, table, full, ecosystem).write.format("delta").mode(
         "append"
     ).saveAsTable(full)
+
+
+def flush_model_rows() -> None:
+    """Append the held rows: one commit per table and ecosystem."""
+    held, _ROW_BUFFER["frames"] = _ROW_BUFFER["frames"], {}
+    for (table, ecosystem), frames in held.items():
+        merged = frames[0]
+        for frame in frames[1:]:
+            merged = merged.unionByName(frame)
+        append_model_rows(merged, table, ecosystem=ecosystem, immediate=True)
+
+
+@_contextlib.contextmanager
+def buffered_model_rows():
+    """Hold the model rows of the block and append them once at its end, also when
+    the block fails, so the rows of a failed task are still stored."""
+    if _ROW_BUFFER["open"]:
+        yield
+        return
+    _ROW_BUFFER["open"] = True
+    try:
+        yield
+    finally:
+        _ROW_BUFFER["open"] = False
+        flush_model_rows()
 
 
 def replace_model_rows(
@@ -496,13 +546,20 @@ def missing_libraries(requires) -> list[str]:
 # DBTITLE 1,Frozen dataset reads -- the test partition is never read
 
 
+_MANIFESTS: dict = {}
+
+
 def frozen_version(dataset_id: str, ecosystem: str) -> int:
-    row = (
-        read_ml("dataset_manifest", ecosystem=ecosystem)
-        .filter(F.col("dataset_id") == dataset_id)
-        .select("freeze_status", "frozen_delta_version")
-        .first()
-    )
+    """The frozen Delta version of a dataset. The manifest of an ecosystem is read
+    once per session."""
+    if ecosystem not in _MANIFESTS:
+        _MANIFESTS[ecosystem] = {
+            r["dataset_id"]: r
+            for r in read_ml("dataset_manifest", ecosystem=ecosystem)
+            .select("dataset_id", "freeze_status", "frozen_delta_version")
+            .collect()
+        }
+    row = _MANIFESTS[ecosystem].get(dataset_id)
     if row is None or row["freeze_status"] != "frozen":
         raise RuntimeError(
             f"{ecosystem}.{dataset_id} is not frozen; models read frozen datasets only"
@@ -525,6 +582,7 @@ class TaskContext:
         self.rid = rid
         self.smoke = bool(smoke)
         self.frozen_version = frozen_version(self.dataset_id, self.ecosystem)
+        self.summary: list = []  # (model, stage, status, primary value) per result
         self.component = f"models/train/{task_id}"
         if record:
             record_task_context(self, "started")
@@ -1488,9 +1546,15 @@ def train_side(fn) -> dict:
 
 
 def record_task_context(
-    ctx, status: str, detail=None, data_notes=None, table: str | None = None
+    ctx,
+    status: str,
+    detail=None,
+    data_notes=None,
+    table: str | None = None,
 ) -> None:
-    """Append one run-context row (started, data_ready, finished). Never raises."""
+    """Append one run-context row (started, data_ready, finished). Never raises. The
+    started row is written at once, so a run that dies is seen as unfinished; the
+    other rows are held while rows are buffered."""
     try:
         table = table or getattr(ctx, "context_table", "task_run_context")
         ddl = MODEL_DDL.get(table, RUN_CONTEXT_COLUMNS)
@@ -1513,7 +1577,10 @@ def record_task_context(
             _dt.datetime.now(_dt.UTC),
         )
         append_model_rows(
-            spark.createDataFrame([row], ddl), table, ecosystem=ctx.ecosystem
+            spark.createDataFrame([row], ddl),
+            table,
+            ecosystem=ctx.ecosystem,
+            immediate=status == "started",
         )
     except Exception as exc:
         print(f"WARN run context not recorded: {type(exc).__name__}: {exc}")
@@ -1552,30 +1619,57 @@ def run_is_current(rows, frozen_version: int, fingerprint: str) -> bool:
     )
 
 
+_SKIP_READS: dict = {}
+
+
+def _skip_read(key: tuple, read):
+    """One read of a table per session for the skip checks. The checks run before a
+    task writes its rows, so a later write never changes the answer for that task."""
+    if key not in _SKIP_READS:
+        _SKIP_READS[key] = read()
+    return _SKIP_READS[key]
+
+
 def context_rows(
     ecosystem: str, task_id: str, smoke: bool, table: str = "task_run_context"
 ) -> list:
-    """The context rows of one task and one run kind; empty before the first run."""
-    if not spark.catalog.tableExists(model_fqn(table, ecosystem)):
-        return []
-    frame = read_model(table, ecosystem=ecosystem).filter(
-        (F.col("task_id") == task_id) & (F.col("smoke") == smoke)
-    )
-    cols = ["status", "frozen_delta_version", "detail", "recorded_at"]
-    return [r.asDict() for r in frame.select(*cols).collect()]
+    """The context rows of one task and one run kind; empty before the first run.
+    The rows of every task are read once."""
+
+    def read() -> dict:
+        if not spark.catalog.tableExists(model_fqn(table, ecosystem)):
+            return {}
+        frame = read_model(table, ecosystem=ecosystem).filter(F.col("smoke") == smoke)
+        cols = ["task_id", "status", "frozen_delta_version", "detail", "recorded_at"]
+        by_task: dict = {}
+        for r in frame.select(*cols).collect():
+            by_task.setdefault(r["task_id"], []).append(r.asDict())
+        return by_task
+
+    return _skip_read(("context", table, ecosystem, smoke), read).get(task_id, [])
 
 
 def has_ok_baseline(table: str, ecosystem: str, task_id: str, smoke: bool) -> bool:
-    """True when the result table still holds a working baseline row of the task."""
-    if not spark.catalog.tableExists(model_fqn(table, ecosystem)):
-        return False
-    rows = read_model(table, ecosystem=ecosystem).filter(
-        (F.col("task_id") == task_id)
-        & (F.col("smoke") == smoke)
-        & (F.col("stage") == "baseline")
-        & (F.col("status") == "ok")
-    )
-    return rows.limit(1).count() > 0
+    """True when the result table still holds a working baseline row of the task.
+    The tasks with a baseline are read once."""
+
+    def read() -> set:
+        if not spark.catalog.tableExists(model_fqn(table, ecosystem)):
+            return set()
+        rows = (
+            read_model(table, ecosystem=ecosystem)
+            .filter(
+                (F.col("smoke") == smoke)
+                & (F.col("stage") == "baseline")
+                & (F.col("status") == "ok")
+            )
+            .select("task_id")
+            .distinct()
+            .collect()
+        )
+        return {r["task_id"] for r in rows}
+
+    return task_id in _skip_read(("baseline", table, ecosystem, smoke), read)
 
 
 def train_is_current(task_id: str, rid: str, smoke: bool) -> bool:
@@ -1653,6 +1747,10 @@ def record_result(
     table = getattr(ctx, "results_table", "candidate_results")
     append_model_rows(
         spark.createDataFrame(rows, RESULT_COLUMNS), table, ecosystem=ctx.ecosystem
+    )
+    primary = metrics.get(ctx.primary_metric) if status == "ok" else None
+    ctx.summary.append(
+        (name, stage, status, None if primary is None else _finite(primary))
     )
 
 
@@ -1914,20 +2012,9 @@ def run_candidate(
 
 def finish_task(ctx: TaskContext) -> None:
     """Hard-fail unless the baseline ran; print the per-status summary."""
-    mine = read_model("candidate_results", ecosystem=ctx.ecosystem).filter(
-        (F.col("run_id") == ctx.rid) & (F.col("task_id") == ctx.task_id)
-    )
-    mine.filter(
-        F.col("metric").isNull() | (F.col("metric") == ctx.primary_metric)
-    ).select("model_name", "stage", "status", "metric", "value").show(
-        50, truncate=False
-    )
-    baseline_ok = (
-        mine.filter((F.col("stage") == "baseline") & (F.col("status") == "ok"))
-        .limit(1)
-        .count()
-        > 0
-    )
+    for name, stage, status, value in ctx.summary[:50]:
+        print(f"  {name:32s} {stage:10s} {status:12s} {ctx.primary_metric}={value}")
+    baseline_ok = any(s[1] == "baseline" and s[2] == "ok" for s in ctx.summary)
     record_task_context(
         ctx, "finished", detail=finished_detail(baseline_ok, ctx.fingerprint())
     )
@@ -5591,14 +5678,16 @@ def prepare_frame(task: dict, df: DataFrame, ctx) -> DataFrame:
 
 
 def run_task(task_id: str, rid: str, smoke: bool) -> None:
-    """Read the frozen dataset of one task and run its candidates."""
+    """Read the frozen dataset of one task and run its candidates. The rows of the
+    task are appended once at its end."""
     task = TASK_BY_ID[task_id]
     ctx = TaskContext(task_id, rid, smoke)
-    df = read_frozen(ctx)
-    if task.get("sample_users"):
-        df = sample_users(df)
-    df = prepare_frame(task, df, ctx)
-    globals()[RUNNERS[task["runner"]]](ctx, df, task["fit"])
+    with buffered_model_rows():
+        df = read_frozen(ctx)
+        if task.get("sample_users"):
+            df = sample_users(df)
+        df = prepare_frame(task, df, ctx)
+        globals()[RUNNERS[task["runner"]]](ctx, df, task["fit"])
 
 
 # COMMAND ----------
@@ -5787,15 +5876,34 @@ def check_model_libraries(task_id: str, models: list[dict]) -> None:
 
 def table_rows(table: str, ctx: EvalContext, *, smoke: bool | None = None) -> list:
     """The rows of one task from a model table; an empty list while the table does
-    not exist yet."""
+    not exist yet. The tables of the training are read once per session, because the
+    evaluation, the approval and the registry never write them."""
+    task_id = getattr(ctx, "selection_task_id", ctx.task_id)
+    if table in TRAINING_TABLES:
+        by_task = _skip_read(
+            ("rows", table, ctx.ecosystem), lambda: _rows_by_task(table, ctx.ecosystem)
+        )
+        rows = by_task.get(task_id, [])
+        return rows if smoke is None else [r for r in rows if r["smoke"] == smoke]
     if not spark.catalog.tableExists(model_fqn(table, ctx.ecosystem)):
         return []
-    df = read_model(table, ecosystem=ctx.ecosystem).filter(
-        F.col("task_id") == getattr(ctx, "selection_task_id", ctx.task_id)
-    )
+    df = read_model(table, ecosystem=ctx.ecosystem).filter(F.col("task_id") == task_id)
     if smoke is not None:
         df = df.filter(F.col("smoke") == smoke)
     return [r.asDict() for r in df.collect()]
+
+
+TRAINING_TABLES = ("candidate_selection", "candidate_results")
+
+
+def _rows_by_task(table: str, ecosystem: str) -> dict:
+    """Every row of a model table, grouped by task."""
+    if not spark.catalog.tableExists(model_fqn(table, ecosystem)):
+        return {}
+    by_task: dict = {}
+    for r in read_model(table, ecosystem=ecosystem).collect():
+        by_task.setdefault(r["task_id"], []).append(r.asDict())
+    return by_task
 
 
 def _selection_rows(ctx: EvalContext) -> list[dict]:
@@ -7341,7 +7449,8 @@ def run_evaluator(ctx) -> None:
             else task_frame(ctx, "validation"),
             row_fraction_of(models),
         )
-        evaluate_task(ctx, evaluator)
+        with buffered_model_rows():
+            evaluate_task(ctx, evaluator)
     finally:
         evaluator.frames = {"eval": None, "validation": None}
         evaluator.sampler = None
@@ -10640,18 +10749,27 @@ def write_predictions(entry: dict, data: dict, rid: str, now) -> None:
 OPERATE_SKIPPED: list = []
 
 
-def _rows_exist(table: str, eco: str, condition) -> bool:
-    if not spark.catalog.tableExists(model_fqn(table, eco)):
-        return False
-    return read_model(table, ecosystem=eco).filter(condition).limit(1).count() > 0
+ENTRY_KEY = ("task_id", "model_name", "registry_version")
 
 
-def _entry_condition(entry: dict):
-    return (
-        (F.col("task_id") == entry["task_id"])
-        & (F.col("model_name") == entry["model_name"])
-        & (F.col("registry_version") == int(entry["version"]))
-    )
+def _key_set(table: str, eco: str, columns: tuple, condition=None) -> set:
+    """The distinct values of the columns in a model table, read once per session.
+    A row written later is not in the set, so a check can only ask for work again,
+    never skip work that is missing."""
+
+    def read() -> set:
+        if not spark.catalog.tableExists(model_fqn(table, eco)):
+            return set()
+        frame = read_model(table, ecosystem=eco)
+        if condition is not None:
+            frame = frame.filter(condition)
+        return {tuple(r) for r in frame.select(*columns).distinct().collect()}
+
+    return _skip_read(("keys", table, eco, columns), read)
+
+
+def _registered_version_key(entry: dict) -> tuple:
+    return (entry["task_id"], entry["model_name"], int(entry["version"]))
 
 
 def _at_frozen_version(entry: dict) -> bool:
@@ -10664,13 +10782,13 @@ def _at_frozen_version(entry: dict) -> bool:
 def predictions_exist(entry: dict, window_id: str) -> bool:
     """Stored predictions of this entry and window at its frozen version."""
     eco = TASK_BY_ID[entry["task_id"]]["ecosystem"]
-    return _rows_exist(
-        "model_predictions",
-        eco,
-        _entry_condition(entry)
-        & (F.col("window_id") == window_id)
-        & (F.col("frozen_delta_version") == int(entry["frozen_delta_version"])),
+    columns = (*ENTRY_KEY, "window_id", "frozen_delta_version")
+    key = (
+        *_registered_version_key(entry),
+        window_id,
+        int(entry["frozen_delta_version"]),
     )
+    return key in _key_set("model_predictions", eco, columns)
 
 
 def profile_is_current(entry: dict) -> bool:
@@ -10695,14 +10813,14 @@ def window_is_current(entry: dict, window_id: str) -> bool:
     """True when the window has monitoring results of the registered version and its
     predictions. The results are written last, so they show a finished window."""
     eco = TASK_BY_ID[entry["task_id"]]["ecosystem"]
+    results = _key_set(
+        "monitoring_results",
+        eco,
+        (*ENTRY_KEY, "window_id"),
+        F.col("check_kind") != "performance",
+    )
     return (
-        _rows_exist(
-            "monitoring_results",
-            eco,
-            _entry_condition(entry)
-            & (F.col("window_id") == window_id)
-            & (F.col("check_kind") != "performance"),
-        )
+        (*_registered_version_key(entry), window_id) in results
         and predictions_exist(entry, window_id)
         and _at_frozen_version(entry)
     )

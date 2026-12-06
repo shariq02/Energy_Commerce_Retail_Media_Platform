@@ -47,6 +47,7 @@ COMPONENT = "models/evaluate/01_evaluate"
 rid = model_run_id()
 failed = []
 skipped = []
+start_log_batch()  # the check rows of the tasks are appended once, before the gate
 
 
 def evaluate_tasks(tasks):
@@ -135,6 +136,7 @@ guard(COMPONENT, rid, "all_tasks_evaluated", failed, "tasks that failed")
 # COMMAND ----------
 
 # DBTITLE 1,The gate reads the full record (a smoke run ends here)
+stop_log_batch()  # the held check rows are appended; the gate checks write at once
 if SMOKE:
     dbutils.notebook.exit(
         "smoke run: the gate checks the full record and runs in a full run only"

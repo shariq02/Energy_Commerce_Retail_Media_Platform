@@ -55,6 +55,7 @@ print(f"OK  repository root: {REPO_ROOT}")
 
 # DBTITLE 1,Run identity
 rid = model_run_id()
+start_log_batch()  # the check rows are appended once, before the findings read them
 
 # COMMAND ----------
 
@@ -442,6 +443,7 @@ for eco, (_r, _a, checks) in record.items():
 # COMMAND ----------
 
 # DBTITLE 1,Write the registry findings
+stop_log_batch()  # the held check rows are appended before they are read
 results = [
     r.asDict()
     for r in spark.table(AUDIT_TABLE)

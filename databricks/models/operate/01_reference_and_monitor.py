@@ -53,6 +53,7 @@ PERFORMANCE_WINDOW = "held_out"
 
 # DBTITLE 1,Run identity
 rid = model_run_id()
+start_log_batch()  # the check rows are appended once, before the findings read them
 
 # COMMAND ----------
 
@@ -510,6 +511,7 @@ def _rows_per_window(predictions: list) -> list:
     ]
 
 
+stop_log_batch()  # the held check rows are appended before they are read
 checks = [
     r.asDict()
     for r in spark.table(AUDIT_TABLE)

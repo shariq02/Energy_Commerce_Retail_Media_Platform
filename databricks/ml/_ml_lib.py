@@ -464,6 +464,7 @@ def check(
         rid=rid,
     )
     if not condition:
+        flush_log_batch()  # the held rows are stored before the failure stops the run
         raise RuntimeError(
             f"ML GATE FAILED: {component}.{metric_name} -- {detail or 'no detail given'}"
         )

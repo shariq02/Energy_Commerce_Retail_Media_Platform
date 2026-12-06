@@ -47,6 +47,7 @@ COMPONENT = "models/train/01_train"
 rid = model_run_id()
 failed = []
 skipped = []
+start_log_batch()  # the check rows of the tasks are appended once, before the gate
 
 
 def run_tasks(tasks):
@@ -118,6 +119,7 @@ guard(COMPONENT, rid, "all_tasks_ran", failed, "tasks that failed")
 # COMMAND ----------
 
 # DBTITLE 1,The gate reads the full record (a smoke run ends here)
+stop_log_batch()  # the held check rows are appended; the gate checks write at once
 if SMOKE:
     dbutils.notebook.exit(
         "smoke run: the gate checks the full record and runs in a full run only"
@@ -153,16 +155,24 @@ _os.makedirs(FINDINGS_DIR, exist_ok=True)
 # COMMAND ----------
 
 # DBTITLE 1,Read the full candidate record
-results = {
-    eco: read_model("candidate_results", ecosystem=eco).filter(~F.col("smoke"))
-    for eco in ECOSYSTEMS
-}
 rows = [
-    r
-    for df in results.values()
-    for r in df.select(
-        "task_id", "model_name", "stage", "status", "metric", "frozen_delta_version"
-    ).collect()
+    r.asDict()
+    for eco in ECOSYSTEMS
+    for r in read_model("candidate_results", ecosystem=eco)
+    .filter(~F.col("smoke"))
+    .select(
+        "task_id",
+        "model_name",
+        "family",
+        "stage",
+        "status",
+        "metric",
+        "value",
+        "mlflow_run_id",
+        "artifact_status",
+        "frozen_delta_version",
+    )
+    .collect()
 ]
 _by_task = {}
 for r in rows:
@@ -245,27 +255,14 @@ for t in TASKS:
 # COMMAND ----------
 
 # DBTITLE 1,Primary metric per candidate from the full (non-smoke) record
-_records = {}
-for t in TASKS:
-    df = (
-        read_model("candidate_results", ecosystem=t["ecosystem"])
-        .filter(
-            (F.col("task_id") == t["task_id"])
-            & ~F.col("smoke")
-            & (F.col("status") == "ok")
-            & (F.col("metric") == t["primary_metric"])
-        )
-        .select(
-            "model_name",
-            "family",
-            "stage",
-            "value",
-            "mlflow_run_id",
-            "artifact_status",
-            "frozen_delta_version",
-        )
-    )
-    _records[t["task_id"]] = [r.asDict() for r in df.collect()]
+_records = {
+    t["task_id"]: [
+        x
+        for x in _by_task.get(t["task_id"], [])
+        if x["status"] == "ok" and x["metric"] == t["primary_metric"]
+    ]
+    for t in TASKS
+}
 print({k: len(v) for k, v in _records.items()})
 
 # COMMAND ----------

@@ -1571,3 +1571,141 @@ def test_recorded_settings_are_numbers_where_they_are_used_as_numbers(lib):
     assert float(d["degradation_flag_relative"]) == pytest.approx(0.2)
     assert int(d["min_bootstrap_blocks"]) >= 2
     assert re.fullmatch(r"\d+", d["bootstrap_seed"])
+
+
+# --- fewer statements: held rows, manifest read once, summary in memory --------------
+
+
+class _FakeWriter:
+    def __init__(self, frame):
+        self.frame = frame
+
+    def format(self, _name):
+        return self
+
+    def mode(self, _name):
+        return self
+
+    def saveAsTable(self, full):
+        self.frame.sink.append((full, self.frame.count))
+
+
+class _FakeFrame:
+    def __init__(self, count, sink):
+        self.count = count
+        self.sink = sink
+        self.write = _FakeWriter(self)
+
+    def unionByName(self, other):
+        return _FakeFrame(self.count + other.count, self.sink)
+
+
+@pytest.fixture
+def fake_table_writes(lib, monkeypatch):
+    sink = []
+    monkeypatch.setitem(lib, "_as_table_rows", lambda df, table, full, eco: df)
+    return sink
+
+
+def test_rows_inside_a_buffered_block_are_appended_once_at_its_end(
+    lib, fake_table_writes
+):
+    sink = fake_table_writes
+    with lib["buffered_model_rows"]():
+        lib["append_model_rows"](
+            _FakeFrame(1, sink), "candidate_results", ecosystem="energy"
+        )
+        lib["append_model_rows"](
+            _FakeFrame(2, sink), "candidate_results", ecosystem="energy"
+        )
+        assert sink == []
+    assert [count for _full, count in sink] == [3]
+
+
+def test_rows_of_a_failed_block_are_still_appended(lib, fake_table_writes):
+    sink = fake_table_writes
+    with (
+        pytest.raises(RuntimeError, match="boom"),
+        lib["buffered_model_rows"](),
+    ):
+        lib["append_model_rows"](
+            _FakeFrame(2, sink), "candidate_results", ecosystem="energy"
+        )
+        raise RuntimeError("boom")
+    assert [count for _full, count in sink] == [2]
+    assert lib["_ROW_BUFFER"]["open"] is False
+
+
+def test_an_immediate_row_is_appended_inside_a_buffered_block(lib, fake_table_writes):
+    sink = fake_table_writes
+    with lib["buffered_model_rows"]():
+        lib["append_model_rows"](
+            _FakeFrame(1, sink),
+            "task_run_context",
+            ecosystem="energy",
+            immediate=True,
+        )
+        assert len(sink) == 1
+
+
+def test_the_manifest_of_an_ecosystem_is_read_once(lib, monkeypatch):
+    reads = []
+
+    class Manifest:
+        def select(self, *_columns):
+            return self
+
+        def collect(self):
+            reads.append(1)
+            return [
+                {
+                    "dataset_id": "a",
+                    "freeze_status": "frozen",
+                    "frozen_delta_version": 7,
+                },
+                {"dataset_id": "b", "freeze_status": "open", "frozen_delta_version": 3},
+            ]
+
+    monkeypatch.setitem(lib, "_MANIFESTS", {})
+    monkeypatch.setitem(lib, "read_ml", lambda table, ecosystem: Manifest())
+    assert lib["frozen_version"]("a", "energy") == 7
+    assert lib["frozen_version"]("a", "energy") == 7
+    with pytest.raises(RuntimeError, match="not frozen"):
+        lib["frozen_version"]("b", "energy")
+    assert len(reads) == 1
+
+
+def _finishing_context(summary):
+    return SimpleNamespace(
+        summary=summary,
+        primary_metric="mae",
+        task_id="task.one",
+        rid="r",
+        component="models/train/task.one",
+        fingerprint=lambda: "fp",
+    )
+
+
+@pytest.mark.parametrize(
+    ("summary", "expected"),
+    [
+        ([("naive", "baseline", "ok", 3.0), ("m", "candidate", "ok", 2.0)], True),
+        ([("naive", "baseline", "failed", None), ("m", "candidate", "ok", 2.0)], False),
+        ([("m", "candidate", "ok", 2.0)], False),
+    ],
+)
+def test_the_baseline_check_reads_the_results_held_in_memory(
+    lib, monkeypatch, capsys, summary, expected
+):
+    contexts, checks = [], []
+    monkeypatch.setitem(
+        lib,
+        "record_task_context",
+        lambda ctx, status, **kw: contexts.append((status, kw)),
+    )
+    monkeypatch.setitem(lib, "check", lambda *args, **kw: checks.append(args[3]))
+    lib["finish_task"](_finishing_context(summary))
+    assert checks == [expected]
+    assert contexts[0][0] == "finished"
+    assert f"baseline_ok={expected}" in contexts[0][1]["detail"]
+    assert "mae=" in capsys.readouterr().out

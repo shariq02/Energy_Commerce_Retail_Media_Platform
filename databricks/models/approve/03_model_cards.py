@@ -63,6 +63,7 @@ CONTEXT_FIELDS = (
 
 # DBTITLE 1,Run identity
 rid = model_run_id()
+start_log_batch()  # the check rows are appended once, before the findings read them
 
 # COMMAND ----------
 
@@ -418,6 +419,7 @@ guard(
 
 # DBTITLE 1,Write the approval findings
 _os.makedirs(FINDINGS_DIR, exist_ok=True)
+stop_log_batch()  # the held check rows are appended before they are read
 checks = [
     r.asDict()
     for r in spark.table(AUDIT_TABLE)
