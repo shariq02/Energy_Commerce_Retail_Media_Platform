@@ -315,6 +315,8 @@ CORPUS_DIR = Path(repo_root(), "ai", "knowledge_corpus")
 BATCH_SIZE = 64
 # Rows per write of vectors; a stopped run loses at most one block.
 WRITE_SLICE = 5000
+# Selected articles per read of the chunk step.
+ARTICLE_BLOCK = 2000
 SCHEMA_DDL = (
     "corpus string, embedder string, source_hash string, chunk_id string, "
     "article_id bigint, piece int, section string, section_index int, text string, "
@@ -776,18 +778,23 @@ if "chunks" in PARTS:
     )
     started = time.monotonic()
     wiki_rows, sections_read, left_out, dropped, read = [], 0, 0, 0, 0
-    for article in selected.drop("terms_hash").toLocalIterator():
-        sections = ix.normalize_sections(article["sections"])
-        sections_read += len(sections)
-        pieces, long_count, drop_count = ix.chunk_article(
-            article["article_id"], article["title"], sections, counter
-        )
-        wiki_rows.extend(pieces)
-        left_out += long_count
-        dropped += drop_count
-        read += 1
-        if read % 5000 == 0:
-            print(f"  [cut] {read} articles, {len(wiki_rows)} chunks")
+    # One finished query per block: the server drops a query that stays idle while
+    # the driver cuts the rows (as an open local iterator does).
+    article_ids = sorted(r[0] for r in selected.select("article_id").collect())
+    for start in range(0, len(article_ids), ARTICLE_BLOCK):
+        block = article_ids[start : start + ARTICLE_BLOCK]
+        in_block = F.col("article_id").between(block[0], block[-1])
+        for article in selected.drop("terms_hash").filter(in_block).collect():
+            sections = ix.normalize_sections(article["sections"])
+            sections_read += len(sections)
+            pieces, long_count, drop_count = ix.chunk_article(
+                article["article_id"], article["title"], sections, counter
+            )
+            wiki_rows.extend(pieces)
+            left_out += long_count
+            dropped += drop_count
+            read += 1
+        print(f"  [cut] {read} of {len(article_ids)} articles, {len(wiki_rows)} chunks")
     chunk_jobs.append((kc.WIKIPEDIA_ID, selection_hashes[0], wiki_rows))
     print(
         f"OK  {len(curated_rows)} curated chunks; {len(wiki_rows)} chunks of "
