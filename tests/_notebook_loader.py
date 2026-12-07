@@ -19,9 +19,14 @@ tests built on this loader and must not be exercised through it.
 from __future__ import annotations
 
 import ast
+import datetime
+import re
 import sys
+import time
 import types
 from pathlib import Path
+
+import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -117,13 +122,15 @@ def load_gold_common() -> dict:
 
 
 def load_wikipedia_library() -> dict:
-    """The Silver and Gold shared libraries, then
-    `databricks/knowledge/_wikipedia_common.py` -- the `%run` chain of the knowledge
-    notebook (pure functions only)."""
+    """The Silver and Gold shared libraries, then the `Library --` cells of
+    `databricks/knowledge.py` (definitions only; the other cells need a cluster)."""
     namespace = load_gold_common()
-    return _exec_notebook(
-        REPO_ROOT / "databricks" / "knowledge" / "_wikipedia_common.py", namespace
-    )
+    namespace.update(_dt=datetime, re=re, time=time, np=np)
+    path = REPO_ROOT / "databricks" / "knowledge.py"
+    for cell in path.read_text(encoding="utf-8").split("# COMMAND ----------"):
+        if "# DBTITLE 1,Library --" in cell:
+            exec(compile(cell, str(path), "exec"), namespace)  # noqa: S102
+    return namespace
 
 
 def load_ml_common() -> dict:

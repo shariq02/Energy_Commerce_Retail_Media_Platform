@@ -440,7 +440,7 @@ def fetch_corpus(
             if not all(counts.values()):
                 print(
                     f"{corpus_id}: {CHUNKS_TABLE} has no vectors of today's source: "
-                    "push, then run the notebook databricks/knowledge/01_knowledge."
+                    "push, then run the notebook databricks/knowledge."
                 )
                 return False
             for slug, count in counts.items():

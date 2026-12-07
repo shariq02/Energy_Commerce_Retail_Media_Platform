@@ -6,7 +6,7 @@ Date: December 2026
 
 Steps, in order: build the units and ask for their approval; download and upload the
 embedding models; fetch from Databricks what the notebook
-`databricks/knowledge/01_knowledge` made; record and approve the Wikipedia corpus;
+`databricks/knowledge` made; record and approve the Wikipedia corpus;
 build the indexes; check, evaluate and designate each corpus. Each step prints its
 plan and asks before it writes (y or yes); --apply writes without asking, --dry-run
 never writes. An approval always needs a name. A step that has nothing to do says so,
