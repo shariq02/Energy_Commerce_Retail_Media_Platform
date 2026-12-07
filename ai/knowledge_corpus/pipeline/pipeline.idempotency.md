@@ -3,14 +3,14 @@ unit_id: pipeline.idempotency
 kind: pipeline
 ecosystem: shared
 source: []
-version: 1
-last_updated: '2026-10-07'
+version: 2
+last_updated: '2026-12-07'
 approval:
   status: approved
   approver: nobody
-  approved_at: '2026-10-07'
-  approved_version: 1
-  approved_content_hash: 7b176cfdc7132462aa669ff2b9a82192954099ca4bcfcacea0149dc89e7e346f
+  approved_at: '2026-12-07'
+  approved_version: 2
+  approved_content_hash: 30573f9614d6add97a21d8ec048cc00820bd6a3e8f8835addfa584ab2b992945
 ---
 
 # Pipeline: idempotency

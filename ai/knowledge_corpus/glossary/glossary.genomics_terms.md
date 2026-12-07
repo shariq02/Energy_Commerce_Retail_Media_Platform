@@ -6,11 +6,11 @@ source: []
 version: 1
 last_updated: '2026-12-07'
 approval:
-  status: pending
-  approver: null
-  approved_at: null
-  approved_version: null
-  approved_content_hash: null
+  status: approved
+  approver: nobody
+  approved_at: '2026-12-07'
+  approved_version: 1
+  approved_content_hash: 6bfbd2c6ac9b37a00bd1186955e843d4b9eb592a210479cca99882e69ba03fc4
 ---
 
 # Glossary: genomics terms

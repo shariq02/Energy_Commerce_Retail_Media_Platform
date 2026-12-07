@@ -3,14 +3,14 @@ unit_id: governance.data_contracts
 kind: governance
 ecosystem: shared
 source: []
-version: 1
-last_updated: '2026-10-07'
+version: 2
+last_updated: '2026-12-07'
 approval:
   status: approved
   approver: nobody
-  approved_at: '2026-10-07'
-  approved_version: 1
-  approved_content_hash: 1e1c5b1e89d485fbcd63ba05b8ddab8b2ca9f1734f05a9b229a51c2c7a7c4db9
+  approved_at: '2026-12-07'
+  approved_version: 2
+  approved_content_hash: 3ddc07160e39412f08ab22808d13a4097685acf4e8810c9f9b55cca8ffbde5b0
 ---
 
 # Governance: data contracts and schema evolution

@@ -3,14 +3,14 @@ unit_id: glossary.energy_carriers_and_status_terms
 kind: glossary
 ecosystem: energy
 source: []
-version: 1
-last_updated: '2026-10-07'
+version: 2
+last_updated: '2026-12-07'
 approval:
   status: approved
   approver: nobody
-  approved_at: '2026-10-07'
-  approved_version: 1
-  approved_content_hash: 5a34928cd6104d7c0c07436ffa0c64d278e4626214cf8d344fdb3cd574ac24e1
+  approved_at: '2026-12-07'
+  approved_version: 2
+  approved_content_hash: e6d0d58dbc2c85c3d322229591832db1d0f0b5e35091ea5b72bbe3e40f63b95d
 ---
 
 # Glossary: energy carriers and operating status

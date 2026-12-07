@@ -235,17 +235,6 @@ def normalise_filters(filters: dict | None, corpus_id: str) -> dict[str, list]:
     return result
 
 
-def to_where(filters: dict[str, list]) -> dict | None:
-    """The ChromaDB `where` clause of a normalised filter."""
-    parts = [
-        {key: values[0]} if len(values) == 1 else {key: {"$in": values}}
-        for key, values in sorted(filters.items())
-    ]
-    if not parts:
-        return None
-    return parts[0] if len(parts) == 1 else {"$and": parts}
-
-
 def fuse(
     rankings: dict[str, list[str]], constant: int, limit: int
 ) -> list[tuple[str, float, dict[str, int]]]:
@@ -375,7 +364,7 @@ def read_graph(directory: Path) -> Graph:
 
 
 class DenseRetriever:
-    """Nearest chunks of a collection; the score is `1 - cosine distance`."""
+    """Nearest chunks of a collection; the score is the cosine similarity."""
 
     def __init__(self, collection, embedder, count_tokens, max_tokens: int):
         self.collection = collection
@@ -384,32 +373,20 @@ class DenseRetriever:
         self.max_tokens = max_tokens
 
     def search(
-        self, text: str, where: dict | None, k: int, min_score: float | None
+        self, text: str, filters: dict, k: int, min_score: float | None
     ) -> tuple[str, list[tuple[str, float]]]:
         """(status, [(chunk id, score)]) best first; ties by chunk id."""
         if not text:
             return EMPTY_QUERY, []
         if self.count_tokens(text) > self.max_tokens:
             return QUERY_TOO_LONG, []
-        total = self.collection.count()
-        if total == 0:
+        if self.collection.count() == 0:
             return OK, []
         vector = self.embedder.embed_queries([text])[0]
-        found = self.collection.query(
-            query_embeddings=[vector.tolist()],
-            n_results=min(k, total),
-            where=where,
-            include=["distances"],
-        )
-        pairs = [
-            (chunk_id, 1.0 - float(distance))
-            for chunk_id, distance in zip(
-                found["ids"][0], found["distances"][0], strict=True
-            )
-        ]
+        pairs = self.collection.nearest(vector, filters, k)
         if min_score is not None:
             pairs = [pair for pair in pairs if pair[1] >= min_score]
-        return OK, sorted(pairs, key=lambda pair: (-pair[1], pair[0]))
+        return OK, pairs
 
 
 _SEARCH = """
@@ -435,12 +412,8 @@ class FtsKeyword:
         if not terms:
             return NO_TERMS, []
         # Terms are `\w+` words, so a quoted term cannot hold a quote.
-        values = [" OR ".join(f'"{term}"' for term in terms)]
-        clauses = ""
-        for key, allowed in sorted(filters.items()):
-            clauses += f" AND c.{key} IN ({', '.join('?' * len(allowed))})"
-            values += allowed
-        values.append(k)
+        clauses, allowed = ix.filter_clause(filters, "c.")
+        values = [" OR ".join(f'"{term}"' for term in terms), *allowed, k]
         rows = self.db.execute(_SEARCH.format(where=clauses), values).fetchall()
         pairs = [(chunk_id, float(score)) for chunk_id, score in rows]
         if min_score is not None:
@@ -500,13 +473,13 @@ def extra_record(
     return found
 
 
-def _dense(client, record: dict, profile: ix.Profile, model_dir) -> DenseRetriever:
+def _dense(ai_dir, record: dict, profile: ix.Profile, model_dir) -> DenseRetriever:
     folder = model_dir or ix.default_model_dir(profile)
     hashes = ix.profile_hashes(profile, folder)
     if any(record["model"].get(key) != hashes[key] for key in ix.PINNED):
         raise ValueError(f"{profile.slug} model files differ from the build record")
     return DenseRetriever(
-        ix.open_collection(client, record["collection"]),
+        ix.open_collection(ai_dir, record["collection"]),
         ix.Embedder(folder, profile),
         ix.token_counter(folder),
         profile.max_tokens,
@@ -515,19 +488,18 @@ def _dense(client, record: dict, profile: ix.Profile, model_dir) -> DenseRetriev
 
 def _open(corpus_id, corpus_dir: Path, model_dir, record: dict, extras: dict) -> Store:
     ai_dir = corpus_dir.parent
-    if not ix.chroma_dir(ai_dir).is_dir():
+    if not ix.collections_dir(ai_dir).is_dir():
         raise FileNotFoundError("the vector store folder is missing: run the build")
-    client = ix.open_client(ai_dir)
-    dense = _dense(client, record, ix.MINILM, model_dir)
+    dense = _dense(ai_dir, record, ix.MINILM, model_dir)
     folder = ix.build_dir(ai_dir, corpus_id, record["build_id"])
     keyword_file = folder / ix.KEYWORD_FILE
-    if ix.stored_problems(ai_dir, record, client, True):
+    if ix.stored_problems(ai_dir, record, True):
         raise ValueError("the stored indexes differ from the build record")
     graph = read_graph(folder / "graph")
     glossary: list = []
     if corpus_id == CURATED_ID:
-        page = dense.collection.get(where={"kind": "glossary"}, include=["documents"])
-        glossary = glossary_entries(page["documents"])
+        found = dense.collection.select({"kind": ["glossary"]})
+        glossary = glossary_entries([text for _, text, _ in found])
     return Store(
         corpus_id,
         record,
@@ -538,7 +510,7 @@ def _open(corpus_id, corpus_dir: Path, model_dir, record: dict, extras: dict) ->
         glossary,
         graph.unit_ids if corpus_id == CURATED_ID else set(),
         {
-            slug: _dense(client, found, ix.PROFILES[slug], None)
+            slug: _dense(ai_dir, found, ix.PROFILES[slug], None)
             for slug, found in extras.items()
         },
         dict(extras),
@@ -611,7 +583,7 @@ class Searched:
     """What the retrievers returned for one query."""
 
     processed: ProcessedQuery
-    where: dict | None
+    filters: dict
     # retriever name -> (status, [(chunk id, score)])
     found: dict
 
@@ -622,10 +594,9 @@ def search_all(
     processed = process_query(
         query, store.unit_ids, store.glossary, config.expansion_terms_max
     )
-    where = to_where(filters)
     found = {
         DENSE: store.dense.search(
-            processed.text, where, config.dense_k, config.dense_min_score
+            processed.text, filters, config.dense_k, config.dense_min_score
         ),
         KEYWORD: store.keyword.search(
             processed.terms, filters, config.keyword_k, config.keyword_min_score
@@ -636,26 +607,21 @@ def search_all(
             raise ValueError(f"the store was opened without the {slug} collection")
         found[extra_name(slug)] = store.extra[slug].search(
             processed.text,
-            where,
+            filters,
             config.dense_k,
             (config.extra_min_scores or {}).get(slug),
         )
-    return Searched(processed, where, found)
+    return Searched(processed, filters, found)
 
 
-def _related_hits(store: Store, direct, where, limit: int) -> list[Hit]:
+def _related_hits(store: Store, direct, filters, limit: int) -> list[Hit]:
     seeds = list(dict.fromkeys(hit.citation.unit_id for hit in direct))
     related: list[Hit] = []
     for unit_id, seed, kind, weight in store.graph.neighbours(seeds, set(seeds)):
         if len(related) >= limit:
             break
-        unit = {"unit_id": unit_id}
-        page = store.collection.get(
-            where={"$and": [unit, where]} if where else unit,
-            include=["documents", "metadatas"],
-        )
         rows = sorted(
-            zip(page["ids"], page["documents"], page["metadatas"], strict=True),
+            store.collection.select({**filters, "unit_id": [unit_id]}),
             key=lambda row: (int(row[2]["piece"]), row[0]),
         )
         if not rows:
@@ -693,7 +659,7 @@ def serve(
         config.final_k,
     )
     scores = {name: dict(hits) for name, (_, hits) in searched.found.items()}
-    rows = ix.collection_rows(store.collection, [c for c, _, _ in fused])
+    rows = store.collection.rows([c for c, _, _ in fused])
     direct = []
     for chunk_id, fused_score, ranks in fused:
         text, meta = rows[chunk_id]
@@ -713,7 +679,7 @@ def serve(
     related: list[Hit] = []
     if direct and config.related_max:
         status = OK
-        related = _related_hits(store, direct, searched.where, config.related_max)
+        related = _related_hits(store, direct, searched.filters, config.related_max)
     return direct, related, status
 
 

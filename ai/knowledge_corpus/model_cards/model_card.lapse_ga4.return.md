@@ -4,20 +4,20 @@ kind: model_card
 ecosystem: commerce
 source:
 - path: src/model_cards/commerce/lapse_ga4.return.md
-  sha256: 6076a1a2ec82b06cbd0b6d0a6d764d9fe0c53eb6a0baa76e9b5b260e5ddefe86
-version: 1
-last_updated: '2026-10-27'
+  sha256: 67781aa3a2ebacb972874a3886f657d54ea9cff06a560ef167f8d65008e0c7d7
+version: 2
+last_updated: '2026-12-07'
 approval:
   status: approved
   approver: nobody
-  approved_at: '2026-10-27'
-  approved_version: 1
-  approved_content_hash: 01c79c4d183e6e9c421c8fe733451d82c5d351352a72272dd939e31a6b2f39ce
+  approved_at: '2026-12-07'
+  approved_version: 2
+  approved_content_hash: 8308312696acf5633a147e3044ba946a80f4c3c88ff84a110c27183fa15d53cb
 ---
 
 # Model card: lapse_ga4.return
 
-_model `gbt_sklearn`, primary metric `pr_auc` (higher is better)_
+_model `gbt_lightgbm`, primary metric `pr_auc` (higher is better)_
 
 ## Decision
 - decision: `approved`
@@ -25,7 +25,7 @@ _model `gbt_sklearn`, primary metric `pr_auc` (higher is better)_
 - recommended by the rules: `approved`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: R10
+- rules applied: none
 
 ## Purpose and task
 - paradigm: supervised; task type: classification
@@ -42,10 +42,10 @@ _model `gbt_sklearn`, primary metric `pr_auc` (higher is better)_
 - registration, versioning and serving are separate steps
 
 ## Primary metric
-- pr_auc: gbt_sklearn held-out 0.1933; gbt_sklearn validation 0.2147; base_rate held-out 0.07814
-- skill_primary: gbt_sklearn held-out 0.1151
-- skill_primary_ci_high: gbt_sklearn held-out 0.1418
-- skill_primary_ci_low: gbt_sklearn held-out 0.09327
+- pr_auc: gbt_lightgbm held-out 0.1872; gbt_lightgbm validation 0.2094; base_rate held-out 0.07814
+- skill_primary: gbt_lightgbm held-out 0.109
+- skill_primary_ci_high: gbt_lightgbm held-out 0.1375
+- skill_primary_ci_low: gbt_lightgbm held-out 0.08881
 
 ## Flags
 - none
@@ -54,7 +54,7 @@ _model `gbt_sklearn`, primary metric `pr_auc` (higher is better)_
 - none
 
 ## Disclosures
-- the held-out partition was read in at least 3 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
+- none
 
 ## Revalidation trigger
 - a new frozen dataset version, or error on newer data more than 20% above the validation error

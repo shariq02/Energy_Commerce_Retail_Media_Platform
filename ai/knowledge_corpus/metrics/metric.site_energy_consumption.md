@@ -3,20 +3,20 @@ unit_id: metric.site_energy_consumption
 kind: metric
 ecosystem: energy
 source:
-- path: databricks/analytics/energy/semantic/01_metric_definitions.py
-  sha256: 09880d5b47524c7a8be5d3d18a54d97be03294f5695328d82d5f7ba57836df49
-version: 1
-last_updated: '2026-10-06'
+- path: src/schemas/mappings/analytics_rules.yml
+  sha256: 1dc56d3602e9148bf794d72b2b8afeab0a9e37973f16a585fbb751f14719e2a3
+version: 2
+last_updated: '2026-12-07'
 approval:
   status: approved
-  approver: mr.nobody
-  approved_at: '2026-10-07'
-  approved_version: 1
-  approved_content_hash: 7c87b5120b6e78a148cb4378636c251897e970d9c6c336257926f6f82bb1975e
+  approver: nobody
+  approved_at: '2026-12-07'
+  approved_version: 2
+  approved_content_hash: 45c444fd9338271883ee294f4d10d030c97bf1eb58a93ca971643640331cdec3
 ---
 
 # Metric: site_energy_consumption
 
 **Definition:** Daily site energy flow per subsystem/channel, additive readings only.
 
-**Grain:** location_key x local_date x subsystem x channel
+**Grain:** location_key x local_date x subsystem x channel x resolution_seconds

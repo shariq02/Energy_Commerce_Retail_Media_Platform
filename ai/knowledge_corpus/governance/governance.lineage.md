@@ -3,14 +3,14 @@ unit_id: governance.lineage
 kind: governance
 ecosystem: shared
 source: []
-version: 1
-last_updated: '2026-10-07'
+version: 2
+last_updated: '2026-12-07'
 approval:
   status: approved
   approver: nobody
-  approved_at: '2026-10-07'
-  approved_version: 1
-  approved_content_hash: c0bf72848546d84cd5174c6c0b0283bef7dbd7ea554d76829a1ab156443bd993
+  approved_at: '2026-12-07'
+  approved_version: 2
+  approved_content_hash: a07dc2d6821f19bd0703274ec84fdeb1c4410a8c8155e11fb8582c8306890196
 ---
 
 # Governance: lineage

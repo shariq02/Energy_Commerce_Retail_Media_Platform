@@ -4,15 +4,15 @@ kind: model_card
 ecosystem: commerce
 source:
 - path: src/model_cards/commerce/next_item_ga4.next_item.md
-  sha256: 79a455ad0014058bbf4588f8b635c37cd7d42e2aa96ad6cb6e4213b02bea6ced
-version: 1
-last_updated: '2026-10-27'
+  sha256: 90b7c640f762a7c0cfe47dfd7f1cea7233db76a7e80b456bed334a7b3443d1b6
+version: 2
+last_updated: '2026-12-07'
 approval:
   status: approved
   approver: nobody
-  approved_at: '2026-10-27'
-  approved_version: 1
-  approved_content_hash: a3490c3e3cc5533a7b8f4672f887d029872fdacd0a982de5d5ffa63b29adcdde
+  approved_at: '2026-12-07'
+  approved_version: 2
+  approved_content_hash: b398e6b4229752b903b85ffb272df0565a231bc236048c7d536d9db89f0e77e5
 ---
 
 # Model card: next_item_ga4.next_item
@@ -25,7 +25,7 @@ _model `sequence_transformer`, primary metric `ndcg_at_10` (higher is better)_
 - recommended by the rules: `approved`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: R10
+- rules applied: none
 
 ## Purpose and task
 - paradigm: ranking; task type: ranking
@@ -42,9 +42,9 @@ _model `sequence_transformer`, primary metric `ndcg_at_10` (higher is better)_
 - registration, versioning and serving are separate steps
 
 ## Primary metric
-- ndcg_at_10: sequence_transformer held-out 0.4667; sequence_transformer validation 0.4684; popularity held-out 0.0749
-- skill_primary: sequence_transformer held-out 0.3918
-- skill_primary_ci_high: sequence_transformer held-out 0.4038
+- ndcg_at_10: sequence_transformer held-out 0.4674; sequence_transformer validation 0.4689; popularity held-out 0.0749
+- skill_primary: sequence_transformer held-out 0.3925
+- skill_primary_ci_high: sequence_transformer held-out 0.4032
 - skill_primary_ci_low: sequence_transformer held-out 0.3899
 
 ## Flags
@@ -55,10 +55,9 @@ _model `sequence_transformer`, primary metric `ndcg_at_10` (higher is better)_
 
 ## Disclosures
 - The only baseline is item popularity; there is no baseline that uses the items already seen in the session.
-- the held-out partition was read in at least 2 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
 
 ## Revalidation trigger
 - a new frozen dataset version, or error on newer data more than 20% above the validation error
 
 ## Baseline fallback
-- `popularity`: validation 0.07577, held-out 0.0749 on `ndcg_at_10`
+- `popularity`: validation 0.07576, held-out 0.0749 on `ndcg_at_10`

@@ -317,7 +317,7 @@ def test_the_keyword_index_ranks_and_filters(tmp_path):
     keyword.close()
 
 
-def stored_file(path, chunks, source="s"):
+def stored_file(path, chunks, source="s", vectors=None):
     table = pa.table(
         {
             "chunk_id": [c.chunk_id for c in chunks],
@@ -325,7 +325,7 @@ def stored_file(path, chunks, source="s"):
             "model_onnx_sha256": ["m"] * len(chunks),
             "tokenizer_sha256": ["t"] * len(chunks),
             "source_hash": [source] * len(chunks),
-            "vector": [[1.0, 0.0]] * len(chunks),
+            "vector": vectors or [[1.0, 0.0]] * len(chunks),
         }
     )
     pq.write_table(table, path)
@@ -346,6 +346,27 @@ def test_fetched_vectors_must_match_the_chunks_and_the_model(tmp_path):
     assert tr.local_current(path, "s") and not tr.local_current(path, "other")
 
 
+def test_a_vector_collection_ranks_filters_and_reads_its_chunks(tmp_path):
+    chunks = [chunk(1, "a"), chunk(2, "b", ecosystem="genomics"), chunk(3, "c")]
+    vectors = [[1.0, 0.0], [3.0, 4.0], [0.0, 2.0]]
+    path = stored_file(tmp_path / "v.parquet", chunks, vectors=vectors)
+    ix.fill(tmp_path, "curated_x", chunks, ix.StoredVectors(path, 2))
+    assert ix.collection_names(tmp_path) == {"curated_x"}
+    found = ix.open_collection(tmp_path, "curated_x")
+    query = np.array([1.0, 0.0], dtype=np.float32)
+    assert [c for c, _ in found.nearest(query, {}, 2)] == ["metric.u1#0", "metric.u2#0"]
+    genomics = found.nearest(query, {"ecosystem": ["genomics"]}, 5)
+    assert genomics == [("metric.u2#0", pytest.approx(0.6))]
+    assert found.rows(["metric.u3#0"]) == {"metric.u3#0": ("c", chunks[2].metadata)}
+    assert [c for c, _, _ in found.select({"unit_id": ["metric.u2"]})] == [
+        "metric.u2#0"
+    ]
+    with pytest.raises(ValueError, match="cannot be opened"):
+        ix.open_collection(tmp_path, "missing")
+    with pytest.raises(ValueError, match="unknown filter"):
+        found.select({"body": ["a"]})
+
+
 def test_the_designation_chain_finds_a_hand_edit(tmp_path):
     ix.designate(tmp_path, "curated", {"collection": "a"})
     ix.designate(tmp_path, "curated", {"collection": "b", "dense_extra": ["c"]})
@@ -361,7 +382,7 @@ def test_fusion_filters_and_glossary_expansion():
     fused = sr.fuse({"dense": ["a", "b"], "keyword": ["b"]}, 60, 5)
     assert [c for c, _, _ in fused] == ["b", "a"]
     filters = sr.normalise_filters({"kind": "metric"}, "curated")
-    assert sr.to_where(filters) == {"kind": "metric"}
+    assert ix.filter_clause(filters, "c.") == (" AND c.kind IN (?)", ["metric"])
     with pytest.raises(ValueError, match="not allowed"):
         sr.normalise_filters({"title": "x"}, "curated")
     glossary = sr.glossary_entries(["- `constraint`: resistance of a gene, here."])

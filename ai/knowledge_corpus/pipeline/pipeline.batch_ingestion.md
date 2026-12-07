@@ -3,14 +3,14 @@ unit_id: pipeline.batch_ingestion
 kind: pipeline
 ecosystem: shared
 source: []
-version: 1
-last_updated: '2026-10-07'
+version: 2
+last_updated: '2026-12-07'
 approval:
   status: approved
   approver: nobody
-  approved_at: '2026-10-07'
-  approved_version: 1
-  approved_content_hash: 915e6243d8347f6daad854989e5c59c0679cf39d37e8ed3c9d9274f521ff8f95
+  approved_at: '2026-12-07'
+  approved_version: 2
+  approved_content_hash: 4082f5f188ca83e325cfbe8acc5c03d72150ddd22af845825e789856c928583c
 ---
 
 # Pipeline: batch ingestion

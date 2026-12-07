@@ -3,8 +3,8 @@ unit_id: metric.ga4_revenue
 kind: metric
 ecosystem: commerce
 source:
-- path: databricks/analytics/commerce/semantic/01_metric_definitions.py
-  sha256: 9c06a9603f64e132ac09691a5d4cba829b9f97f3dfbb8c86c47649ce8637d7d8
+- path: src/schemas/mappings/analytics_rules.yml
+  sha256: 319957d0223877a3cdd951731322c377c34aaac9540a634813e99bafb355d99b
 version: 1
 last_updated: '2026-10-06'
 approval:

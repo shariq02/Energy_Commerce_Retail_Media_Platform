@@ -5,13 +5,13 @@ Author: Sharique Mohammad
 Date: December 2026
 
 Documents are embedded in the Databricks notebook, which imports the chunker and
-the embedder from here. The laptop loads the fetched vectors: one versioned
-ChromaDB collection per embedding model, one SQLite full-text keyword index and the
-knowledge graph, each in the folder of its build, with a record in the corpus
+the embedder from here. The laptop loads the fetched vectors: one versioned local
+vector collection per embedding model (NumPy and SQLite files, no server), one
+SQLite full-text keyword index and the knowledge graph, with a record in the corpus
 manifest. A sample is embedded here and must agree with the fetched vectors. The
 designation of a build is kept here, because a build never removes a designated
-collection. ChromaDB, ONNX Runtime and the tokenizer load inside the functions that
-use them. Library only.
+collection. ONNX Runtime and the tokenizer load inside the functions that use them.
+Library only.
 """
 
 from __future__ import annotations
@@ -35,6 +35,7 @@ from ai.knowledge import corpus as kc
 MAX_TOKENS = 256
 DIMENSION = 384
 ARCHIVE_SHA256 = "913d7300ceae3b2dbc2c50d1de4baacab4be7b9380491c27fab7418616a16ec3"
+# The cache folder the model files are in since their first download.
 DEFAULT_MODEL_DIR = (
     Path.home() / ".cache" / "chroma" / "onnx_models" / "all-MiniLM-L6-v2" / "onnx"
 )
@@ -105,7 +106,7 @@ def corpus_profiles(corpus_id: str) -> tuple[Profile, ...]:
 
 
 def default_model_dir(profile: Profile = MINILM) -> Path:
-    """MiniLM keeps its folder in the ChromaDB cache; the others `~/.cache/ecrmap`."""
+    """MiniLM keeps its first cache folder; the others use `~/.cache/ecrmap`."""
     if profile.slug == MINILM.slug:
         return DEFAULT_MODEL_DIR
     return Path.home() / ".cache" / "ecrmap" / "models" / profile.id
@@ -567,68 +568,185 @@ def parity(chunks: list[Chunk], stored: StoredVectors, embedder: Embedder) -> fl
     return lowest
 
 
-# --- ChromaDB collections -----------------------------------------------------
+# --- filter columns -----------------------------------------------------------
+# The vector collections and the keyword index hold and filter the same columns.
 
-ADD_BATCH = 256
-
-
-def chroma_dir(ai_dir: Path) -> Path:
-    return data_dir(ai_dir) / "chroma"
-
-
-def open_client(ai_dir: Path):
-    import chromadb
-
-    path = chroma_dir(ai_dir)
-    path.mkdir(parents=True, exist_ok=True)
-    return chromadb.PersistentClient(path=str(path))
+FILTER_FIELDS = ("unit_id", "kind", "ecosystem", "source", "title", "revision_year")
+_COLUMNS = """
+    chunk_id TEXT NOT NULL UNIQUE, unit_id TEXT NOT NULL, kind TEXT NOT NULL,
+    ecosystem TEXT NOT NULL, source TEXT NOT NULL, title TEXT NOT NULL,
+    revision_year INTEGER NOT NULL
+"""
 
 
-def open_collection(client, name: str):
-    try:
-        return client.get_collection(name, embedding_function=None)
-    except Exception as error:  # any client error means the collection is unusable
-        raise ValueError(f"collection {name} cannot be opened") from error
+def filter_values(chunk: Chunk) -> tuple:
+    """The chunk id and the value of each filter column."""
+    meta = chunk.metadata
+    return (
+        chunk.chunk_id,
+        meta["unit_id"],
+        meta["kind"],
+        meta["ecosystem"],
+        meta["source"],
+        meta.get("title", meta["unit_id"]),
+        int(meta.get("revision_year", meta["last_updated"][:4])),
+    )
 
 
-def collection_rows(collection, ids: list[str]) -> dict[str, tuple[str, dict]]:
-    """Text and metadata of the chunks, by chunk id."""
-    if not ids:
-        return {}
-    page = collection.get(ids=ids, include=["documents", "metadatas"])
-    return {
-        chunk_id: (text, meta)
-        for chunk_id, text, meta in zip(
-            page["ids"], page["documents"], page["metadatas"], strict=True
-        )
-    }
+def filter_clause(filters: dict[str, list], prefix: str = "") -> tuple[str, list]:
+    """(SQL that continues a WHERE, its values) for {column: allowed values}."""
+    clause, values = "", []
+    for key, allowed in sorted(filters.items()):
+        if key not in FILTER_FIELDS:
+            raise ValueError(f"unknown filter column {key!r}")
+        clause += f" AND {prefix}{key} IN ({', '.join('?' * len(allowed))})"
+        values += allowed
+    return clause, values
+
+
+# --- vector collections -------------------------------------------------------
+# One folder per build and model: the unit vectors in the order of the rows of a
+# SQLite table. A search compares the query with every vector, so it is exact.
+
+VECTOR_FILE = "vectors.npy"
+ROW_FILE = "chunks.sqlite"
+ADD_BATCH = 10000
+_ROWS = f"CREATE TABLE chunks ({_COLUMNS}, body TEXT NOT NULL, meta TEXT NOT NULL);"
+_ROWS_BY_UNIT = "CREATE INDEX chunks_unit ON chunks(unit_id);"
+
+
+def collections_dir(ai_dir: Path) -> Path:
+    return data_dir(ai_dir) / "collections"
 
 
 def collection_name(scope: str, build_id: str) -> str:
     return f"{scope}_{build_id}"
 
 
-def fill(client, name: str, chunks: list[Chunk], stored: StoredVectors) -> None:
-    """Create the collection and add every chunk; a failure deletes the partial one."""
-    existing = {c.name for c in client.list_collections()}
-    if name in existing:
-        client.delete_collection(name)
-    collection = client.create_collection(
-        name, configuration={"hnsw": {"space": "cosine"}}, embedding_function=None
-    )
+def collection_names(ai_dir: Path) -> set[str]:
+    folder = collections_dir(ai_dir)
+    if not folder.is_dir():
+        return set()
+    return {path.name for path in folder.iterdir() if path.is_dir()}
+
+
+class Collection:
+    """The vectors and chunks of one stored collection, opened for reading."""
+
+    def __init__(self, folder: Path):
+        self.path = folder / ROW_FILE
+        try:
+            self.matrix = np.load(folder / VECTOR_FILE, mmap_mode="r")
+            rows = self._query("SELECT chunk_id FROM chunks ORDER BY rowid")
+        except (OSError, ValueError, sqlite3.Error) as error:
+            raise ValueError(f"collection {folder.name} cannot be opened") from error
+        self.ids = [chunk_id for (chunk_id,) in rows]
+        if len(self.ids) != len(self.matrix):
+            raise ValueError(f"collection {folder.name}: vectors and chunks differ")
+
+    def _query(self, sql: str, values=()) -> list[tuple]:
+        # Opened per call: an open file could not be removed on Windows.
+        db = sqlite3.connect(f"{self.path.resolve().as_uri()}?mode=ro", uri=True)
+        try:
+            return db.execute(sql, values).fetchall()
+        finally:
+            db.close()
+
+    def count(self) -> int:
+        return len(self.ids)
+
+    def rows(self, ids: list[str]) -> dict[str, tuple[str, dict]]:
+        """Text and metadata of the chunks, by chunk id."""
+        if not ids:
+            return {}
+        marks = ", ".join("?" * len(ids))
+        found = self._query(
+            f"SELECT chunk_id, body, meta FROM chunks WHERE chunk_id IN ({marks})", ids
+        )
+        return {chunk_id: (text, json.loads(meta)) for chunk_id, text, meta in found}
+
+    def select(self, filters: dict[str, list]) -> list[tuple[str, str, dict]]:
+        """(chunk id, text, metadata) of the chunks that pass, in stored order."""
+        clause, values = filter_clause(filters)
+        found = self._query(
+            f"SELECT chunk_id, body, meta FROM chunks WHERE 1{clause} ORDER BY rowid",
+            values,
+        )
+        return [(chunk_id, text, json.loads(meta)) for chunk_id, text, meta in found]
+
+    def nearest(self, vector, filters: dict, k: int) -> list[tuple[str, float]]:
+        """The k nearest chunks as (chunk id, cosine), best first; ties by id."""
+        matrix, numbers = self.matrix, None
+        if filters:
+            clause, values = filter_clause(filters)
+            found = self._query(f"SELECT rowid FROM chunks WHERE 1{clause}", values)
+            numbers = np.array([row - 1 for (row,) in found], dtype=np.int64)
+            matrix = matrix[numbers]
+        if not len(matrix):
+            return []
+        query = np.asarray(vector, dtype=np.float32)
+        scores = matrix @ (query / (np.linalg.norm(query) or 1.0))
+        k = min(k, len(scores))
+        lowest = np.partition(scores, -k)[-k]
+        best = [
+            (self.ids[n if numbers is None else numbers[n]], float(scores[n]))
+            for n in np.flatnonzero(scores >= lowest)
+        ]
+        return sorted(best, key=lambda pair: (-pair[1], pair[0]))[:k]
+
+
+def open_collection(ai_dir: Path, name: str) -> Collection:
+    return Collection(collections_dir(ai_dir) / name)
+
+
+def fill(ai_dir: Path, name: str, chunks: list[Chunk], stored: StoredVectors) -> None:
+    """Write the collection into a temporary folder, then give it its name; a
+    failure leaves no partial collection."""
+    folder = collections_dir(ai_dir) / name
+    temp = folder.with_name(f"{name}.tmp")
+    shutil.rmtree(temp, ignore_errors=True)
+    temp.mkdir(parents=True)
     started = time.monotonic()
+    matrix = None
     try:
-        for start in range(0, len(chunks), ADD_BATCH):
-            batch = chunks[start : start + ADD_BATCH]
-            collection.add(
-                ids=[chunk.chunk_id for chunk in batch],
-                embeddings=stored.vectors_for(batch).tolist(),
-                documents=[chunk.text for chunk in batch],
-                metadatas=[chunk.metadata for chunk in batch],
-            )
-            kc.show(kc.progress_line(name, start + len(batch), len(chunks), started))
+        matrix = np.lib.format.open_memmap(
+            temp / VECTOR_FILE,
+            mode="w+",
+            dtype=np.float32,
+            shape=(len(chunks), stored.matrix.shape[1]),
+        )
+        db = sqlite3.connect(temp / ROW_FILE)
+        try:
+            db.executescript(_ROWS + _ROWS_BY_UNIT)
+            for start in range(0, len(chunks), ADD_BATCH):
+                batch = chunks[start : start + ADD_BATCH]
+                vectors = stored.vectors_for(batch)
+                norms = np.linalg.norm(vectors, axis=1, keepdims=True)
+                unit_vectors = vectors / np.where(norms == 0, 1.0, norms)
+                matrix[start : start + len(batch)] = unit_vectors
+                db.executemany(
+                    "INSERT INTO chunks VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    [
+                        (
+                            *filter_values(chunk),
+                            chunk.text,
+                            json.dumps(chunk.metadata, ensure_ascii=False),
+                        )
+                        for chunk in batch
+                    ],
+                )
+                done = start + len(batch)
+                kc.show(kc.progress_line(name, done, len(chunks), started))
+            db.commit()
+        finally:
+            db.close()
+        matrix.flush()
+        matrix = None  # closes the file, so that the folder can be renamed
+        shutil.rmtree(folder, ignore_errors=True)
+        temp.rename(folder)
     except BaseException:
-        client.delete_collection(name)
+        matrix = None
+        shutil.rmtree(temp, ignore_errors=True)
         raise
 
 
@@ -637,12 +755,8 @@ def fill(client, name: str, chunks: list[Chunk], stored: StoredVectors) -> None:
 KEYWORD_FILE = "keyword.sqlite"
 REPORT_EVERY = 10000
 _WORD = re.compile(r"\w+")
-_SCHEMA = """
-CREATE TABLE chunks (
-    chunk_id TEXT NOT NULL UNIQUE, unit_id TEXT NOT NULL, kind TEXT NOT NULL,
-    ecosystem TEXT NOT NULL, source TEXT NOT NULL, title TEXT NOT NULL,
-    revision_year INTEGER NOT NULL
-);
+_SCHEMA = f"""
+CREATE TABLE chunks ({_COLUMNS});
 CREATE VIRTUAL TABLE tokens_fts USING fts5(
     body, content='', tokenize="unicode61 remove_diacritics 0 tokenchars '_'"
 );
@@ -663,20 +777,10 @@ def write_keyword_index(path: Path, chunks: list[Chunk]) -> str:
         db.executescript(_SCHEMA)
         started = time.monotonic()
         for number, chunk in enumerate(chunks, 1):
-            meta = chunk.metadata
             db.execute(
                 "INSERT INTO chunks(rowid, chunk_id, unit_id, kind, ecosystem, source,"
                 " title, revision_year) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    number,
-                    chunk.chunk_id,
-                    meta["unit_id"],
-                    meta["kind"],
-                    meta["ecosystem"],
-                    meta["source"],
-                    meta.get("title", meta["unit_id"]),
-                    int(meta.get("revision_year", meta["last_updated"][:4])),
-                ),
+                (number, *filter_values(chunk)),
             )
             db.execute(
                 "INSERT INTO tokens_fts(rowid, body) VALUES (?, ?)",
@@ -932,12 +1036,12 @@ def verify_state(ai_dir: Path, corpus_id: str) -> list[str]:
 # --- checks -------------------------------------------------------------------
 
 
-def stored_problems(ai_dir: Path, record: dict, client, primary: bool) -> list[str]:
+def stored_problems(ai_dir: Path, record: dict, primary: bool) -> list[str]:
     """The collection and, for a primary build, the keyword index and the graph of a
     build folder against its record."""
     problems = []
     try:
-        collection = open_collection(client, record["collection"])
+        collection = open_collection(ai_dir, record["collection"])
     except ValueError as error:
         problems.append(str(error))
     else:
@@ -960,9 +1064,7 @@ def stored_problems(ai_dir: Path, record: dict, client, primary: bool) -> list[s
     return problems
 
 
-def verify(
-    corpus: Corpus, profile: Profile, ai_dir: Path, client, model_dir=None
-) -> list[str]:
+def verify(corpus: Corpus, profile: Profile, ai_dir: Path, model_dir=None) -> list[str]:
     """Differences between the record and what is on disk; empty is good."""
     record = record_of(corpus.manifest, profile)
     if not record:
@@ -980,14 +1082,13 @@ def verify(
         corpus.manifest.get(RECORD_KEY) or {}
     ).get("build_id"):
         problems.append("the primary build changed since this build")
-    problems += stored_problems(ai_dir, record, client, primary)
+    problems += stored_problems(ai_dir, record, primary)
     if problems:
         return problems
     # Every chunk of a small corpus, evenly spaced chunks of a large one.
     sample = corpus.chunks[:: max(1, len(corpus.chunks) // SAMPLE_SIZE)]
-    found = collection_rows(
-        open_collection(client, record["collection"]),
-        [chunk.chunk_id for chunk in sample],
+    found = open_collection(ai_dir, record["collection"]).rows(
+        [chunk.chunk_id for chunk in sample]
     )
     bad = [c.chunk_id for c in sample if found.get(c.chunk_id) != (c.text, c.metadata)]
     if bad:
@@ -1034,7 +1135,7 @@ def check_integrity(
     """The recorded build against the corpus, and the designation chain."""
     ai_dir = corpus_dir.parent
     report = IntegrityReport(corpus_id)
-    if not chroma_dir(ai_dir).is_dir():
+    if not collections_dir(ai_dir).is_dir():
         report.problems.append("the vector store folder is missing")
         return report
     manifest = {}
@@ -1044,9 +1145,7 @@ def check_integrity(
         report.problems.append(f"the corpus cannot be read: {error}")
     else:
         manifest = corpus.manifest
-        report.problems += verify(
-            corpus, MINILM, ai_dir, open_client(ai_dir), model_dir
-        )
+        report.problems += verify(corpus, MINILM, ai_dir, model_dir)
     report.problems += verify_state(ai_dir, corpus_id)
     event = designated_event(ai_dir, corpus_id)
     if event is None:
@@ -1074,7 +1173,7 @@ def check_kept(
     hashes = profile_hashes(MINILM, model_dir)
     if any(record["model"].get(key) != hashes[key] for key in PINNED):
         report.problems.append("the model files differ from the record")
-    report.problems += stored_problems(ai_dir, record, open_client(ai_dir), True)
+    report.problems += stored_problems(ai_dir, record, True)
     report.problems += verify_state(ai_dir, corpus_id)
     return report
 
@@ -1094,10 +1193,8 @@ def build_corpus(corpus_id: str, corpus_dir: Path, model_dir, args) -> int:
         hashes = profile_hashes(profile, folder)
         new_id = build_id(corpus, hashes)
         record = record_of(corpus.manifest, profile) or {}
-        unchanged = (
-            record.get("build_id") == new_id
-            and chroma_dir(ai_dir).is_dir()
-            and not verify(corpus, profile, ai_dir, open_client(ai_dir), folder)
+        unchanged = record.get("build_id") == new_id and not verify(
+            corpus, profile, ai_dir, folder
         )
         print(
             f"  {profile.id}: {corpus.unit_count} units, {len(corpus.chunks)} chunks, "
@@ -1107,7 +1204,6 @@ def build_corpus(corpus_id: str, corpus_dir: Path, model_dir, args) -> int:
             plans.append((profile, folder, hashes, new_id))
     if not plans or not kc.writing(args):
         return 0
-    client = open_client(ai_dir)
     for profile, folder, hashes, new_id in plans:
         stored = StoredVectors(
             vectors_path(ai_dir, corpus_id, profile.slug), profile.dimension
@@ -1116,17 +1212,13 @@ def build_corpus(corpus_id: str, corpus_dir: Path, model_dir, args) -> int:
         embedder = Embedder(folder or default_model_dir(profile), profile)
         lowest = parity(corpus.chunks, stored, embedder)
         print(f"  parity of {profile.id}: lowest cosine {lowest:.5f}")
-        _write_build(
-            ai_dir, corpus_dir, corpus, profile, hashes, new_id, stored, client
-        )
+        _write_build(ai_dir, corpus_dir, corpus, profile, hashes, new_id, stored)
     return 0
 
 
-def _write_build(
-    ai_dir, corpus_dir, corpus, profile, hashes, new_id, stored, client
-) -> None:
+def _write_build(ai_dir, corpus_dir, corpus, profile, hashes, new_id, stored) -> None:
     scope = scope_id(corpus.corpus_id, profile)
-    fill(client, collection_name(scope, new_id), corpus.chunks, stored)
+    fill(ai_dir, collection_name(scope, new_id), corpus.chunks, stored)
     folder = build_dir(ai_dir, scope, new_id)
     if profile.slug == MINILM.slug:
         version = write_keyword_index(folder / KEYWORD_FILE, corpus.chunks)
@@ -1161,9 +1253,10 @@ def _write_build(
         for name in keep_collections(ai_dir, corpus.corpus_id)
         if name.startswith(f"{scope}_")
     }
-    for item in client.list_collections():
-        if item.name.startswith(f"{scope}_") and item.name not in keep:
-            client.delete_collection(item.name)
+    for name in collection_names(ai_dir):
+        if name.startswith(f"{scope}_") and name not in keep:
+            # A running reader can hold a file; the next build removes the rest.
+            shutil.rmtree(collections_dir(ai_dir) / name, ignore_errors=True)
     for kept in folder.parent.iterdir():
         if collection_name(scope, kept.name) not in keep:
             shutil.rmtree(kept)

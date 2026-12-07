@@ -3,14 +3,14 @@ unit_id: pipeline.processing_layers
 kind: pipeline
 ecosystem: shared
 source: []
-version: 1
-last_updated: '2026-10-07'
+version: 2
+last_updated: '2026-12-07'
 approval:
   status: approved
   approver: nobody
-  approved_at: '2026-10-07'
-  approved_version: 1
-  approved_content_hash: 9212d4811dd976bb2de56ef393c543a23a01aba3f255f08532f07a217f46e9c0
+  approved_at: '2026-12-07'
+  approved_version: 2
+  approved_content_hash: 0d6050049792fef2dd80c31f1211365221b5d11f4d37f4afcf24016002530de5
 ---
 
 # Pipeline: processing layers in Databricks

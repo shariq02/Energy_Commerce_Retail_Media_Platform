@@ -3,8 +3,8 @@ unit_id: approval_rule.r02
 kind: approval_rule
 ecosystem: shared
 source:
-- path: databricks/models/lib/_approval_rules.py
-  sha256: 87f5d44132d742fdc47336877b9d927fc4b6a9043e4a74643225e2422332a145
+- path: databricks/models/_model_lib.py
+  sha256: db581a346bc219a75155ff6142e4556ccb3f5f3b4a55fe84e26ef3cc34ffde86
 version: 1
 last_updated: '2026-10-27'
 approval:

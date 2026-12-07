@@ -1,10 +1,10 @@
 {
   "approval": {
-    "approved": 147,
+    "approved": 180,
     "pending": 0,
     "stale": 0
   },
-  "corpus_version": 3,
+  "corpus_version": 5,
   "embedding": {
     "articles_without_chunks": 0,
     "build_id": "5ba0f58d3f7d",
@@ -81,8 +81,8 @@
       }
     }
   },
-  "fingerprint": "ef07bb6fcc2612f9ad134c7be9ddc6624c2ebfc01af67a12eedf5be902b2ab90",
-  "unit_count": 147,
+  "fingerprint": "d635d509c0054d423ecb325a9d4bc397ca25c0c4e7a63ac0e794c37af6841030",
+  "unit_count": 180,
   "units": [
     {
       "approval_status": "approved",
@@ -194,20 +194,11 @@
     },
     {
       "approval_status": "approved",
-      "content_hash": "580277f3b609d8d3f2715d82a2f8a4559afa37564f061209e566c1b2500e53d8",
+      "content_hash": "602585ec1d8379429063f2f92a5cd1cf558a80e5ab99d4f51a72d2d2f2840ebc",
       "ecosystem": "shared",
       "kind": "approval_rule",
-      "path": "approval_rules/approval_rule.r13.md",
-      "unit_id": "approval_rule.r13",
-      "version": 1
-    },
-    {
-      "approval_status": "approved",
-      "content_hash": "c0b619705db42a5894aa5f3e42d1d9ba2cd4e87fa87e2da912efa89f7c30a49c",
-      "ecosystem": "shared",
-      "kind": "approval_rule",
-      "path": "approval_rules/approval_rule.r14.md",
-      "unit_id": "approval_rule.r14",
+      "path": "approval_rules/approval_rule.r15.md",
+      "unit_id": "approval_rule.r15",
       "version": 1
     },
     {
@@ -239,12 +230,12 @@
     },
     {
       "approval_status": "approved",
-      "content_hash": "e6328ae2a4ed3873f731ed63d3ddc1e48592a40fa56cb836974bb6ac4d35d44b",
+      "content_hash": "0d48b54e3871a47eb09b2f101f9a2bd87c02322a8812ef6e5f9d2a89123af2f5",
       "ecosystem": "energy",
       "kind": "contract",
       "path": "contracts/contract.mastr.md",
       "unit_id": "contract.mastr",
-      "version": 1
+      "version": 2
     },
     {
       "approval_status": "approved",
@@ -284,21 +275,30 @@
     },
     {
       "approval_status": "approved",
-      "content_hash": "5a34928cd6104d7c0c07436ffa0c64d278e4626214cf8d344fdb3cd574ac24e1",
+      "content_hash": "e6d0d58dbc2c85c3d322229591832db1d0f0b5e35091ea5b72bbe3e40f63b95d",
       "ecosystem": "energy",
       "kind": "glossary",
       "path": "glossary/glossary.energy_carriers_and_status_terms.md",
       "unit_id": "glossary.energy_carriers_and_status_terms",
+      "version": 2
+    },
+    {
+      "approval_status": "approved",
+      "content_hash": "6bfbd2c6ac9b37a00bd1186955e843d4b9eb592a210479cca99882e69ba03fc4",
+      "ecosystem": "genomics",
+      "kind": "glossary",
+      "path": "glossary/glossary.genomics_terms.md",
+      "unit_id": "glossary.genomics_terms",
       "version": 1
     },
     {
       "approval_status": "approved",
-      "content_hash": "6f8d5c35490c5a5d08a68f04d641b2ae223efcee337012f0044eedb419dac5d7",
+      "content_hash": "2453402a0755df4846bc49032b9ed4476972d61d30a052d943e3afe34bc1866a",
       "ecosystem": "energy",
       "kind": "glossary",
       "path": "glossary/glossary.grid_and_market_terms.md",
       "unit_id": "glossary.grid_and_market_terms",
-      "version": 1
+      "version": 2
     },
     {
       "approval_status": "approved",
@@ -329,12 +329,12 @@
     },
     {
       "approval_status": "approved",
-      "content_hash": "adc5bf9b8d0ec2cf10cc7b5a23352bde88d418442c98a4afbe00a4d33783cca5",
+      "content_hash": "45299415debefcd86287d67328f8a0522de2befe88d3cc7be2c91ca27993f387",
       "ecosystem": "shared",
       "kind": "governance",
       "path": "governance/governance.auditability.md",
       "unit_id": "governance.auditability",
-      "version": 1
+      "version": 2
     },
     {
       "approval_status": "approved",
@@ -347,39 +347,48 @@
     },
     {
       "approval_status": "approved",
-      "content_hash": "1e1c5b1e89d485fbcd63ba05b8ddab8b2ca9f1734f05a9b229a51c2c7a7c4db9",
+      "content_hash": "3ddc07160e39412f08ab22808d13a4097685acf4e8810c9f9b55cca8ffbde5b0",
       "ecosystem": "shared",
       "kind": "governance",
       "path": "governance/governance.data_contracts.md",
       "unit_id": "governance.data_contracts",
-      "version": 1
+      "version": 2
     },
     {
       "approval_status": "approved",
-      "content_hash": "ed4c08a6a0d1c17273570454134174190015fcdb3e9056233371d132c869d183",
+      "content_hash": "3c033fa8083b6e6022d4345e8f36cce528119e2dc423395ef10d1da6803ca6c7",
       "ecosystem": "shared",
       "kind": "governance",
       "path": "governance/governance.data_quality_gates.md",
       "unit_id": "governance.data_quality_gates",
+      "version": 2
+    },
+    {
+      "approval_status": "approved",
+      "content_hash": "24690d670d6bb1e998904adb90cdeb6f7c01f1deddf7014867d9363173fcdbbe",
+      "ecosystem": "genomics",
+      "kind": "governance",
+      "path": "governance/governance.genomics_licensing.md",
+      "unit_id": "governance.genomics_licensing",
       "version": 1
     },
     {
       "approval_status": "approved",
-      "content_hash": "6407f49518e76a8005e709c822eeb30a2639827e9aac08b74e190e32d37a75f4",
+      "content_hash": "259540dfcafddb3380546a3ca1e2fb991d9b554382e48bcb62ed6873160173d0",
       "ecosystem": "shared",
       "kind": "governance",
       "path": "governance/governance.licensing_and_attribution.md",
       "unit_id": "governance.licensing_and_attribution",
-      "version": 1
+      "version": 2
     },
     {
       "approval_status": "approved",
-      "content_hash": "c0bf72848546d84cd5174c6c0b0283bef7dbd7ea554d76829a1ab156443bd993",
+      "content_hash": "a07dc2d6821f19bd0703274ec84fdeb1c4410a8c8155e11fb8582c8306890196",
       "ecosystem": "shared",
       "kind": "governance",
       "path": "governance/governance.lineage.md",
       "unit_id": "governance.lineage",
-      "version": 1
+      "version": 2
     },
     {
       "approval_status": "approved",
@@ -392,11 +401,29 @@
     },
     {
       "approval_status": "approved",
-      "content_hash": "99b22625c0a2fe3a0de3aafcf7093a2393d7e313cc320dd665965200d8390557",
+      "content_hash": "bd8c0e711e79abda01a028e696721ebef327f53d43107bbcbc7a8b2ed3ab368d",
       "ecosystem": "energy",
       "kind": "metric",
       "path": "metrics/metric.average_market_price.md",
       "unit_id": "metric.average_market_price",
+      "version": 2
+    },
+    {
+      "approval_status": "approved",
+      "content_hash": "b8f92e3e223467306619e15ffaca54f6ae1ad49d6112ad9aa858c4f9c05f0981",
+      "ecosystem": "commerce",
+      "kind": "metric",
+      "path": "metrics/metric.category_purchases.md",
+      "unit_id": "metric.category_purchases",
+      "version": 1
+    },
+    {
+      "approval_status": "approved",
+      "content_hash": "9ebc43885be7f6dff3b4773a5f5cda18d87973f322cee6b07af19641f6ffc6f8",
+      "ecosystem": "energy",
+      "kind": "metric",
+      "path": "metrics/metric.forecast_mean_absolute_error.md",
+      "unit_id": "metric.forecast_mean_absolute_error",
       "version": 1
     },
     {
@@ -428,300 +455,570 @@
     },
     {
       "approval_status": "approved",
-      "content_hash": "0466f32f6cdfa2a6eae582359796bd15ca2966104d58593861c2ec953a15cd2f",
+      "content_hash": "5738753c8e4d7f3f1571fc063e27b686f9a4c6dff7d9e62cc5cbde25ac9e4a33",
+      "ecosystem": "energy",
+      "kind": "metric",
+      "path": "metrics/metric.grid_intervention_energy.md",
+      "unit_id": "metric.grid_intervention_energy",
+      "version": 1
+    },
+    {
+      "approval_status": "approved",
+      "content_hash": "c4cc7c5af3f18360432e4a90d19d13f55ab60753b4cacafa9e0df5b46f35036c",
+      "ecosystem": "energy",
+      "kind": "metric",
+      "path": "metrics/metric.national_mean_air_temperature.md",
+      "unit_id": "metric.national_mean_air_temperature",
+      "version": 1
+    },
+    {
+      "approval_status": "approved",
+      "content_hash": "7243e0c806dda1ab2f32f4cf6db6910f621251dfdf537983dd2ff3eee839aaba",
+      "ecosystem": "energy",
+      "kind": "metric",
+      "path": "metrics/metric.negative_price_intervals.md",
+      "unit_id": "metric.negative_price_intervals",
+      "version": 1
+    },
+    {
+      "approval_status": "approved",
+      "content_hash": "d657cbfd13398e3177842e32e6a10631399314833ba72908a27b82599d4ae530",
       "ecosystem": "energy",
       "kind": "metric",
       "path": "metrics/metric.price_volatility.md",
       "unit_id": "metric.price_volatility",
+      "version": 2
+    },
+    {
+      "approval_status": "approved",
+      "content_hash": "8d270dcc243b2d242523d0cdc2cbe5b0c60ebd1c2cf13a07173b7ef3a918aea0",
+      "ecosystem": "commerce",
+      "kind": "metric",
+      "path": "metrics/metric.purchase_session_share.md",
+      "unit_id": "metric.purchase_session_share",
       "version": 1
     },
     {
       "approval_status": "approved",
-      "content_hash": "d34e4a21a699c9bad42aa2188b03acd25e093adc1b24cfe6aff10210b17f57d4",
+      "content_hash": "7edb5636d5c7a18acb41dad1915a19a53c071f77541d1afa668e81f492631dbb",
       "ecosystem": "commerce",
       "kind": "metric",
       "path": "metrics/metric.rees46_event_demand.md",
       "unit_id": "metric.rees46_event_demand",
+      "version": 2
+    },
+    {
+      "approval_status": "approved",
+      "content_hash": "06fe9f1df4f41618d139907e20b3c19862c7d0da42fd8568f0be18a250d008ca",
+      "ecosystem": "energy",
+      "kind": "metric",
+      "path": "metrics/metric.renewable_share.md",
+      "unit_id": "metric.renewable_share",
       "version": 1
     },
     {
       "approval_status": "approved",
-      "content_hash": "7c87b5120b6e78a148cb4378636c251897e970d9c6c336257926f6f82bb1975e",
+      "content_hash": "45c444fd9338271883ee294f4d10d030c97bf1eb58a93ca971643640331cdec3",
       "ecosystem": "energy",
       "kind": "metric",
       "path": "metrics/metric.site_energy_consumption.md",
       "unit_id": "metric.site_energy_consumption",
-      "version": 1
+      "version": 2
     },
     {
       "approval_status": "approved",
-      "content_hash": "4d486302486ed03d4b30987329878e5d7fffb640977cef1c584f039570c14704",
+      "content_hash": "fb6efb7f646b430f0d961a6e85f54efaaa1811d7443c5daff0edda7b3aa12996",
       "ecosystem": "energy",
       "kind": "metric",
       "path": "metrics/metric.site_energy_weather_context.md",
       "unit_id": "metric.site_energy_weather_context",
+      "version": 2
+    },
+    {
+      "approval_status": "approved",
+      "content_hash": "5a7dd9d1f4564b96a919709d58d44594dd77daf7e9c59eeb135379a7e00e820a",
+      "ecosystem": "genomics",
+      "kind": "model_card",
+      "path": "model_cards/model_card.allele_frequency.frequency.md",
+      "unit_id": "model_card.allele_frequency.frequency",
       "version": 1
     },
     {
       "approval_status": "approved",
-      "content_hash": "b5f1810d1b7ce8bd8b3a51cd38bf5f794209e5a3d2e97d24f1d79456e5a67568",
+      "content_hash": "d0591078b5f4b4318651266d7920621078914deaba06e4aa9c559c02c08c38bc",
+      "ecosystem": "genomics",
+      "kind": "model_card",
+      "path": "model_cards/model_card.benchmark_causal_eqtl.label.md",
+      "unit_id": "model_card.benchmark_causal_eqtl.label",
+      "version": 1
+    },
+    {
+      "approval_status": "approved",
+      "content_hash": "fce11a456178cab4a35e992b6e0b17bfbfa66da51f233435be8af6bd8de97f49",
+      "ecosystem": "genomics",
+      "kind": "model_card",
+      "path": "model_cards/model_card.benchmark_clinvar_vs_benign.label.md",
+      "unit_id": "model_card.benchmark_clinvar_vs_benign.label",
+      "version": 1
+    },
+    {
+      "approval_status": "approved",
+      "content_hash": "7ac5a3ce0202ce4a74645e98d4b166ca6eff7670c991e94ff55391ab9ee9d20b",
+      "ecosystem": "genomics",
+      "kind": "model_card",
+      "path": "model_cards/model_card.benchmark_gnomad_balanced.label.md",
+      "unit_id": "model_card.benchmark_gnomad_balanced.label",
+      "version": 1
+    },
+    {
+      "approval_status": "approved",
+      "content_hash": "c53e25dd6ce700419a77b2ea4edbbd82f4710dfa76a6d5bfc426484ac334fbd0",
+      "ecosystem": "genomics",
+      "kind": "model_card",
+      "path": "model_cards/model_card.benchmark_maps.label.md",
+      "unit_id": "model_card.benchmark_maps.label",
+      "version": 1
+    },
+    {
+      "approval_status": "approved",
+      "content_hash": "e6c8f109baa9e5c241aec1b70e344cd66c18c8531becb4cf24b06afe09ba4c6d",
+      "ecosystem": "genomics",
+      "kind": "model_card",
+      "path": "model_cards/model_card.benchmark_pathogenic_coding.label.md",
+      "unit_id": "model_card.benchmark_pathogenic_coding.label",
+      "version": 1
+    },
+    {
+      "approval_status": "approved",
+      "content_hash": "ea4223671f04bbea05074873e28d73e48d150c34c694228e977a9da333164614",
+      "ecosystem": "genomics",
+      "kind": "model_card",
+      "path": "model_cards/model_card.benchmark_proteingym_clinical.label.md",
+      "unit_id": "model_card.benchmark_proteingym_clinical.label",
+      "version": 1
+    },
+    {
+      "approval_status": "approved",
+      "content_hash": "c631c6a5617a3b98a3b235b97417cfbfbb1eaa59dec1f198c9e6bebc74169602",
       "ecosystem": "energy",
       "kind": "model_card",
       "path": "model_cards/model_card.bias.bias.md",
       "unit_id": "model_card.bias.bias",
-      "version": 1
+      "version": 2
     },
     {
       "approval_status": "approved",
-      "content_hash": "ae75199a4cf4ae4427161706f55954835f45c68cad9cfa444f7dda2623220839",
+      "content_hash": "b4ca6165432356ad1f3b5b57519cb704349a1721916ac42e0282da8ae05983ee",
       "ecosystem": "energy",
       "kind": "model_card",
       "path": "model_cards/model_card.capacity_additions.additions.md",
       "unit_id": "model_card.capacity_additions.additions",
+      "version": 2
+    },
+    {
+      "approval_status": "approved",
+      "content_hash": "158722e6509131924f3ce27fe0b728eb4dec250afa387b1c9b4af8d1dbf073bb",
+      "ecosystem": "commerce",
+      "kind": "model_card",
+      "path": "model_cards/model_card.cart_abandonment.purchase.md",
+      "unit_id": "model_card.cart_abandonment.purchase",
       "version": 1
     },
     {
       "approval_status": "approved",
-      "content_hash": "e583c8f854c74d470256b1e815e9ea618746ac1e1d81bee8714a79d15eef659d",
+      "content_hash": "4e334de7bc362385e937ed18cbf34a826f25b46a3be1528c75a680c1b3b9ce98",
       "ecosystem": "energy",
       "kind": "model_card",
       "path": "model_cards/model_card.ccpp.output.md",
       "unit_id": "model_card.ccpp.output",
+      "version": 2
+    },
+    {
+      "approval_status": "approved",
+      "content_hash": "893576f478c90942e26052502ad0022e0c307517c5294ecf7d05420e00f40e21",
+      "ecosystem": "genomics",
+      "kind": "model_card",
+      "path": "model_cards/model_card.clingen_validity.validity.md",
+      "unit_id": "model_card.clingen_validity.validity",
       "version": 1
     },
     {
       "approval_status": "approved",
-      "content_hash": "08898d3acbf90a526b5bebef3e68291ac069d4b137dcadbbdd89248df03b4d25",
+      "content_hash": "a6f950984fb8221670079a45cf21d2b993973fd822d5a8a0ad17da45f6149c51",
+      "ecosystem": "energy",
+      "kind": "model_card",
+      "path": "model_cards/model_card.cross_border_spread.spread.md",
+      "unit_id": "model_card.cross_border_spread.spread",
+      "version": 1
+    },
+    {
+      "approval_status": "approved",
+      "content_hash": "0f86f01bf020e024a771b68ad82be7f955b71a3fb9005a5d32207e26c6939f8d",
+      "ecosystem": "genomics",
+      "kind": "model_card",
+      "path": "model_cards/model_card.depmap_essentiality.essential.md",
+      "unit_id": "model_card.depmap_essentiality.essential",
+      "version": 1
+    },
+    {
+      "approval_status": "approved",
+      "content_hash": "4cd51ab16c27aed6fad3c8d80414fabd12769cbdd9668dd464955b5c40e140ee",
+      "ecosystem": "genomics",
+      "kind": "model_card",
+      "path": "model_cards/model_card.dms_effect.damaging.md",
+      "unit_id": "model_card.dms_effect.damaging",
+      "version": 1
+    },
+    {
+      "approval_status": "approved",
+      "content_hash": "619b04d26a9fc2c92b4eaa477c7d1dd7d7f29ef46b7eee849cae45f9a06eb569",
+      "ecosystem": "genomics",
+      "kind": "model_card",
+      "path": "model_cards/model_card.gene_cancer_role.cancer_role.md",
+      "unit_id": "model_card.gene_cancer_role.cancer_role",
+      "version": 1
+    },
+    {
+      "approval_status": "approved",
+      "content_hash": "f837ed8cba2d8a927f2ab4c21b77b87a7975cd30fe7685a20cc2f144ccaacc3e",
+      "ecosystem": "genomics",
+      "kind": "model_card",
+      "path": "model_cards/model_card.gene_disease_progression.strengthened.md",
+      "unit_id": "model_card.gene_disease_progression.strengthened",
+      "version": 1
+    },
+    {
+      "approval_status": "approved",
+      "content_hash": "90bfa2380d6ede6fb5ddda2ac0db2bfd2d4d62e22615edeaf801077431d8427e",
+      "ecosystem": "genomics",
+      "kind": "model_card",
+      "path": "model_cards/model_card.gene_pharmacogene.pharmacogene.md",
+      "unit_id": "model_card.gene_pharmacogene.pharmacogene",
+      "version": 1
+    },
+    {
+      "approval_status": "approved",
+      "content_hash": "6d9b094d85c0c60a4ef89cba099896d85237b12306cfccd2f238c03357a693d4",
+      "ecosystem": "genomics",
+      "kind": "model_card",
+      "path": "model_cards/model_card.gtex_expression.expression.md",
+      "unit_id": "model_card.gtex_expression.expression",
+      "version": 1
+    },
+    {
+      "approval_status": "approved",
+      "content_hash": "67edc42763c74d8eeb834310b202076ef9ae1662c8a0c5f4c694e00aa57df4a7",
+      "ecosystem": "genomics",
+      "kind": "model_card",
+      "path": "model_cards/model_card.haploinsufficiency.haploinsufficient.md",
+      "unit_id": "model_card.haploinsufficiency.haploinsufficient",
+      "version": 1
+    },
+    {
+      "approval_status": "approved",
+      "content_hash": "94e7d427704299ca896167baa46202f8707a9e8ed285090fb940a78d7ede87f8",
       "ecosystem": "energy",
       "kind": "model_card",
       "path": "model_cards/model_card.honda_anomaly.anomaly.md",
       "unit_id": "model_card.honda_anomaly.anomaly",
-      "version": 1
+      "version": 2
     },
     {
       "approval_status": "approved",
-      "content_hash": "3f3c5ac7139f9c91bb6c9e99bd2b50790d99261e013dffd7c98484ae853f0bd5",
+      "content_hash": "c919a833b9b597da18778400fd706f2c099d8827a46a4e395cd9fc0c8729ab70",
       "ecosystem": "energy",
       "kind": "model_card",
       "path": "model_cards/model_card.honda_forecast.increment.md",
       "unit_id": "model_card.honda_forecast.increment",
-      "version": 1
+      "version": 2
     },
     {
       "approval_status": "approved",
-      "content_hash": "01c79c4d183e6e9c421c8fe733451d82c5d351352a72272dd939e31a6b2f39ce",
+      "content_hash": "8308312696acf5633a147e3044ba946a80f4c3c88ff84a110c27183fa15d53cb",
       "ecosystem": "commerce",
       "kind": "model_card",
       "path": "model_cards/model_card.lapse_ga4.return.md",
       "unit_id": "model_card.lapse_ga4.return",
-      "version": 1
+      "version": 2
     },
     {
       "approval_status": "approved",
-      "content_hash": "050e3fb183801f1cb89050d98f33d21206d2dd84999dad085d76dbfbb31b4d8f",
+      "content_hash": "944515ddaf41947071730a8e31d56cd95225c4706d457ff5d816f711c9fc9916",
       "ecosystem": "commerce",
       "kind": "model_card",
       "path": "model_cards/model_card.lapse_rees46.return.md",
       "unit_id": "model_card.lapse_rees46.return",
-      "version": 1
+      "version": 2
     },
     {
       "approval_status": "approved",
-      "content_hash": "dfd596e52055db22657b42b63eef869cb8ba5336c2be79152ab50e070c0ab237",
+      "content_hash": "7d6f9206b51d009aaa8a421ce52e9d4d70161144b37214485dfabe344c89cd27",
       "ecosystem": "energy",
       "kind": "model_card",
       "path": "model_cards/model_card.load.load.md",
       "unit_id": "model_card.load.load",
-      "version": 1
+      "version": 2
     },
     {
       "approval_status": "approved",
-      "content_hash": "a3490c3e3cc5533a7b8f4672f887d029872fdacd0a982de5d5ffa63b29adcdde",
+      "content_hash": "b398e6b4229752b903b85ffb272df0565a231bc236048c7d536d9db89f0e77e5",
       "ecosystem": "commerce",
       "kind": "model_card",
       "path": "model_cards/model_card.next_item_ga4.next_item.md",
       "unit_id": "model_card.next_item_ga4.next_item",
-      "version": 1
+      "version": 2
     },
     {
       "approval_status": "approved",
-      "content_hash": "4a0456f97dbff310a5e5ea3aceb02ec8cb3f486bf8a2d8850ad25d1c9ad334b5",
+      "content_hash": "6729782593487fa74e0ae79fad22dd097ab2c4744f312262afb7c7cc55fa1406",
       "ecosystem": "commerce",
       "kind": "model_card",
       "path": "model_cards/model_card.next_item_rees46.next_item.md",
       "unit_id": "model_card.next_item_rees46.next_item",
-      "version": 1
+      "version": 2
     },
     {
       "approval_status": "approved",
-      "content_hash": "eeb58678a5a18de0c0242058209eee2c3c717568e98cc57832a864fce151d6bf",
+      "content_hash": "838e8781f6aa3e1c9b77392420fe0fd1ef62a075e369e54ce894a66abfc8474d",
       "ecosystem": "energy",
       "kind": "model_card",
       "path": "model_cards/model_card.price_daily.price.md",
       "unit_id": "model_card.price_daily.price",
-      "version": 1
+      "version": 2
     },
     {
       "approval_status": "approved",
-      "content_hash": "7c658ad16a225613bf88fecee8ce3e0212051ce4cdb8b444f9f0b76a4b28caef",
+      "content_hash": "6712ba1ee7d901d798d4125f4ad8a4df2c5dfb22d4a72a9d19bc9692219ece4f",
       "ecosystem": "energy",
       "kind": "model_card",
       "path": "model_cards/model_card.price_quarter_hour.negative_price.md",
       "unit_id": "model_card.price_quarter_hour.negative_price",
-      "version": 1
+      "version": 2
     },
     {
       "approval_status": "approved",
-      "content_hash": "587a9894b346ed0e41d8197c6219b083932f7dcf1fb70ecf9adf3c3a3356776f",
+      "content_hash": "15c9bc119c6d0bac130cc15fdf7be93035d3cdfcaea7362beffb970ea80c81d0",
       "ecosystem": "energy",
       "kind": "model_card",
       "path": "model_cards/model_card.price_quarter_hour.price.md",
       "unit_id": "model_card.price_quarter_hour.price",
+      "version": 2
+    },
+    {
+      "approval_status": "approved",
+      "content_hash": "adc22d3249ac0cc19412a694652e5d277365d95f620a6c0d5b11fa1b937825c0",
+      "ecosystem": "energy",
+      "kind": "model_card",
+      "path": "model_cards/model_card.price_spike.spike.md",
+      "unit_id": "model_card.price_spike.spike",
       "version": 1
     },
     {
       "approval_status": "approved",
-      "content_hash": "58c2c396e2af0ea828c67cb9be6e01dc0b8da88f8823491e86ba07fc2710ce06",
+      "content_hash": "eba3ee65706860cde1b77c93cab560f537ea9b86505ec8ffbf5f9018d4289aa7",
+      "ecosystem": "energy",
+      "kind": "model_card",
+      "path": "model_cards/model_card.price_volatility.volatility.md",
+      "unit_id": "model_card.price_volatility.volatility",
+      "version": 1
+    },
+    {
+      "approval_status": "approved",
+      "content_hash": "f693600289f97d2b8e35f75558738677aee738675b328fd59fa78ca892f14152",
       "ecosystem": "energy",
       "kind": "model_card",
       "path": "model_cards/model_card.redispatch.any_event.md",
       "unit_id": "model_card.redispatch.any_event",
-      "version": 1
+      "version": 2
     },
     {
       "approval_status": "approved",
-      "content_hash": "cb60cd636a874ad530b77a23d31ab99d5c7c4f6126296a9f3acb7cf62ed0e200",
+      "content_hash": "5bebeb055192383b71e75298c5a5a6514a08f47c4a6fa169f3277db90ce1dd76",
       "ecosystem": "energy",
       "kind": "model_card",
       "path": "model_cards/model_card.redispatch.event_energy.md",
       "unit_id": "model_card.redispatch.event_energy",
+      "version": 2
+    },
+    {
+      "approval_status": "approved",
+      "content_hash": "9ec162c5e25fd8cb1f2ad7edb701e856dafa05ddb561e86aa7591514463c4930",
+      "ecosystem": "commerce",
+      "kind": "model_card",
+      "path": "model_cards/model_card.retail_demand_monthly.volume_change.md",
+      "unit_id": "model_card.retail_demand_monthly.volume_change",
       "version": 1
     },
     {
       "approval_status": "approved",
-      "content_hash": "7cc30e27f4eaba1d24706984af3c75d01378aebf8feb0e332fbb7b0576db7801",
+      "content_hash": "05fa7d922c0e2c62c06683bddd13d5583a52102d1a5fd25e682e39307e0d49ad",
       "ecosystem": "energy",
       "kind": "model_card",
       "path": "model_cards/model_card.rl_pumped_storage.policy.md",
       "unit_id": "model_card.rl_pumped_storage.policy",
-      "version": 1
+      "version": 2
     },
     {
       "approval_status": "approved",
-      "content_hash": "f282b386de643399aaf3e2eaf8c039d785d2371a44041a6d6774c72810e053fb",
+      "content_hash": "1402c8afe0c64123ad0c3245144840557063f0e35e481a16dc0680a5e53ee6f4",
       "ecosystem": "energy",
       "kind": "model_card",
       "path": "model_cards/model_card.rl_redispatch.policy.md",
       "unit_id": "model_card.rl_redispatch.policy",
-      "version": 1
+      "version": 2
     },
     {
       "approval_status": "approved",
-      "content_hash": "4755ac87d09960301b3a8f755972c5b549ed457c323614c239ffe76ef3163686",
+      "content_hash": "0e76cc37064152c431d0ce795e28a19c7bf1f5117f92135b45cbe37064c67791",
       "ecosystem": "commerce",
       "kind": "model_card",
       "path": "model_cards/model_card.rl_session_sequences.policy.md",
       "unit_id": "model_card.rl_session_sequences.policy",
-      "version": 1
+      "version": 2
     },
     {
       "approval_status": "approved",
-      "content_hash": "b1af3d596eefd356fd3f08151ab8abb29864d6210d7d9767acfca10f3fa35b4c",
+      "content_hash": "4b28bca766a43a063ac38e5803750ea24059604f550d33d2e7e807ddbbb8c7f4",
       "ecosystem": "commerce",
       "kind": "model_card",
       "path": "model_cards/model_card.session_purchase_ga4.purchase.md",
       "unit_id": "model_card.session_purchase_ga4.purchase",
-      "version": 1
+      "version": 2
     },
     {
       "approval_status": "approved",
-      "content_hash": "2320b8395b6d20b98c99803536b01fc12938d707f5715eca531881604907156d",
+      "content_hash": "a59c5343f95cc03cae2b10f2dd86783a01a5ca633cec411179b000b4783b07ea",
       "ecosystem": "commerce",
       "kind": "model_card",
       "path": "model_cards/model_card.session_purchase_rees46.purchase.md",
       "unit_id": "model_card.session_purchase_rees46.purchase",
+      "version": 2
+    },
+    {
+      "approval_status": "approved",
+      "content_hash": "a0e4535a67613ae007210119360eee0fb49c41b6d7f63efd95dd3ecd905fdbfb",
+      "ecosystem": "commerce",
+      "kind": "model_card",
+      "path": "model_cards/model_card.session_revenue.revenue.md",
+      "unit_id": "model_card.session_revenue.revenue",
       "version": 1
     },
     {
       "approval_status": "approved",
-      "content_hash": "5a720b4e58a2c9b9a15da8839ef9f75259868f078e6f7d532ddbb9fdb04d3c10",
+      "content_hash": "cb70a3bf136e1646ea49f7eb3de1e3db9be7c437499e39e5167c288c619b8e5d",
       "ecosystem": "energy",
       "kind": "model_card",
       "path": "model_cards/model_card.survival.unit_lifetime.md",
       "unit_id": "model_card.survival.unit_lifetime",
-      "version": 1
+      "version": 2
     },
     {
       "approval_status": "approved",
-      "content_hash": "bc5a6b95ef3cdc699bfa3898d82a511677bae1597d9a2dffea09cf7c7bca8e4e",
-      "ecosystem": "energy",
+      "content_hash": "e88e06ea8717d9a1d42fbb40a162d05d75494b199ae6f424887183fa90f467b1",
+      "ecosystem": "genomics",
       "kind": "model_card",
-      "path": "model_cards/model_card.weak_supervision.labels.md",
-      "unit_id": "model_card.weak_supervision.labels",
+      "path": "model_cards/model_card.trial_termination.terminated.md",
+      "unit_id": "model_card.trial_termination.terminated",
       "version": 1
     },
     {
       "approval_status": "approved",
-      "content_hash": "f71a0678edbcbdc72bb0029f5ca5fed418000fe6818a1e014ff181df3a0e64ac",
+      "content_hash": "711741620fe44e6f6d559ad7b0dd0f68150b1cd5f21152c6eb52a679d3e608ad",
+      "ecosystem": "genomics",
+      "kind": "model_card",
+      "path": "model_cards/model_card.variant_actionable_rare.actionable.md",
+      "unit_id": "model_card.variant_actionable_rare.actionable",
+      "version": 1
+    },
+    {
+      "approval_status": "approved",
+      "content_hash": "a267371897a14e42d4dc909df10fb5068d390e267162a65111e05d480111f37e",
+      "ecosystem": "genomics",
+      "kind": "model_card",
+      "path": "model_cards/model_card.variant_carrier_screening.carrier.md",
+      "unit_id": "model_card.variant_carrier_screening.carrier",
+      "version": 1
+    },
+    {
+      "approval_status": "approved",
+      "content_hash": "9d45d2217eed2a4f3941675384b16b09bafd46cc6d6fb9d8bba667ab574aac6e",
+      "ecosystem": "genomics",
+      "kind": "model_card",
+      "path": "model_cards/model_card.variant_high_impact.high_impact.md",
+      "unit_id": "model_card.variant_high_impact.high_impact",
+      "version": 1
+    },
+    {
+      "approval_status": "approved",
+      "content_hash": "c33f8690c6af32293079783734b2399da8d068bf967bd34f1fb1db4d3d720227",
       "ecosystem": "energy",
       "kind": "model_card",
       "path": "model_cards/model_card.weather_imputation.reconstruction.md",
       "unit_id": "model_card.weather_imputation.reconstruction",
-      "version": 1
+      "version": 2
     },
     {
       "approval_status": "approved",
-      "content_hash": "a1be059595c6f4f40856e0cb689a36b55cddf8e17583b05e2fbef4c9721fa1c2",
+      "content_hash": "805d1483b5342981e3c6e3ca2bf1d2628471426c397b00aa1ba2c2197e0e68fe",
       "ecosystem": "energy",
       "kind": "model_card",
       "path": "model_cards/model_card.zone_generation.generation.md",
       "unit_id": "model_card.zone_generation.generation",
-      "version": 1
+      "version": 2
     },
     {
       "approval_status": "approved",
-      "content_hash": "915e6243d8347f6daad854989e5c59c0679cf39d37e8ed3c9d9274f521ff8f95",
+      "content_hash": "4082f5f188ca83e325cfbe8acc5c03d72150ddd22af845825e789856c928583c",
       "ecosystem": "shared",
       "kind": "pipeline",
       "path": "pipeline/pipeline.batch_ingestion.md",
       "unit_id": "pipeline.batch_ingestion",
-      "version": 1
+      "version": 2
     },
     {
       "approval_status": "approved",
-      "content_hash": "8339f6c16a842d0a1603fb86c7d0611d57d18c440fd9f44b39f1eef29c1207da",
+      "content_hash": "95f5ad3a5e8178424958721a6b5e4f5aa0ca54c14d6c23f9cda289f071001fb1",
       "ecosystem": "shared",
       "kind": "pipeline",
       "path": "pipeline/pipeline.bronze_architecture.md",
       "unit_id": "pipeline.bronze_architecture",
-      "version": 1
+      "version": 2
     },
     {
       "approval_status": "approved",
-      "content_hash": "5e7c3d54dfe57e4ec5133bf9e5e189025cd81fd73203e1c4ddbe6a3dbd84fb9e",
+      "content_hash": "8de3ff37b05ca048e8ca855db57f010f2751b49f1aac3e50bb0d7e55a105034c",
       "ecosystem": "shared",
       "kind": "pipeline",
       "path": "pipeline/pipeline.execution_model.md",
       "unit_id": "pipeline.execution_model",
+      "version": 2
+    },
+    {
+      "approval_status": "approved",
+      "content_hash": "f16bf910ad75a8efd4294a09744e0bb7f327aa861f4a603bac2bca2e6fff2afa",
+      "ecosystem": "genomics",
+      "kind": "pipeline",
+      "path": "pipeline/pipeline.genomics_processing.md",
+      "unit_id": "pipeline.genomics_processing",
       "version": 1
     },
     {
       "approval_status": "approved",
-      "content_hash": "7b176cfdc7132462aa669ff2b9a82192954099ca4bcfcacea0149dc89e7e346f",
+      "content_hash": "30573f9614d6add97a21d8ec048cc00820bd6a3e8f8835addfa584ab2b992945",
       "ecosystem": "shared",
       "kind": "pipeline",
       "path": "pipeline/pipeline.idempotency.md",
       "unit_id": "pipeline.idempotency",
-      "version": 1
+      "version": 2
     },
     {
       "approval_status": "approved",
-      "content_hash": "9212d4811dd976bb2de56ef393c543a23a01aba3f255f08532f07a217f46e9c0",
+      "content_hash": "0d6050049792fef2dd80c31f1211365221b5d11f4d37f4afcf24016002530de5",
       "ecosystem": "shared",
       "kind": "pipeline",
       "path": "pipeline/pipeline.processing_layers.md",
       "unit_id": "pipeline.processing_layers",
-      "version": 1
+      "version": 2
     },
     {
       "approval_status": "approved",
@@ -779,12 +1076,12 @@
     },
     {
       "approval_status": "approved",
-      "content_hash": "ab81cae46804c12bffa3c639996ca6b2d83715d57022fe63c10cbf20942f30b9",
+      "content_hash": "816af841a25cfd320745065fb939ba94cc57031ee1868fc4c65ad138924798c0",
       "ecosystem": "energy",
       "kind": "rule",
       "path": "rules/rule.dwd.metadata_trailer_and_header_rows.md",
       "unit_id": "rule.dwd.metadata_trailer_and_header_rows",
-      "version": 1
+      "version": 2
     },
     {
       "approval_status": "approved",
@@ -842,12 +1139,12 @@
     },
     {
       "approval_status": "approved",
-      "content_hash": "25ac1d9792fb2f337dc58c81355adf2b623de152ea4f7fb582174b5e585725ce",
+      "content_hash": "7932d15d7d8210bb3a039880a48fc9eb6a1b61f36b537436c9eb737eecfda3e9",
       "ecosystem": "energy",
       "kind": "rule",
       "path": "rules/rule.dwd.station_set.md",
       "unit_id": "rule.dwd.station_set",
-      "version": 1
+      "version": 2
     },
     {
       "approval_status": "approved",
@@ -1409,13 +1706,13 @@
     }
   ],
   "units_by_kind": {
-    "approval_rule": 14,
+    "approval_rule": 13,
     "contract": 8,
-    "glossary": 4,
-    "governance": 8,
-    "metric": 8,
-    "model_card": 24,
-    "pipeline": 5,
+    "glossary": 5,
+    "governance": 9,
+    "metric": 15,
+    "model_card": 48,
+    "pipeline": 6,
     "rule": 76
   }
 }

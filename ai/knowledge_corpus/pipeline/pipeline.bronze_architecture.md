@@ -3,14 +3,14 @@ unit_id: pipeline.bronze_architecture
 kind: pipeline
 ecosystem: shared
 source: []
-version: 1
-last_updated: '2026-10-07'
+version: 2
+last_updated: '2026-12-07'
 approval:
   status: approved
   approver: nobody
-  approved_at: '2026-10-07'
-  approved_version: 1
-  approved_content_hash: 8339f6c16a842d0a1603fb86c7d0611d57d18c440fd9f44b39f1eef29c1207da
+  approved_at: '2026-12-07'
+  approved_version: 2
+  approved_content_hash: 95f5ad3a5e8178424958721a6b5e4f5aa0ca54c14d6c23f9cda289f071001fb1
 ---
 
 # Pipeline: Bronze architecture and logical datasets

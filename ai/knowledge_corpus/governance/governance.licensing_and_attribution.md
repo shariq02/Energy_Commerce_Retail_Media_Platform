@@ -3,14 +3,14 @@ unit_id: governance.licensing_and_attribution
 kind: governance
 ecosystem: shared
 source: []
-version: 1
-last_updated: '2026-10-07'
+version: 2
+last_updated: '2026-12-07'
 approval:
   status: approved
   approver: nobody
-  approved_at: '2026-10-07'
-  approved_version: 1
-  approved_content_hash: 6407f49518e76a8005e709c822eeb30a2639827e9aac08b74e190e32d37a75f4
+  approved_at: '2026-12-07'
+  approved_version: 2
+  approved_content_hash: 259540dfcafddb3380546a3ca1e2fb991d9b554382e48bcb62ed6873160173d0
 ---
 
 # Governance: licensing and attribution

@@ -3,20 +3,20 @@ unit_id: metric.site_energy_weather_context
 kind: metric
 ecosystem: energy
 source:
-- path: databricks/analytics/energy/semantic/01_metric_definitions.py
-  sha256: 09880d5b47524c7a8be5d3d18a54d97be03294f5695328d82d5f7ba57836df49
-version: 1
-last_updated: '2026-10-06'
+- path: src/schemas/mappings/analytics_rules.yml
+  sha256: 94ba45b1c43ec023d505f1862d9852d128677ddc1e60f9a07f0b19d0a14b070a
+version: 2
+last_updated: '2026-12-07'
 approval:
   status: approved
-  approver: mr.nobody
-  approved_at: '2026-10-07'
-  approved_version: 1
-  approved_content_hash: 4d486302486ed03d4b30987329878e5d7fffb640977cef1c584f039570c14704
+  approver: nobody
+  approved_at: '2026-12-07'
+  approved_version: 2
+  approved_content_hash: fb6efb7f646b430f0d961a6e85f54efaaa1811d7443c5daff0edda7b3aa12996
 ---
 
 # Metric: site_energy_weather_context
 
 **Definition:** Site daily energy paired with that site's own mean air temperature.
 
-**Grain:** location_key x local_date x subsystem x channel
+**Grain:** location_key x local_date x subsystem x channel x resolution_seconds

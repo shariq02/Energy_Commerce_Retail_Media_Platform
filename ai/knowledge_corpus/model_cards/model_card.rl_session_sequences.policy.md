@@ -4,15 +4,15 @@ kind: model_card
 ecosystem: commerce
 source:
 - path: src/model_cards/commerce/rl_session_sequences.policy.md
-  sha256: ece734a1b19ac290e289bfffc9840d3b0e6bdb76084697923b2b60cf63314b3b
-version: 1
-last_updated: '2026-10-27'
+  sha256: 20849692df8c6b42b4ea630529ecc74f15d9ba818cda7a6925a7a0d4a5443430
+version: 2
+last_updated: '2026-12-07'
 approval:
   status: approved
   approver: nobody
-  approved_at: '2026-10-27'
-  approved_version: 1
-  approved_content_hash: 4755ac87d09960301b3a8f755972c5b549ed457c323614c239ffe76ef3163686
+  approved_at: '2026-12-07'
+  approved_version: 2
+  approved_content_hash: 0e76cc37064152c431d0ce795e28a19c7bf1f5117f92135b45cbe37064c67791
 ---
 
 # Model card: rl_session_sequences.policy
@@ -25,7 +25,7 @@ _model `sequence_gru`, primary metric `action_agreement` (higher is better)_
 - recommended by the rules: `approved_with_conditions`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: R02, R09, R10
+- rules applied: R02, R09
 
 ## Purpose and task
 - paradigm: offline_rl; task type: policy
@@ -43,20 +43,20 @@ _model `sequence_gru`, primary metric `action_agreement` (higher is better)_
 - registration, versioning and serving are separate steps
 
 ## Primary metric
-- action_agreement: sequence_gru held-out 0.9439; sequence_gru validation 0.9445; most_frequent_event held-out 0.9433
-- skill_primary: sequence_gru held-out 0.0006054
-- skill_primary_ci_high: sequence_gru held-out 0.003587
-- skill_primary_ci_low: sequence_gru held-out -0.0005137
+- action_agreement: sequence_gru held-out 0.9439; sequence_gru validation 0.9446; most_frequent_event held-out 0.9433
+- skill_primary: sequence_gru held-out 0.0006604
+- skill_primary_ci_high: sequence_gru held-out 0.003618
+- skill_primary_ci_low: sequence_gru held-out -0.0004193
 
 ## Flags
-- skill interval includes zero: interval -0.0005137 to 0.003587
+- skill interval includes zero: interval -0.0004193 to 0.003618
 
 ## Conditions and known limits
-- skill interval -0.0005137 to 0.003587 includes zero
+- skill interval -0.0004193 to 0.003618 includes zero
 - offline evidence only; operational feasibility is not shown
 
 ## Disclosures
-- the held-out partition was read in at least 2 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
+- none
 
 ## Revalidation trigger
 - a new frozen dataset version, or error on newer data more than 20% above the validation error

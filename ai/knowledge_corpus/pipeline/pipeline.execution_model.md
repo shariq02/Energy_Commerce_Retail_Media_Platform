@@ -3,14 +3,14 @@ unit_id: pipeline.execution_model
 kind: pipeline
 ecosystem: shared
 source: []
-version: 1
-last_updated: '2026-10-07'
+version: 2
+last_updated: '2026-12-07'
 approval:
   status: approved
   approver: nobody
-  approved_at: '2026-10-07'
-  approved_version: 1
-  approved_content_hash: 5e7c3d54dfe57e4ec5133bf9e5e189025cd81fd73203e1c4ddbe6a3dbd84fb9e
+  approved_at: '2026-12-07'
+  approved_version: 2
+  approved_content_hash: 8de3ff37b05ca048e8ca855db57f010f2751b49f1aac3e50bb0d7e55a105034c
 ---
 
 # Pipeline: execution model

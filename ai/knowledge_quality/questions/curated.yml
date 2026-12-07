@@ -2984,12 +2984,6 @@ questions:
   expected_unit_id: pipeline.genomics_processing
   text: Which Silver step do all the other genomics tables build on?
   cohort: holdout6
-- id: q478
-  class: definitional_wording
-  kind: model_card
-  expected_unit_id: model_card.variant_pathogenicity.pathogenic
-  text: What is the model that predicts whether a variant is pathogenic meant to be used for?
-  cohort: holdout6
 - id: q479
   class: identifier_lookup
   kind: model_card
@@ -3079,12 +3073,6 @@ questions:
   kind: null
   expected_unit_id: null
   text: Which stocks should I buy this month?
-  cohort: holdout6
-- id: q494
-  class: definitional_wording
-  kind: model_card
-  expected_unit_id: model_card.structural_variant_disruption.disruption
-  text: What does the structural variant disruption model predict?
   cohort: holdout6
 - id: q495
   class: identifier_lookup

@@ -4,7 +4,7 @@ kind: contract
 ecosystem: energy
 source:
 - path: src/schemas/contracts/smard.yml
-  sha256: 3a017f241e155f2beda0fdc12e732adf9711b612c68bebb88e2fda19030e4b70
+  sha256: 16ab9e90e5cc1480c3fd00cb7c4028ebf1a1cec40853586071498718f9219ea4
 version: 1
 last_updated: '2026-10-06'
 approval:

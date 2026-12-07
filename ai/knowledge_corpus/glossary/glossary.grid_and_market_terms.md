@@ -3,14 +3,14 @@ unit_id: glossary.grid_and_market_terms
 kind: glossary
 ecosystem: energy
 source: []
-version: 1
-last_updated: '2026-10-07'
+version: 2
+last_updated: '2026-12-07'
 approval:
   status: approved
   approver: nobody
-  approved_at: '2026-10-07'
-  approved_version: 1
-  approved_content_hash: 6f8d5c35490c5a5d08a68f04d641b2ae223efcee337012f0044eedb419dac5d7
+  approved_at: '2026-12-07'
+  approved_version: 2
+  approved_content_hash: 2453402a0755df4846bc49032b9ed4476972d61d30a052d943e3afe34bc1866a
 ---
 
 # Glossary: grid control areas and market zones

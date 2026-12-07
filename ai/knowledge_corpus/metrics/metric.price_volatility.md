@@ -3,20 +3,20 @@ unit_id: metric.price_volatility
 kind: metric
 ecosystem: energy
 source:
-- path: databricks/analytics/energy/semantic/01_metric_definitions.py
-  sha256: 09880d5b47524c7a8be5d3d18a54d97be03294f5695328d82d5f7ba57836df49
-version: 1
-last_updated: '2026-10-06'
+- path: src/schemas/mappings/analytics_rules.yml
+  sha256: a1a5fa1661f55e806e3a2c07612031f187ff9a80f3deed06756213f3f94387fc
+version: 2
+last_updated: '2026-12-07'
 approval:
   status: approved
-  approver: mr.nobody
-  approved_at: '2026-10-07'
-  approved_version: 1
-  approved_content_hash: 0466f32f6cdfa2a6eae582359796bd15ca2966104d58593861c2ec953a15cd2f
+  approver: nobody
+  approved_at: '2026-12-07'
+  approved_version: 2
+  approved_content_hash: d657cbfd13398e3177842e32e6a10631399314833ba72908a27b82599d4ae530
 ---
 
 # Metric: price_volatility
 
 **Definition:** Within-day dispersion of the day-ahead price.
 
-**Grain:** market_area_code x local_date
+**Grain:** market_area_code x local_date x interval_seconds

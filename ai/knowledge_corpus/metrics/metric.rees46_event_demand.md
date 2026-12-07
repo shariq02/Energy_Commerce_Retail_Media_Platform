@@ -3,20 +3,20 @@ unit_id: metric.rees46_event_demand
 kind: metric
 ecosystem: commerce
 source:
-- path: databricks/analytics/commerce/semantic/01_metric_definitions.py
-  sha256: 9c06a9603f64e132ac09691a5d4cba829b9f97f3dfbb8c86c47649ce8637d7d8
-version: 1
-last_updated: '2026-10-06'
+- path: src/schemas/mappings/analytics_rules.yml
+  sha256: 75506dee801641049c7840507e09218e712c23bc616946d308123fbe6fc201c2
+version: 2
+last_updated: '2026-12-07'
 approval:
   status: approved
-  approver: mr.nobody
-  approved_at: '2026-10-07'
-  approved_version: 1
-  approved_content_hash: d34e4a21a699c9bad42aa2188b03acd25e093adc1b24cfe6aff10210b17f57d4
+  approver: nobody
+  approved_at: '2026-12-07'
+  approved_version: 2
+  approved_content_hash: 7edb5636d5c7a18acb41dad1915a19a53c071f77541d1afa668e81f492631dbb
 ---
 
 # Metric: rees46_event_demand
 
-**Definition:** Daily REES46 event volume, by top-level category and event type. No currency -- relative measure only.
+**Definition:** Daily REES46 event volume, by category. No currency -- relative measure only.
 
-**Grain:** local_date x category_l1 x event_type
+**Grain:** category_l1 x category_l2 x local_date

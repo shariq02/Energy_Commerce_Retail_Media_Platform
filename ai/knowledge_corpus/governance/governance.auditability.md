@@ -3,14 +3,14 @@ unit_id: governance.auditability
 kind: governance
 ecosystem: shared
 source: []
-version: 1
-last_updated: '2026-10-07'
+version: 2
+last_updated: '2026-12-07'
 approval:
   status: approved
   approver: nobody
-  approved_at: '2026-10-07'
-  approved_version: 1
-  approved_content_hash: adc5bf9b8d0ec2cf10cc7b5a23352bde88d418442c98a4afbe00a4d33783cca5
+  approved_at: '2026-12-07'
+  approved_version: 2
+  approved_content_hash: 45299415debefcd86287d67328f8a0522de2befe88d3cc7be2c91ca27993f387
 ---
 
 # Governance: auditability

@@ -4,20 +4,20 @@ kind: model_card
 ecosystem: energy
 source:
 - path: src/model_cards/energy/capacity_additions.additions.md
-  sha256: c403de65c5d3aba0d85d52975a8414b2ae1433005426445729ceae6f4b3ad70c
-version: 1
-last_updated: '2026-10-27'
+  sha256: 9deb32ae8127b85652135d8166d615556078521f7d68fa81a6c589cd76379fea
+version: 2
+last_updated: '2026-12-07'
 approval:
   status: approved
   approver: nobody
-  approved_at: '2026-10-27'
-  approved_version: 1
-  approved_content_hash: ae75199a4cf4ae4427161706f55954835f45c68cad9cfa444f7dda2623220839
+  approved_at: '2026-12-07'
+  approved_version: 2
+  approved_content_hash: b4ca6165432356ad1f3b5b57519cb704349a1721916ac42e0282da8ae05983ee
 ---
 
 # Model card: capacity_additions.additions
 
-_model `tabpfn_25_in_context`, primary metric `mae` (lower is better)_
+_model `poisson_gbt_lightgbm`, primary metric `mae` (lower is better)_
 
 ## Decision
 - decision: `approved_with_conditions`
@@ -25,7 +25,7 @@ _model `tabpfn_25_in_context`, primary metric `mae` (lower is better)_
 - recommended by the rules: `approved_with_conditions`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: R04, R10, R13
+- rules applied: R02
 
 ## Purpose and task
 - paradigm: supervised; task type: regression_count
@@ -42,25 +42,22 @@ _model `tabpfn_25_in_context`, primary metric `mae` (lower is better)_
 - registration, versioning and serving are separate steps
 
 ## Primary metric
-- mae: tabpfn_25_in_context held-out 31.64; tabpfn_25_in_context validation 14.1; seasonal_mean held-out 36.13
-- skill_primary: tabpfn_25_in_context held-out 0.1243
-- skill_primary_ci_high: tabpfn_25_in_context held-out 0.1953
-- skill_primary_ci_low: tabpfn_25_in_context held-out 0.0513
+- mae: poisson_gbt_lightgbm held-out 172.7; poisson_gbt_lightgbm validation 152.2; seasonal_mean held-out 173.8
+- skill_primary: poisson_gbt_lightgbm held-out 0.006175
+- skill_primary_ci_high: poisson_gbt_lightgbm held-out 0.02099
+- skill_primary_ci_low: poisson_gbt_lightgbm held-out -0.01055
 
 ## Flags
-- validation-to-test degradation above the threshold: primary metric +124.5% worse than on validation
-- stored model does not reproduce its validation result: relative gap 0.00031
+- skill interval includes zero: interval -0.01055 to 0.02099
 
 ## Conditions and known limits
-- primary metric +124.5% worse than on validation; revalidate on newer data before relying on it
-- contamination flag unresolved: the pretraining data of the model was not shown to be free of the evaluated data; revision 6c45f3a6d0d0; pretraining data per register: synthetic tables from the TabPFN prior; read the model card; task data names found: none
+- skill interval -0.01055 to 0.02099 includes zero
 
 ## Disclosures
-- the held-out partition was read in at least 5 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
-- foundation model Prior-Labs/tabpfn_2_5 at revision 6c45f3a6d0d0, licence tabpfn-2.5-non-commercial, ran in context
+- none
 
 ## Revalidation trigger
 - a new frozen dataset version, or error on newer data more than 20% above the validation error
 
 ## Baseline fallback
-- `seasonal_mean`: validation 20.47, held-out 36.13 on `mae`
+- `seasonal_mean`: validation 152, held-out 173.8 on `mae`

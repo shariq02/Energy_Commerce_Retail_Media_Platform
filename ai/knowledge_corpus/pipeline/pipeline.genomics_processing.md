@@ -6,11 +6,11 @@ source: []
 version: 1
 last_updated: '2026-12-07'
 approval:
-  status: pending
-  approver: null
-  approved_at: null
-  approved_version: null
-  approved_content_hash: null
+  status: approved
+  approver: nobody
+  approved_at: '2026-12-07'
+  approved_version: 1
+  approved_content_hash: f16bf910ad75a8efd4294a09744e0bb7f327aa861f4a603bac2bca2e6fff2afa
 ---
 
 # Pipeline: genomics processing

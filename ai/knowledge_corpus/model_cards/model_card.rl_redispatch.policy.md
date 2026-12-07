@@ -4,20 +4,20 @@ kind: model_card
 ecosystem: energy
 source:
 - path: src/model_cards/energy/rl_redispatch.policy.md
-  sha256: 09e1df5eff3d53a57e2a9b77d2ff7972dbca4b5fb8d2451f8ff8289f50f6bf3e
-version: 1
-last_updated: '2026-10-27'
+  sha256: de89e7a403cd83888e66010919d151b90b6e286002f5b4658c684d940c5c470e
+version: 2
+last_updated: '2026-12-07'
 approval:
   status: approved
   approver: nobody
-  approved_at: '2026-10-27'
-  approved_version: 1
-  approved_content_hash: f282b386de643399aaf3e2eaf8c039d785d2371a44041a6d6774c72810e053fb
+  approved_at: '2026-12-07'
+  approved_version: 2
+  approved_content_hash: 1402c8afe0c64123ad0c3245144840557063f0e35e481a16dc0680a5e53ee6f4
 ---
 
 # Model card: rl_redispatch.policy
 
-_model `reward_weighted_gbt_sklearn`, primary metric `action_agreement` (higher is better)_
+_model `reward_weighted_gbt_lightgbm`, primary metric `action_agreement` (higher is better)_
 
 ## Decision
 - decision: `approved_with_conditions`
@@ -25,7 +25,7 @@ _model `reward_weighted_gbt_sklearn`, primary metric `action_agreement` (higher 
 - recommended by the rules: `approved_with_conditions`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: R09, R10
+- rules applied: R09
 
 ## Purpose and task
 - paradigm: offline_rl; task type: policy
@@ -43,10 +43,10 @@ _model `reward_weighted_gbt_sklearn`, primary metric `action_agreement` (higher 
 - registration, versioning and serving are separate steps
 
 ## Primary metric
-- action_agreement: reward_weighted_gbt_sklearn held-out 0.6285; reward_weighted_gbt_sklearn validation 0.6962; majority_action held-out 0.5428
-- skill_primary: reward_weighted_gbt_sklearn held-out 0.08572
-- skill_primary_ci_high: reward_weighted_gbt_sklearn held-out 0.105
-- skill_primary_ci_low: reward_weighted_gbt_sklearn held-out 0.06498
+- action_agreement: reward_weighted_gbt_lightgbm held-out 0.6282; reward_weighted_gbt_lightgbm validation 0.6941; majority_action held-out 0.5428
+- skill_primary: reward_weighted_gbt_lightgbm held-out 0.08542
+- skill_primary_ci_high: reward_weighted_gbt_lightgbm held-out 0.1092
+- skill_primary_ci_low: reward_weighted_gbt_lightgbm held-out 0.06467
 
 ## Flags
 - none
@@ -55,7 +55,7 @@ _model `reward_weighted_gbt_sklearn`, primary metric `action_agreement` (higher 
 - offline evidence only; operational feasibility is not shown
 
 ## Disclosures
-- the held-out partition was read in at least 2 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
+- none
 
 ## Revalidation trigger
 - a new frozen dataset version, or error on newer data more than 20% above the validation error

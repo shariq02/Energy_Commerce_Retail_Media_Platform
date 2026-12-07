@@ -1114,9 +1114,8 @@ def step_accept(args) -> int:
     embedders = tuple(run["config"].get("embedders", []))
     if embedders:
         corpus = ix.read_corpus(corpus_id, args.corpus_dir, args.model_dir)
-        client = ix.open_client(ai_dir)
         for slug in embedders:
-            problems += ix.verify(corpus, ix.PROFILES[slug], ai_dir, client)
+            problems += ix.verify(corpus, ix.PROFILES[slug], ai_dir)
     event = ix.designated_event(ai_dir, corpus_id)
     previous = base_run = None
     baselines = ()
