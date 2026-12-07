@@ -1,5 +1,5 @@
 corpus: curated
-version: 7
+version: 8
 questions:
 - id: q001
   class: definitional_wording
@@ -1117,17 +1117,6 @@ questions:
     approved_at: '2026-10-27'
     approved_hash: 68b8fe07273615344bd0716b754be10d88c8b2b3c7d120e19f0aa869c8cce806
   cohort: extension
-- id: q111
-  class: definitional_wording
-  kind: model_card
-  expected_unit_id: model_card.weak_supervision.labels
-  text: Which model card covers labels made by weak supervision?
-  approval:
-    status: approved
-    approver: nobody
-    approved_at: '2026-10-27'
-    approved_hash: 4b9f605e1c006fc4fb3f13a11ae8e4e8bad5315e4e7d26709221d51ca8a98d24
-  cohort: extension
 - id: q112
   class: definitional_wording
   kind: model_card
@@ -1358,30 +1347,6 @@ questions:
     approver: nobody
     approved_at: '2026-10-27'
     approved_hash: 4b118d33b65e9b57880fa21582e20428f09d223bd10d26a376febe4e6dfc7f93
-  cohort: extension
-- id: q133
-  class: definitional_wording
-  kind: approval_rule
-  expected_unit_id: approval_rule.r13
-  text: What is noted when the pretraining data of a foundation model is not shown to be free of the evaluated
-    data?
-  approval:
-    status: approved
-    approver: nobody
-    approved_at: '2026-10-27'
-    approved_hash: f4b6115862116233a4550d897151f8f7f9674bfe9e8a62a903cd7893e66afc25
-  cohort: extension
-- id: q134
-  class: identifier_lookup
-  kind: approval_rule
-  expected_unit_id: approval_rule.r14
-  text: Which approval rule blocks a foundation model without a repository, a revision or a licence on
-    record?
-  approval:
-    status: approved
-    approver: nobody
-    approved_at: '2026-10-27'
-    approved_hash: 6f03fee43a1b80aa8ed9140769b4be36bf260357635a24331b7ea72d32e2f071
   cohort: extension
 - id: q135
   class: definitional_wording
@@ -2623,17 +2588,6 @@ questions:
     approved_at: '2026-10-27'
     approved_hash: 2f942e2210ec9a4c6910414e625574d4d8397342641914ae7ac4104ba205134f
   cohort: holdout4
-- id: q381
-  class: definitional_wording
-  kind: model_card
-  expected_unit_id: model_card.weak_supervision.labels
-  text: Which model card combines labelling functions into one label and is limited to diagnostic use?
-  approval:
-    status: approved
-    approver: nobody
-    approved_at: '2026-10-27'
-    approved_hash: ce1a1e7de77e2d4947aec99b511370b91d7a405178d24a8459bbef97c6519a5c
-  cohort: holdout4
 - id: q382
   class: negative
   kind: null
@@ -3012,4 +2966,172 @@ questions:
     approved_at: '2026-10-27'
     approved_hash: fc38ed02188dfc579d9a2cb7a01c6d2b037b351329396c12414a3a43a0325676
   cohort: holdout5
-holdout_cohort: holdout5
+- id: q475
+  class: glossary_term
+  kind: glossary
+  expected_unit_id: glossary.genomics_terms
+  text: What does it mean when a variant is classified as benign?
+  cohort: holdout6
+- id: q476
+  class: definitional_wording
+  kind: governance
+  expected_unit_id: governance.genomics_licensing
+  text: Is it allowed to send genomics records to a hosted language model?
+  cohort: holdout6
+- id: q477
+  class: definitional_wording
+  kind: pipeline
+  expected_unit_id: pipeline.genomics_processing
+  text: Which Silver step do all the other genomics tables build on?
+  cohort: holdout6
+- id: q479
+  class: identifier_lookup
+  kind: model_card
+  expected_unit_id: model_card.gene_pharmacogene.pharmacogene
+  text: Show the model card of gene_pharmacogene.pharmacogene.
+  cohort: holdout6
+- id: q480
+  class: negative
+  kind: null
+  expected_unit_id: null
+  text: How do I bake a sourdough bread?
+  cohort: holdout6
+- id: q481
+  class: definitional_wording
+  kind: metric
+  expected_unit_id: metric.renewable_share
+  text: How is the part of generation that comes from renewable sources measured per day?
+  cohort: holdout6
+- id: q482
+  class: identifier_lookup
+  kind: metric
+  expected_unit_id: metric.forecast_mean_absolute_error
+  text: Define forecast_mean_absolute_error.
+  cohort: holdout6
+- id: q483
+  class: definitional_wording
+  kind: metric
+  expected_unit_id: metric.grid_intervention_energy
+  text: Which measure sums the energy of redispatch actions for each instructing operator?
+  cohort: holdout6
+- id: q484
+  class: negative
+  kind: null
+  expected_unit_id: null
+  text: Who won the football world cup in 1998?
+  cohort: holdout6
+- id: q485
+  class: definitional_wording
+  kind: metric
+  expected_unit_id: metric.negative_price_intervals
+  text: Where is the number of price windows below zero per day defined?
+  cohort: holdout6
+- id: q486
+  class: definitional_wording
+  kind: metric
+  expected_unit_id: metric.national_mean_air_temperature
+  text: Which metric averages the daily temperature over all weather stations?
+  cohort: holdout6
+- id: q487
+  class: glossary_term
+  kind: glossary
+  expected_unit_id: glossary.genomics_terms
+  text: What is meant by the constraint of a gene?
+  cohort: holdout6
+- id: q488
+  class: definitional_wording
+  kind: governance
+  expected_unit_id: governance.data_contracts
+  text: Which ecosystem values may a record carry at the Silver boundary?
+  cohort: holdout6
+- id: q489
+  class: cross_reference
+  kind: pipeline
+  expected_unit_id: pipeline.genomics_processing
+  text: How is a gene connected to a Wikipedia article of the same name?
+  cohort: holdout6
+- id: q490
+  class: negative
+  kind: null
+  expected_unit_id: null
+  text: What is the best phone plan for travelling in Japan?
+  cohort: holdout6
+- id: q491
+  class: definitional_wording
+  kind: pipeline
+  expected_unit_id: pipeline.bronze_architecture
+  text: Which schema holds the raw genomics tables after loading?
+  cohort: holdout6
+- id: q492
+  class: definitional_wording
+  kind: pipeline
+  expected_unit_id: pipeline.processing_layers
+  text: Does the Gold layer use views?
+  cohort: holdout6
+- id: q493
+  class: negative
+  kind: null
+  expected_unit_id: null
+  text: Which stocks should I buy this month?
+  cohort: holdout6
+- id: q495
+  class: identifier_lookup
+  kind: model_card
+  expected_unit_id: model_card.price_quarter_hour.negative_price
+  text: Show the model card for price_quarter_hour.negative_price.
+  cohort: holdout6
+- id: q496
+  class: identifier_lookup
+  kind: model_card
+  expected_unit_id: model_card.survival.unit_lifetime
+  text: What are the known limits in the model card survival.unit_lifetime?
+  cohort: holdout6
+- id: q497
+  class: glossary_term
+  kind: glossary
+  expected_unit_id: glossary.energy_carriers_and_status_terms
+  text: Which carrier key does the source value photovoltaic map to?
+  cohort: holdout6
+- id: q498
+  class: negative
+  kind: null
+  expected_unit_id: null
+  text: How do I renew my passport?
+  cohort: holdout6
+- id: q499
+  class: definitional_wording
+  kind: pipeline
+  expected_unit_id: pipeline.batch_ingestion
+  text: How are the source files downloaded and staged?
+  cohort: holdout6
+- id: q500
+  class: negative
+  kind: null
+  expected_unit_id: null
+  text: What is the boiling point of tungsten?
+  cohort: holdout6
+- id: q501
+  class: definitional_wording
+  kind: pipeline
+  expected_unit_id: pipeline.genomics_processing
+  text: Which genomics results are computed in the analytics layer without a new score?
+  cohort: holdout6
+- id: q502
+  class: glossary_term
+  kind: glossary
+  expected_unit_id: glossary.genomics_terms
+  text: What does pharmacogenomics study?
+  cohort: holdout6
+- id: q503
+  class: definitional_wording
+  kind: governance
+  expected_unit_id: governance.data_quality_gates
+  text: What happens when a quality check fails in the Gold layer?
+  cohort: holdout6
+- id: q504
+  class: definitional_wording
+  kind: model_card
+  expected_unit_id: model_card.gene_cancer_role.cancer_role
+  text: When must the model that assigns a cancer role to a gene be checked again?
+  cohort: holdout6
+holdout_cohort: holdout6

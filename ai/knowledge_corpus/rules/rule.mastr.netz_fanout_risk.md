@@ -4,7 +4,7 @@ kind: rule
 ecosystem: energy
 source:
 - path: src/schemas/contracts/mastr.yml
-  sha256: 60dff1d9abb3b0ae79ad2e2a324f473be5f04f9e659133fcf28dcadccdfc55fc
+  sha256: 7915e7d082f08f934c209ddc600fee27251fb900b647d5ab1017ada013f8d04c
 version: 1
 last_updated: '2026-10-06'
 approval:

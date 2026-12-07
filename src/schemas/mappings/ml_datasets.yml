@@ -1,6 +1,6 @@
 # ML datasets -- split calendars, cutoffs, dataset families and the declaration of
 # every dataset (grain, contract, split rule, fit parameters, label-derived columns).
-# Read by databricks/ml/_ml_common.py; one file for energy, commerce and genomics.
+# Read by databricks/ml/_ml_lib.py; one file for energy, commerce and genomics.
 version: s1
 
 calendars:
@@ -181,7 +181,7 @@ families:
   frequency: {ecosystem: genomics}
   tumor: {ecosystem: genomics}
 
-# Split rules (functions in _ml_common.partition_frame):
+# Split rules (functions in _ml_lib.partition_frame):
 #   calendar               train/validation/test by date, rolling folds; optional group_col
 #   calendar_per_series    calendar by series family
 #   hash_unit_stratified   hash of unit_id inside strata, grouped folds, calendar diagnostic
@@ -195,7 +195,7 @@ families:
 #                          is the validation partition, the source gives none
 #
 # Optional spec key max_rows: a dataset with more rows keeps about that many, chosen by a
-# stable hash of its grain (_ml_fit.cap_rows), before the partition is made.
+# stable hash of its grain (_ml_lib.cap_rows), before the partition is made.
 datasets:
   # ---------------------------------------------------------------- energy
   price_daily:
@@ -286,7 +286,6 @@ datasets:
         - covered_weight_share
       overrides:
         carrier: [key, null, null]
-        trend_years: [feature, calendar, null]
     split: {rule: calendar, rule_id: "calendar:energy_daily", calendar: energy_daily, date_col: local_date}
     fit: {group_cols: [market_area_code, carrier], fold_mode: rolling, calendar_key: energy_daily, date_col: local_date, impute: true}
     diagnostics:
@@ -772,6 +771,8 @@ datasets:
       - is_pathogenic
       - is_benign
       - is_vus
+      - is_highly_conserved_region
+      - drug_response_priority_score
     split: {rule: hash_group, rule_id: "hash:gene_key", group_cols: [gene_key]}
     fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
   variant_carrier_screening:
@@ -807,6 +808,7 @@ datasets:
       - is_benign
       - is_vus
       - clinical_significance_label
+      - clinical_significance_frequency_score
     split: {rule: hash_group, rule_id: "hash:gene_key", group_cols: [gene_key]}
     fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
   variant_actionable_rare:
@@ -842,6 +844,12 @@ datasets:
       - frequency_tier
       - frequency_band
       - rarity_score
+      - clinical_impact_priority
+      - cancer_variant_priority
+      - drug_response_impact
+      - polygenic_risk_contribution
+      - drug_response_significance_points
+      - clinical_significance_label__matched_text
     split: {rule: hash_group, rule_id: "hash:gene_key", group_cols: [gene_key]}
     fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
   gene_pharmacogene:
@@ -867,6 +875,8 @@ datasets:
       - has_pharmgkb_annotation
       - drug_target_category
       - drug_metabolism_context
+      - enhanced_druggability_score
+      - gene_average_druggability
     split: {rule: hash_group, rule_id: "hash:gene_key", group_cols: [gene_key]}
     fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
   gene_cancer_role:
@@ -902,7 +912,7 @@ datasets:
     # the label is a pharmacogene or an OMIM gene among the genes the variant overlaps
     label_derived_like: [pharmacogenes, omim_genes]
     provenance_tier: rule_derived
-    notes: the variant rows of structural_variant_profile (the gene overlap rows are left out); the label is derived from the gene overlap columns
+    notes: the variant rows of structural_variant_profile (the gene overlap rows are left out); the label is derived from the gene overlap columns; the disease-link counts of the same genes stay features although they follow the label closely (the label is a pharmacogene or OMIM overlap, not a disease count)
     group_col: variant_key
     label_derived:
       - has_critical_gene_disruption
@@ -1169,7 +1179,7 @@ datasets:
     dependency_group: 1
     target_name: target_is_essential
     max_rows: 1000000
-    label_derived: [gene_effect]
+    label_derived: [gene_effect, dependent_cell_line_share]
     label_derived_like: [dependency, essential, gene_effect, crispr]
     provenance_tier: sourced
     notes: gene effect below -0.5; the gene columns that come from the same screen are label-derived
@@ -1366,11 +1376,11 @@ datasets:
     family: market_daily
     grain: [market_area_code, local_date]
     time_col: local_date
-    capability: day-ahead price above the 95th percentile of the train days
+    capability: day-ahead price above 1.5 times the median of the 90 days before it
     dependency_group: 1
     target_name: target_is_price_spike
     provenance_tier: constructed
-    notes: the threshold is the 95th percentile of the train-partition days, fixed before the target is made
+    notes: the baseline of a day is the median of the 90 days before it, so a spike is a short jump against recent prices and not against the price level of the last year; the first 90 days of an area have no target
     contract:
       overrides:
         interval_seconds: [flag, null, null]

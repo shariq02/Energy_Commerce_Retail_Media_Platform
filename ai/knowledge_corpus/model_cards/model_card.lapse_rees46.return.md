@@ -4,15 +4,15 @@ kind: model_card
 ecosystem: commerce
 source:
 - path: src/model_cards/commerce/lapse_rees46.return.md
-  sha256: ef215bdc988761c599652afd901ecb6ac0436b55d6de68a7bca2da18532962c3
-version: 1
-last_updated: '2026-10-27'
+  sha256: 9b4e7837ea13ea7f03b95d343000d48157a3c8d6bc6b45362f806c7b7e1cc233
+version: 2
+last_updated: '2026-12-07'
 approval:
   status: approved
   approver: nobody
-  approved_at: '2026-10-27'
-  approved_version: 1
-  approved_content_hash: 050e3fb183801f1cb89050d98f33d21206d2dd84999dad085d76dbfbb31b4d8f
+  approved_at: '2026-12-07'
+  approved_version: 2
+  approved_content_hash: 944515ddaf41947071730a8e31d56cd95225c4706d457ff5d816f711c9fc9916
 ---
 
 # Model card: lapse_rees46.return
@@ -25,7 +25,7 @@ _model `gbt_lightgbm`, primary metric `pr_auc` (higher is better)_
 - recommended by the rules: `approved`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: R10
+- rules applied: none
 
 ## Purpose and task
 - paradigm: supervised; task type: classification
@@ -44,8 +44,8 @@ _model `gbt_lightgbm`, primary metric `pr_auc` (higher is better)_
 ## Primary metric
 - pr_auc: gbt_lightgbm held-out 0.7321; gbt_lightgbm validation 0.7318; base_rate held-out 0.463
 - skill_primary: gbt_lightgbm held-out 0.2692
-- skill_primary_ci_high: gbt_lightgbm held-out 0.2717
-- skill_primary_ci_low: gbt_lightgbm held-out 0.2642
+- skill_primary_ci_high: gbt_lightgbm held-out 0.2718
+- skill_primary_ci_low: gbt_lightgbm held-out 0.2647
 
 ## Flags
 - none
@@ -54,7 +54,7 @@ _model `gbt_lightgbm`, primary metric `pr_auc` (higher is better)_
 - none
 
 ## Disclosures
-- the held-out partition was read in at least 3 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
+- none
 
 ## Revalidation trigger
 - a new frozen dataset version, or error on newer data more than 20% above the validation error

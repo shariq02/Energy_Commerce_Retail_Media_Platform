@@ -2,9 +2,7 @@
 unit_id: glossary.units_and_conventions
 kind: glossary
 ecosystem: energy
-source:
-- name: localisation_record
-  sha256: 2f0d4f9a5a5abb5cafce8f44b7780ff525e3bc33125b76c3d801c71cbd85510b
+source: []
 version: 1
 last_updated: '2026-10-07'
 approval:

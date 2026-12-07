@@ -2,22 +2,20 @@
 unit_id: governance.licensing_and_attribution
 kind: governance
 ecosystem: shared
-source:
-- name: governance_design
-  sha256: 2f497a6ac4c484727a3627f66ea5338a6d25a76209714a248548e2e10219b786
-version: 1
-last_updated: '2026-10-07'
+source: []
+version: 2
+last_updated: '2026-12-07'
 approval:
   status: approved
   approver: nobody
-  approved_at: '2026-10-07'
-  approved_version: 1
-  approved_content_hash: 6407f49518e76a8005e709c822eeb30a2639827e9aac08b74e190e32d37a75f4
+  approved_at: '2026-12-07'
+  approved_version: 2
+  approved_content_hash: 259540dfcafddb3380546a3ca1e2fb991d9b554382e48bcb62ed6873160173d0
 ---
 
 # Governance: licensing and attribution
 
-Every source is used within its own licence terms. The licence and any attribution, share-alike or non-commercial condition is verified for each dataset before staging and is recorded in the data contract. A source whose licence cannot be confirmed as compatible with the non-commercial portfolio framing is not staged.
+Every source is used within its own licence terms. The licence and any attribution, share-alike or non-commercial condition is verified for each dataset before staging. A source with a data contract records it there. A source whose licence cannot be confirmed as compatible with the non-commercial portfolio framing is not staged.
 
 Most German official sources use open-data terms such as DL-DE-BY or CC BY. They require source attribution. The attribution requirements also apply to any public, sanitised version of the documentation.
 

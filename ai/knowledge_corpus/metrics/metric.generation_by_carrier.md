@@ -3,8 +3,8 @@ unit_id: metric.generation_by_carrier
 kind: metric
 ecosystem: energy
 source:
-- path: databricks/analytics/energy/semantic/01_metric_definitions.py
-  sha256: 09880d5b47524c7a8be5d3d18a54d97be03294f5695328d82d5f7ba57836df49
+- path: src/schemas/mappings/analytics_rules.yml
+  sha256: b6ee68769c5ac0e5852816b36052198e475cbd31b4c002cf10630b2012b72872
 version: 1
 last_updated: '2026-10-06'
 approval:

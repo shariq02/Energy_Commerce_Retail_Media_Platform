@@ -4,20 +4,20 @@ kind: model_card
 ecosystem: energy
 source:
 - path: src/model_cards/energy/redispatch.event_energy.md
-  sha256: 72a95b493c38a795c5a8bc3672e19002128d3d0cc52d17adf1128dee1a81fce6
-version: 1
-last_updated: '2026-10-27'
+  sha256: aed18512a486a964880e1f879682ada118a5c7f73b37ec1791dae332342fbcad
+version: 2
+last_updated: '2026-12-07'
 approval:
   status: approved
   approver: nobody
-  approved_at: '2026-10-27'
-  approved_version: 1
-  approved_content_hash: cb60cd636a874ad530b77a23d31ab99d5c7c4f6126296a9f3acb7cf62ed0e200
+  approved_at: '2026-12-07'
+  approved_version: 2
+  approved_content_hash: 5bebeb055192383b71e75298c5a5a6514a08f47c4a6fa169f3277db90ce1dd76
 ---
 
 # Model card: redispatch.event_energy
 
-_model `gbt_sklearn`, primary metric `mae` (lower is better)_
+_model `gbt_lightgbm`, primary metric `mae` (lower is better)_
 
 ## Decision
 - decision: `approved`
@@ -25,7 +25,7 @@ _model `gbt_sklearn`, primary metric `mae` (lower is better)_
 - recommended by the rules: `approved`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: R10
+- rules applied: none
 
 ## Purpose and task
 - paradigm: supervised; task type: regression
@@ -42,10 +42,10 @@ _model `gbt_sklearn`, primary metric `mae` (lower is better)_
 - registration, versioning and serving are separate steps
 
 ## Primary metric
-- mae: gbt_sklearn held-out 1.077; gbt_sklearn validation 1.033; zone_mean held-out 1.334
-- skill_primary: gbt_sklearn held-out 0.1926
-- skill_primary_ci_high: gbt_sklearn held-out 0.2388
-- skill_primary_ci_low: gbt_sklearn held-out 0.1544
+- mae: gbt_lightgbm held-out 1.082; gbt_lightgbm validation 1.036; zone_mean held-out 1.334
+- skill_primary: gbt_lightgbm held-out 0.1889
+- skill_primary_ci_high: gbt_lightgbm held-out 0.2343
+- skill_primary_ci_low: gbt_lightgbm held-out 0.1426
 
 ## Flags
 - none
@@ -54,7 +54,7 @@ _model `gbt_sklearn`, primary metric `mae` (lower is better)_
 - none
 
 ## Disclosures
-- the held-out partition was read in at least 5 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
+- none
 
 ## Revalidation trigger
 - a new frozen dataset version, or error on newer data more than 20% above the validation error

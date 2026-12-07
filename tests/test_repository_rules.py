@@ -1,15 +1,14 @@
 """Unit tests for the repository rules: the pure (non-Spark-API) parts of the shared
-notebook libraries, the static rules of the notebook sources, the schema, mapping and
-contract rules, and the Wikipedia notebook library.
+notebook libraries, the static rules of the notebook sources, and the schema, mapping
+and contract rules.
 
 ECRMAP -- Ecosystem-Centric Real-World Multi-Domain Analytics Platform
 Author: Sharique Mohammad
 Date: November 2026
 
-The ML libraries (`_ml_common.py`, the label-proxy check of `_ml_inspect.py`), the
-Silver libraries with their genomics part, the Gold library, the EDA library, the
-Wikipedia library, and the registry rows that the generator builds from the Silver
-structures. The libraries are loaded through `tests/_notebook_loader.py`, which
+The ML library (`_ml_lib.py`, with its label-proxy check), the
+Silver libraries with their genomics part, the Gold library, the EDA library, and the
+registry rows that the generator builds from the Silver structures. The libraries are loaded through `tests/_notebook_loader.py`, which
 reproduces the notebooks' own `%run` chain. Only functions that do not call a live
 Spark API are exercised: those need a real cluster, which this suite does not have.
 
@@ -22,11 +21,7 @@ and the document references are checked by `lint.py`, not here.
 The source contracts and their mappings (energy and weather), the Bronze merge rules,
 the source-to-ecosystem map, the cross-ecosystem join rules and the static structure
 of the shared_conformed setup notebook. The Bronze data lives in Databricks, so no test
-validates rows.
-
-The Wikipedia library is loaded after the Silver and Gold libraries; tokens are counted
-as words and the model is a fake, so nothing is read from Databricks. All tests write
-only to a temporary folder.
+validates rows. All tests write only to a temporary folder.
 """
 
 from __future__ import annotations
@@ -44,8 +39,6 @@ import pandas as pd
 import pytest
 import yaml
 
-from ai.embeddings import chunks as local_chunks
-from scripts.knowledge import wikipedia_prepare as wp
 from src.schemas._generate_field_classes import (
     _genomics_namespace,
     _semantic_namespace,
@@ -75,10 +68,9 @@ from tests._notebook_loader import (
     load_model_common,
     load_model_libs,
     load_silver_common,
-    load_wikipedia_library,
 )
 
-pytestmark = [pytest.mark.unit, pytest.mark.schema, pytest.mark.ai]
+pytestmark = [pytest.mark.unit, pytest.mark.schema]
 
 _SILVER = REPO_ROOT / "databricks" / "silver"
 _GOLD = REPO_ROOT / "databricks" / "gold"
@@ -324,6 +316,191 @@ def test_every_label_derived_like_entry_is_a_non_empty_text(ml):
     for name, dataset in ml["ML_SPEC"]["datasets"].items():
         for part in dataset.get("label_derived_like", []):
             assert isinstance(part, str) and part, name
+
+
+def test_the_scores_that_hold_the_label_are_declared_label_derived(ml):
+    datasets = ml["ML_SPEC"]["datasets"]
+    assert {"enhanced_druggability_score", "gene_average_druggability"} <= set(
+        datasets["gene_pharmacogene"]["label_derived"]
+    )
+    assert "dependent_cell_line_share" in set(
+        datasets["depmap_essentiality"]["label_derived"]
+    )
+
+
+def test_no_dataset_declares_a_trend_year_feature(ml):
+    for name, dataset in ml["ML_SPEC"]["datasets"].items():
+        overrides = dataset.get("contract", {}).get("overrides", {})
+        assert "trend_years" not in overrides, name
+
+
+def test_the_energy_builders_use_the_fixed_targets_and_no_year_feature():
+    energy = REPO_ROOT / "databricks" / "ml" / "energy"
+    market = (energy / "01_market_datasets.py").read_text(encoding="utf-8")
+    units = (energy / "02_unit_and_site_datasets.py").read_text(encoding="utf-8")
+    zones = (energy / "03_zone_and_weather_datasets.py").read_text(encoding="utf-8")
+    assert re.search(r'"target_ended",\s*F\.coalesce\(', units)
+    assert "rangeBetween(-SPIKE_WINDOW_DAYS, -1)" in market
+    assert "SPIKE_WINDOW_DAYS = 90" in market and "SPIKE_RATIO = 1.5" in market
+    assert "SPIKE_THRESHOLD" not in market
+    assert 'percentile_approx("target_price_eur_per_mwh", 0.95)' not in market
+    assert not re.search(r'"iso_week",\s*"year"', market)
+    assert '.alias("year")' not in units and '"year": F.year' not in units
+    assert "trend_years" not in zones
+
+
+# Columns the listed leakage check showed at a low error share against the label; each
+# one is built from the label or from one of its inputs (checked in the Silver rules).
+_LABEL_INPUT_COLUMNS = {
+    "variant_high_impact": [
+        "is_highly_conserved_region",
+        "drug_response_priority_score",
+    ],
+    "variant_actionable_rare": [
+        "clinical_impact_priority",
+        "cancer_variant_priority",
+        "drug_response_impact",
+        "polygenic_risk_contribution",
+        "drug_response_significance_points",
+        "clinical_significance_label__matched_text",
+    ],
+    "variant_carrier_screening": ["clinical_significance_frequency_score"],
+}
+
+
+@pytest.mark.parametrize("dataset", sorted(_LABEL_INPUT_COLUMNS))
+def test_the_columns_built_from_the_label_are_declared_label_derived(ml, dataset):
+    spec = ml["ML_SPEC"]["datasets"][dataset]
+    missing = [
+        c
+        for c in _LABEL_INPUT_COLUMNS[dataset]
+        if not ml["is_label_derived"](
+            c, spec.get("label_derived", ()), spec.get("label_derived_like", ())
+        )
+    ]
+    assert not missing, f"{dataset}: {missing}"
+
+
+class _Appends:
+    """A stand-in for `spark`: records every Delta append as (table, rows)."""
+
+    def __init__(self):
+        self.appends = []
+
+    def createDataFrame(self, rows, ddl):
+        return _Frame(self, rows)
+
+
+class _Frame:
+    def __init__(self, owner, rows):
+        self.owner, self.rows = owner, rows
+        self.write = self
+
+    def format(self, _name):
+        return self
+
+    def mode(self, _name):
+        return self
+
+    def saveAsTable(self, table):
+        self.owner.appends.append((table, self.rows))
+
+
+@pytest.fixture
+def appends(ml, monkeypatch):
+    fake = _Appends()
+    monkeypatch.setitem(ml, "spark", fake)
+    return fake
+
+
+def test_audit_and_watermark_rows_are_one_commit_each_inside_a_batch(ml, appends):
+    ml["record_check"]("c", "s", "m1", True, rid="r")
+    assert len(appends.appends) == 1
+    appends.appends.clear()
+    with ml["batched_logs"]():
+        for name in ("a", "b", "c"):
+            ml["record_check"]("c", "s", name, True, rid="r")
+        ml["log_watermark"]("r", "s", "c", 5, ml["now_utc"]())
+        assert appends.appends == []
+    tables = {table: len(rows) for table, rows in appends.appends}
+    assert tables == {ml["AUDIT_TABLE"]: 3, ml["WATERMARK_TABLE"]: 1}
+
+
+def test_a_failed_check_inside_a_batch_is_still_stored(ml, appends):
+    with pytest.raises(RuntimeError, match="ML GATE FAILED"), ml["batched_logs"]():
+        ml["check"]("c", "s", "bad", False, detail="x", rid="r")
+    ((table, rows),) = appends.appends
+    assert table == ml["AUDIT_TABLE"] and rows[0][7] == "FAIL"
+
+
+def test_a_long_batch_is_flushed_by_size_and_stopped_at_the_end(ml, appends):
+    ml["start_log_batch"]()
+    for i in range(3):
+        ml["record_check"]("c", "s", f"m{i}", True, rid="r")
+    ml["flush_log_batch"](5)
+    assert appends.appends == []
+    for i in range(3, 5):
+        ml["record_check"]("c", "s", f"m{i}", True, rid="r")
+    ml["flush_log_batch"](5)
+    assert [len(rows) for _table, rows in appends.appends] == [5]
+    ml["record_check"]("c", "s", "last", True, rid="r")
+    ml["stop_log_batch"]()
+    assert [len(rows) for _table, rows in appends.appends] == [5, 1]
+    ml["record_check"]("c", "s", "after", True, rid="r")
+    assert [len(rows) for _table, rows in appends.appends] == [5, 1, 1]
+
+
+def test_the_gate_stores_its_audit_rows_in_batches_and_before_it_can_fail():
+    text = (_ML / "gate" / "01_ml_gates.py").read_text(encoding="utf-8")
+    assert text.index("start_log_batch()") < text.index("def audit(")
+    assert "flush_log_batch(AUDIT_BATCH_ROWS)" in text
+    cell = text.split("# DBTITLE 1,Write the gate results and fail on any FAIL")[1]
+    assert cell.index("stop_log_batch()") < cell.index("raise RuntimeError(")
+
+
+def test_the_null_rates_go_into_the_same_write_as_the_null_classes(
+    ml, appends, monkeypatch
+):
+    written = []
+    monkeypatch.setitem(ml, "replace_rows", lambda df, *a, **k: written.append(df.rows))
+    ml["register_null_classes"](
+        "d",
+        "energy",
+        [("a", "C", "m", None), ("b", "A", "m", None)],
+        {"a": (0.25, "keep")},
+    )
+    (rows,) = written
+    by_column = {r[1]: r for r in rows}
+    assert by_column["a"][6:8] == (0.25, "keep") and by_column["a"][8] is not None
+    assert by_column["b"][6:8] == (None, None)
+
+
+def test_every_fold_of_a_dataset_is_one_imputer_write(ml, monkeypatch):
+    calls = []
+    monkeypatch.setitem(
+        ml,
+        "replace_rows",
+        lambda df, table, **k: calls.append((table, len(df.rows), k["predicate"])),
+    )
+    monkeypatch.setitem(ml, "spark", _Appends())
+    folds = [(-1, [("c", "m", {})], 10), (0, [("c", "m", {})], 8), (1, [], 6)]
+    ml["record_imputers"]("d", "energy", folds)
+    ((table, count, predicate),) = calls
+    assert table == "imputer_parameters" and count == 2
+    assert "fold_id IN (-1, 0)" in predicate
+
+
+def test_the_fit_keeps_the_used_rows_instead_of_a_second_grain_scan():
+    """The fit drops the embargo and excluded rows, so the fitted rows are compared
+    with the assembled rows of the used partitions, never with all assembled rows."""
+    text = (_ML / "_ml_lib.py").read_text(encoding="utf-8")
+    body = text[text.index("def build_dataset(") : text.index("def build_datasets(")]
+    assert body.count("assert_unique_grain(") == 1
+    assert '"fit_keeps_the_used_rows"' in body
+    assert "fitted_rows == used_rows" in body
+    assert "isin(*USED_PARTITIONS)" in body
+    assert "fitted_rows == assembled_rows" not in body
+    assert "with batched_logs():" in text
 
 
 def test_the_registry_tables_that_every_ecosystem_shares_live_once(ml):
@@ -675,6 +852,97 @@ def test_a_boolean_label_and_a_text_column_work(proxy_check):
     origin = np.where(y, "germline", "somatic")
     found = proxy_check(_frame(y=y, origin=origin), "y", ["origin"])
     assert ("origin", "one column") in found
+
+
+@pytest.fixture(scope="module")
+def listed_check():
+    return load_ml_inspect()["single_column_proxies"]
+
+
+def test_a_column_that_halves_the_errors_is_listed_and_no_proxy(
+    proxy_check, listed_check
+):
+    rng = np.random.default_rng(7)
+    y = rng.integers(0, 2, ROWS)
+    frame = _frame(
+        y=y, score=y + rng.normal(scale=0.35, size=ROWS), noise=rng.normal(size=ROWS)
+    )
+    listed = listed_check(frame, "y", ["score", "noise"], 0.5)
+    assert [c for c, _error in listed] == ["score"]
+    assert proxy_check(frame, "y", ["score", "noise"]) == []
+
+
+def test_a_null_pattern_that_follows_the_label_is_listed(listed_check):
+    rng = np.random.default_rng(8)
+    y = (rng.uniform(size=ROWS) < 0.11).astype(int)
+    kept = (y == 1) & (rng.uniform(size=ROWS) > 0.23)
+    # a few levels, so that every group holds the minimum number of rows
+    average = np.where(kept, rng.integers(1, 5, ROWS).astype(float), np.nan)
+    listed = listed_check(_frame(y=y, average=average), "y", ["average"], 0.5)
+    assert [c for c, _error in listed] == ["average"]
+
+
+@pytest.fixture(scope="module")
+def tree_tools():
+    inspect = load_ml_inspect()
+    return inspect["label_kind"], inspect["tree_error_share"]
+
+
+def test_the_label_kind_is_read_from_the_labelled_rows(tree_tools):
+    kind, _share = tree_tools
+    rng = np.random.default_rng(9)
+    assert kind(_frame(y=[0, 1, None, 1]), "y") == "binary"
+    assert kind(_frame(y=list("abca")), "y") == "multiclass"
+    assert kind(_frame(y=rng.normal(size=ROWS)), "y") == "regression"
+    # a decimal column arrives as text that is all numbers
+    assert kind(_frame(y=[str(v) for v in rng.normal(size=ROWS)]), "y") == "regression"
+    assert kind(_frame(y=[1, 1, None]), "y") is None
+
+
+def test_a_tree_finds_a_multiclass_label_that_two_columns_give_away(tree_tools):
+    _kind, share = tree_tools
+    rng = np.random.default_rng(10)
+    a, b = rng.uniform(size=ROWS), rng.integers(0, 2, ROWS)
+    y = np.where(a < 0.33, "x", np.where(b == 1, "y", "z"))
+    noise = rng.normal(size=ROWS)
+    error, used = share(_frame(y=y, a=a, b=b, noise=noise), "y", ["a", "b", "noise"])
+    assert error <= 0.02
+    assert {"a", "b"} <= set(used) and "noise" not in used
+
+
+def test_a_tree_finds_a_number_that_two_columns_give_away(tree_tools):
+    _kind, share = tree_tools
+    rng = np.random.default_rng(11)
+    a, b = rng.uniform(size=ROWS), rng.normal(size=ROWS)
+    y = np.where(a < 0.5, 10.0, 0.0) + np.where(b > 0, 5.0, 0.0)
+    y = y + rng.normal(scale=0.01, size=ROWS)
+    error, used = share(_frame(y=y, a=a, b=b), "y", ["a", "b"])
+    assert error <= 0.02 and set(used) == {"a", "b"}
+
+
+def test_columns_that_do_not_know_a_multiclass_or_number_label_keep_the_share_high(
+    tree_tools,
+):
+    _kind, share = tree_tools
+    rng = np.random.default_rng(12)
+    noise = {f"c{i}": rng.normal(size=ROWS) for i in range(16)}
+    classes = rng.integers(0, 3, ROWS)
+    assert share(_frame(y=classes, **noise), "y", list(noise))[0] > 0.9
+    assert share(_frame(y=rng.normal(size=ROWS), **noise), "y", list(noise))[0] > 0.9
+
+
+def test_a_block_with_one_noisy_copy_of_the_label_has_a_low_share_and_nulls_are_left_out(
+    tree_tools,
+):
+    _kind, share = tree_tools
+    rng = np.random.default_rng(13)
+    y = rng.integers(0, 2, ROWS).astype(float)
+    block = {f"c{i}": rng.normal(size=ROWS) for i in range(15)}
+    block["copy"] = y + rng.normal(scale=0.3, size=ROWS)
+    y[: ROWS // 10] = np.nan
+    error, used = share(_frame(y=y, **block), "y", list(block))
+    assert error < 0.5 and used[0] == "copy"
+    assert share(_frame(y=y), "y", [])[0] is None
 
 
 # --- the Silver library -------------------------------------------------------
@@ -2201,7 +2469,7 @@ _TO_PANDAS = [
             "gate/01_ml_gates.py",
         },
     ),
-    (_MODELS, ".toPandas(", {"lib/_model_common.py"}),
+    (_MODELS, ".toPandas(", {"_model_lib.py"}),
 ]
 _TO_PANDAS_FILES = [
     (root, needle, ok, p) for root, needle, ok in _TO_PANDAS for p in _py(root)
@@ -2231,7 +2499,7 @@ def test_the_spec_references_only_defined_calendars():
 
 def test_build_code_never_reads_the_test_partition():
     pat = re.compile(r"""(==|!=)\s*['"]test['"]|isin\([^)]*['"]test['"]""")
-    for p in (*_ML.glob("*/0*.py"), _ML / "_ml_fit.py"):
+    for p in (*_ML.glob("*/0*.py"), _ML / "_ml_lib.py"):
         if p.parent.name == "gate":
             continue
         assert not pat.search(_read(p)), _name(p)
@@ -2262,7 +2530,7 @@ def test_the_ml_folder_stays_under_the_file_target():
     assert len(_py(_ML)) + 1 < 15, f"{len(_py(_ML))} files in databricks/ml"
 
 
-_SHARED_NAME_ALLOWED = {"_ml_common.py", "00_ml_setup.py", "01_ml_gates.py"}
+_SHARED_NAME_ALLOWED = {"_ml_lib.py", "00_ml_setup.py", "01_ml_gates.py"}
 
 
 @pytest.mark.parametrize("path", _py(_ML), ids=_rel(_ML))
@@ -2280,15 +2548,15 @@ def test_shared_registry_tables_are_reached_through_the_helpers(path):
 
 # Each row: file, start of the scope, end of the scope, what comes first, what later.
 _ORDER = [
-    ("_ml_common.py", "def write_ml(", None, "_frozen_guard(", ".saveAsTable("),
+    ("_ml_lib.py", "def write_ml(", None, "_frozen_guard(", ".saveAsTable("),
     (
-        "_ml_common.py",
+        "_ml_lib.py",
         "def write_dataset_rows(",
         None,
         "_frozen_guard(",
         ".saveAsTable(",
     ),
-    ("_ml_fit.py", "def build_datasets(", "\ndef ", "reopen_family(", "build_dataset("),
+    ("_ml_lib.py", "def build_datasets(", "\ndef ", "reopen_family(", "build_dataset("),
     (
         "gate/01_ml_gates.py",
         None,
@@ -2355,7 +2623,7 @@ def test_only_the_library_reopens_the_families():
 def test_the_partition_frame_returns_the_fold_as_an_int():
     """The family table and the manifest keep `fold_id` as int; a grouped fold is
     a bigint hash, and Delta refuses to merge the two types."""
-    text = _read(_ML / "_ml_common.py")
+    text = _read(_ML / "_ml_lib.py")
     body = text[text.index("def partition_frame(") :]
     body = body[: body.index("\ndef ")]
     assert 'F.col("fold_id").cast("int")' in body.rsplit("return", 1)[1]
@@ -2372,10 +2640,8 @@ _RETIRED_NAMES = re.compile(
     r"timesfm|granite_tsfm|task_registry|evaluation_split_manifest"
 )
 _MAY_NAME_THE_TEST_PARTITION = {
-    "lib/_model_common.py",
-    "lib/_model_evaluate.py",
-    "evaluate/01_evaluate.py",
-    "evaluate/02_evaluation_gate.py",
+    "_model_lib.py",
+    "evaluate.py",
 }
 _MODEL_TABLE_ACCESS = [
     r"saveAsTable\(model_fqn\(",
@@ -2385,32 +2651,28 @@ _MODEL_TABLE_ACCESS = [
 _MODEL_FILE_LIST = {
     "setup/01_model_libraries.py",
     "setup/02_model_setup.py",
-    "train/01_train.py",
-    "train/02_candidate_gate.py",
-    "evaluate/01_evaluate.py",
-    "evaluate/02_evaluation_gate.py",
+    "train.py",
+    "evaluate.py",
     "approve/01_recommend.py",
     "approve/02_record_decisions.py",
     "approve/03_model_cards.py",
-    "approve/04_approval_gate.py",
-    "register/01_register_models.py",
-    "register/02_reproducibility.py",
-    "register/03_registry_gate.py",
+    "register_models.py",
     "operate/01_reference_and_monitor.py",
-    "operate/02_performance_and_triggers.py",
     "operate/03_score_request.py",
-    "operate/04_operate_gate.py",
-    "lib/_model_common.py",
-    "lib/_model_fit.py",
-    "lib/_model_evaluate.py",
-    "lib/_model_govern.py",
-    "lib/_model_operate.py",
+    "_model_lib.py",
+}
+# a stage with one notebook has no folder; its check rows and findings keep the
+# numbered name of the earlier layout
+_ROOT_NOTEBOOK_KEYS = {
+    "train.py": "train__01_train",
+    "evaluate.py": "evaluate__01_evaluate",
+    "register_models.py": "register__01_register_models",
 }
 _APPROVAL = [p for p in _MODEL_NOTEBOOKS if _mrel(p).startswith("approve/")]
-_REGISTER = [p for p in _MODEL_NOTEBOOKS if _mrel(p).startswith("register/")]
 _OPERATE = [p for p in _MODEL_NOTEBOOKS if _mrel(p).startswith("operate/")]
-_REPRODUCIBILITY = _MODELS / "register" / "02_reproducibility.py"
-_RECORD_ONLY = [p for p in _REGISTER if p != _REPRODUCIBILITY]
+_REPRODUCIBILITY = _MODELS / "register_models.py"
+# a gate is a cell group of the notebook it audits; a smoke run ends before it
+_GATE_MARK = "# DBTITLE 1,The gate reads the full record"
 
 
 @pytest.mark.parametrize("path", _MODEL_FILES, ids=_mrel)
@@ -2428,17 +2690,16 @@ def test_model_code_never_names_the_test_partition(path):
     assert not re.search(r"""['"]test['"]""", _read(path)), _mrel(path)
 
 
-def test_every_notebook_has_a_numbered_name_in_its_folder():
+def test_a_stage_with_several_notebooks_has_a_folder_and_a_stage_with_one_has_none():
+    folders = {}
     for p in _MODEL_NOTEBOOKS:
-        assert re.match(r"\d\d_", p.name), _mrel(p)
-    assert {p.parent.name for p in _MODEL_NOTEBOOKS} == {
-        "setup",
-        "train",
-        "evaluate",
-        "approve",
-        "register",
-        "operate",
-    }
+        if p.parent == _MODELS:
+            assert _mrel(p) in _ROOT_NOTEBOOK_KEYS, _mrel(p)
+        else:
+            assert re.match(r"\d\d_", p.name), _mrel(p)
+            folders.setdefault(p.parent.name, []).append(p)
+    assert set(folders) == {"setup", "approve", "operate"}
+    assert all(len(files) > 1 for files in folders.values())
 
 
 def test_the_task_notebooks_hold_no_task_id_of_their_own():
@@ -2450,12 +2711,14 @@ def test_the_task_notebooks_hold_no_task_id_of_their_own():
 
 def test_training_and_evaluation_run_every_task_through_the_task_file():
     for name, entry in (
-        ("train/01_train.py", "run_task("),
-        ("evaluate/01_evaluate.py", "evaluate_by_id("),
+        ("train.py", "run_task("),
+        ("evaluate.py", "evaluate_by_id("),
     ):
         text = _read(_MODELS / name)
         assert entry in text, name
-        assert "spark.table(" not in text and "spark.read" not in text, name
+        # the gate cells after the mark read the record tables; the task cells do not
+        tasks_part = text.split(_GATE_MARK)[0]
+        assert "spark.table(" not in tasks_part and "spark.read" not in tasks_part, name
         assert "SMOKE = False" in text, name
         assert re.search(r"^(RETRAIN|REEVALUATE) = False$", text, re.MULTILINE), name
 
@@ -2475,7 +2738,7 @@ def test_only_the_volume_schema_keeps_an_ecosystem_name():
 def test_model_tables_are_reached_only_through_the_shared_helpers(path):
     """The ecosystems share each model table, so every read, create and append goes
     through `read_model`, `create_model_table` and `append_model_rows`."""
-    if path.name == "_model_common.py":
+    if path.name == "_model_lib.py":
         return
     text = _read(path)
     for pattern in _MODEL_TABLE_ACCESS:
@@ -2501,33 +2764,49 @@ def test_approval_notebooks_read_recorded_results_only(path):
     text = _read(path)
     assert ".toPandas(" not in text
     assert "evaluate_by_id(" not in text and "load_bundle(" not in text
-    assert "%run ../lib/_model_common" in text
-    assert "%run ../lib/_model_govern" in text
+    assert "%run ../_model_lib" in text
 
 
-@pytest.mark.parametrize("path", _RECORD_ONLY, ids=_mrel)
-def test_registry_record_notebooks_read_recorded_results_only(path):
-    text = _read(path)
-    assert "evaluate_by_id(" not in text and "load_bundle(" not in text
-    assert "%run ../lib/_model_common" in text
-    assert "%run ../lib/_model_govern" in text
-
-
-def test_reproducibility_notebook_uses_the_check_functions_and_scores_no_test_data():
-    text = _read(_REPRODUCIBILITY)
-    for lib in ("_model_common", "_model_fit", "_model_evaluate", "_model_govern"):
-        assert f"%run ../lib/{lib}" in text
-    assert "reproduce_ecosystem(" in text and "record_checks(" in text
-    assert "evaluate_by_id(" not in text
-    library = _read(_MODELS / "lib" / "_model_govern.py")
-    evaluation = _read(_MODELS / "lib" / "_model_evaluate.py")
-    assert "class ReproContext(EvalContext)" in evaluation
-    assert (
-        "ALLOWED_PARTITIONS" in evaluation
-        and 'self.partition = "validation"' in evaluation
+def _model_parts() -> dict:
+    """The parts of the one model library, cut at the first cell of each: the fit part
+    (baselines and candidates), the evaluation part, the governance part and the
+    operate part. The plumbing part (common) comes before the fit part."""
+    text = _read(_MODELS / "_model_lib.py")
+    fit = text.index("# DBTITLE 1,Baselines")
+    evaluate = text.rindex(
+        "# COMMAND ----------", 0, text.index('TEST_PARTITION = "test"')
     )
-    assert "class ReproContext" not in library
-    assert "evaluate_task(" not in library and "run_candidate(" not in library
+    govern = text.index("# DBTITLE 1,Decisions and the rule table")
+    operate = text.index("# DBTITLE 1,Default request settings")
+    return {
+        "common": text[:fit],
+        "fit": text[fit:evaluate],
+        "evaluate": text[evaluate:govern],
+        "govern": text[govern:operate],
+        "operate": text[operate:],
+    }
+
+
+def test_register_notebook_uses_the_check_functions_and_scores_no_test_data():
+    text = _read(_REPRODUCIBILITY)
+    assert "%run ./_model_lib" in text
+    assert "reproduce_ecosystem(" in text and "record_checks(" in text
+    assert "evaluate_by_id(" not in text and "load_bundle(" not in text
+    parts = _model_parts()
+    assert "class ReproContext(EvalContext)" in parts["evaluate"]
+    assert (
+        "ALLOWED_PARTITIONS" in parts["evaluate"]
+        and 'self.partition = "validation"' in parts["evaluate"]
+    )
+    assert "class ReproContext" not in parts["govern"]
+    assert "evaluate_task(" not in parts["govern"]
+    assert "run_candidate(" not in parts["govern"]
+
+
+def test_the_fit_governance_and_operate_parts_never_name_the_test_partition():
+    parts = _model_parts()
+    for name in ("fit", "govern", "operate"):
+        assert not re.search(r"""['"]test['"]""", parts[name]), name
 
 
 @pytest.mark.parametrize("path", _OPERATE, ids=_mrel)
@@ -2544,11 +2823,11 @@ def test_the_score_request_takes_keys_and_a_window_and_no_feature_values():
     for setting in ("TASK_ID", "KEYS", "WINDOW_START", "WINDOW_END"):
         assert f"{setting} = " in text
     assert "evaluate_by_id(" not in text and "widgets" not in text
-    assert "key_columns(cfg)" in _read(_MODELS / "lib" / "_model_operate.py")
+    assert "key_columns(cfg)" in _model_parts()["operate"]
 
 
 def test_operate_window_library_scores_no_target():
-    text = _read(_MODELS / "lib" / "_model_operate.py")
+    text = _model_parts()["operate"]
     assert ".score(" not in text.replace("bundle.score(", "")
     assert "evaluate_task(" not in text and "record_evaluation(" not in text
     assert "window_partition(" in text and "TEST_PARTITION" in text
@@ -2557,14 +2836,14 @@ def test_operate_window_library_scores_no_target():
 def test_genomics_texts_hold_no_identifier():
     """Findings and cards of the genomics ecosystem go to the repository as counts,
     rates and metrics only: no variant, gene, rsID or genomic position."""
-    gate = _read(_MODELS / "approve" / "04_approval_gate.py")
+    gate = _read(_MODELS / "approve" / "03_model_cards.py")
     assert "genomics_texts_hold_no_identifier" in gate
     assert "GENOMICS_IDENTIFIER.search(" in gate
 
 
 # --- the findings call of the model notebooks ---------------------------------
 
-_FINDING_FILES = sorted(p for p in _MODELS.rglob("[0-9]*.py") if p.parent.name != "lib")
+_FINDING_FILES = sorted(_MODEL_NOTEBOOKS)
 # a gate writes the findings files itself and ends with the merge
 _GATES = [p for p in _FINDING_FILES if "FINDINGS_DIR" in _read(p)]
 _FINDING_NOTEBOOKS = [
@@ -2613,19 +2892,30 @@ def test_the_findings_key_is_the_notebook_path():
     keys = set()
     for path in _FINDING_NOTEBOOKS:
         key = ast.literal_eval(_findings_call(path).args[1])
-        assert key == _mrel(path)[:-3].replace("/", "__")
+        want = _ROOT_NOTEBOOK_KEYS.get(_mrel(path), _mrel(path)[:-3].replace("/", "__"))
+        assert key == want
         keys.add(key)
     assert len(keys) == len(_FINDING_NOTEBOOKS)
 
 
 def test_every_gate_that_writes_findings_is_listed():
     assert {_mrel(p) for p in _GATES} == {
-        "train/02_candidate_gate.py",
-        "evaluate/02_evaluation_gate.py",
-        "approve/04_approval_gate.py",
-        "register/03_registry_gate.py",
-        "operate/04_operate_gate.py",
+        "train.py",
+        "evaluate.py",
+        "approve/03_model_cards.py",
+        "register_models.py",
+        "operate/01_reference_and_monitor.py",
     }
+
+
+def test_the_gates_are_cell_groups_of_the_notebooks_they_audit():
+    assert not list(_MODELS.rglob("*_gate.py"))
+    for name in ("train.py", "evaluate.py"):
+        text = _read(_MODELS / name)
+        assert "if SMOKE:\n    dbutils.notebook.exit(" in text, name
+        assert text.index(_GATE_MARK) < text.index("merge_notebook_findings()"), name
+    for p in _MODEL_NOTEBOOKS:
+        assert len(_read(p).split("# COMMAND ----------")) <= 45, _mrel(p)
 
 
 @pytest.mark.parametrize("gate", _GATES, ids=lambda p: p.name)
@@ -3261,189 +3551,3 @@ def test_dim_geography_seed_is_nation_plus_sixteen_states() -> None:
     assert len(bl) == 16
     codes = [c for c, _ in bl]
     assert codes == [f"{i:02d}" for i in range(1, 17)]
-
-
-LIB = load_wikipedia_library()
-TEXT = (
-    "'''Wind power''' is the use of [[wind|moving air]]<ref>note</ref> to make "
-    "electricity.{{Infobox|a=b}} == History == Early mills were used."
-    "[[Category:Energy]] == See also == [[File:Mill.jpg|thumb]]"
-)
-
-
-def words(text):
-    return len(text.split())
-
-
-def write_terms(path, version=1, cap=2, terms=None):
-    terms = terms or {"energy": ["wind power", "solar"], "weather": ["storm"]}
-    lines = [f"version: {version}", f"cap_per_term: {cap}", "terms:"]
-    for ecosystem, items in terms.items():
-        lines.append(f"  {ecosystem}:")
-        lines.extend(f"    - {item}" for item in items)
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return path
-
-
-@pytest.fixture
-def small_limit(monkeypatch):
-    monkeypatch.setitem(LIB, "MAX_TOKENS", 5)
-
-
-def test_clean_wikitext_removes_markup():
-    cleaned = LIB["clean_wikitext"](TEXT)
-    for marker in ("[[", "{{", "<ref", "'''", "Category", "File:"):
-        assert marker not in cleaned
-    assert "moving air" in cleaned
-
-
-def test_split_sections_lead_headings_and_empty_dropped():
-    sections = LIB["split_sections"](TEXT)
-    assert [s["section"] for s in sections] == ["Lead", "History"]
-    assert [s["index"] for s in sections] == [0, 1]
-    assert sections[0]["text"].startswith("Wind power is the use of moving air")
-    assert sections[1]["text"] == "Early mills were used."
-    assert LIB["split_sections"]("Plain text only.") == [
-        {"index": 0, "section": "Lead", "text": "Plain text only."}
-    ]
-
-
-def test_redirect_and_template_only_text():
-    assert LIB["is_redirect"]("#REDIRECT [[Other]]")
-    assert not LIB["is_redirect"]("Not a redirect")
-    assert LIB["split_sections"]("{{only a template}}") == []
-
-
-def test_term_pattern_is_whole_word_and_case_free():
-    pattern = re.compile(LIB["term_pattern"]("power plant"))
-    assert pattern.search("A Power Plant opened")
-    assert not pattern.search("empowerment plants")
-
-
-def test_load_terms_order_hash_errors_and_the_local_loader(tmp_path):
-    path = write_terms(tmp_path / "t.yml")
-    terms = LIB["load_terms"](path)
-    assert terms.pairs == (
-        ("energy", "wind power"),
-        ("energy", "solar"),
-        ("weather", "storm"),
-    )
-    assert terms.cap_per_term == 2
-    with pytest.raises(ValueError, match="repeated"):
-        LIB["load_terms"](
-            write_terms(tmp_path / "d.yml", terms={"a": ["x"], "b": ["X"]})
-        )
-    with pytest.raises(ValueError, match="positive integers"):
-        LIB["load_terms"](write_terms(tmp_path / "c.yml", cap=0))
-    local = wp.load_terms(path)
-    assert (terms.version, terms.pairs, terms.file_hash) == (
-        local.version,
-        local.pairs,
-        local.file_hash,
-    )
-    windows = tmp_path / "w.yml"
-    unix_bytes = path.read_bytes().replace(b"\r\n", b"\n")
-    windows.write_bytes(unix_bytes.replace(b"\n", b"\r\n"))
-    assert wp.load_terms(windows).file_hash == local.file_hash
-    assert LIB["load_terms"](windows).file_hash == local.file_hash
-
-
-def test_pack_is_the_rule_of_the_local_build(monkeypatch):
-    monkeypatch.setitem(LIB, "MAX_TOKENS", 4)
-    monkeypatch.setattr(local_chunks, "MAX_TOKENS", 4)
-    parts = ["a b", "c d", "e f g h i j", "k"]
-    here, there = [], []
-    packed = LIB["pack"](parts, " ", words, here.append)
-    assert packed == local_chunks.pack(parts, " ", words, there.append)
-    assert packed == ["a b c d", "k"]
-    assert here == there == ["e f g h i j"]
-
-
-def test_long_section_splits_at_sentences_and_a_long_sentence_is_left_out(small_limit):
-    sections = [
-        {"index": 0, "section": "Lead", "text": "One two. Three four. Five six."},
-        {"index": 1, "section": "Long", "text": "Short one. Long " + "w " * 7 + "end."},
-        {"index": 2, "section": "See also", "text": "A link."},
-    ]
-    rows, left_out, dropped = LIB["chunk_article"](7, "Wind", sections, words)
-    assert [r["text"] for r in rows] == [
-        "One two. Three four.",
-        "Five six.",
-        "Short one.",
-    ]
-    assert [r["chunk_id"] for r in rows] == [f"wikipedia.7#{n}" for n in range(3)]
-    assert [r["section_index"] for r in rows] == [0, 0, 1]
-    assert left_out == 1 and dropped == 1
-
-
-def test_article_hash_matches_the_local_shard_hash():
-    raw = [{"index": np.int64(0), "section": "Lead", "text": "Wind power."}]
-    sections = LIB["normalize_sections"](raw)
-    assert type(sections[0]["index"]) is int
-    assert LIB["unit_hash"]("Wind", sections) == wp.unit_hash("Wind", sections)
-    rows, _, _ = LIB["chunk_article"](3, "Wind", sections, words)
-    assert rows[0]["article_content_hash"] == wp.unit_hash("Wind", sections)
-    assert rows[0]["text_hash"] == LIB["sha256_text"]("Wind power.")
-
-
-class Encoding:
-    def __init__(self, ids, mask):
-        self.ids, self.attention_mask = ids, mask
-
-
-class PaddingTokenizer:
-    """One token per word, padded to the longest text of the batch."""
-
-    def encode_batch(self, texts):
-        width = max(words(text) for text in texts) + 2
-        out = []
-        for text in texts:
-            n = words(text) + 2
-            out.append(
-                Encoding([1] * n + [0] * (width - n), [1] * n + [0] * (width - n))
-            )
-        return out
-
-
-class Session:
-    """Hidden state 1 for real tokens and 100 for padding: pooling must skip padding."""
-
-    def run(self, _, feeds):
-        mask = feeds["attention_mask"]
-        hidden = np.where(mask[:, :, None] == 1, 1.0, 100.0)
-        return [np.repeat(hidden, LIB["DIMENSION"], axis=2).astype(np.float32)]
-
-
-def test_embedding_skips_padding_keeps_the_text_order_and_reports_the_norm():
-    texts = ["a b c d e f", "a", "a b"]
-    vectors = LIB["embed_texts"](Session(), PaddingTokenizer(), texts, batch_size=2)
-    assert vectors.shape == (3, LIB["DIMENSION"])
-    expected = np.full(LIB["DIMENSION"], 1 / np.sqrt(LIB["DIMENSION"]))
-    assert np.allclose(vectors, expected)
-    assert np.allclose(np.linalg.norm(vectors, axis=1), 1.0)
-    again, seconds, error = LIB["embed_with_norm"](
-        Session(), PaddingTokenizer(), texts, 2
-    )
-    assert np.allclose(again, vectors) and seconds >= 0 and error < 1e-6
-
-
-def test_reduce_components_keeps_the_strongest_directions():
-    rng = np.random.default_rng(3)
-    strong = rng.normal(size=(60, 1)) * 10.0
-    vectors = np.hstack([strong, strong * 0.5, rng.normal(size=(60, 4)) * 0.01])
-    scores, share = LIB["reduce_components"](vectors, 2)
-    assert scores.shape == (60, 2)
-    assert share > 0.99
-    assert np.allclose(scores.mean(axis=0), 0.0, atol=1e-9)
-
-
-def test_model_hash_check_reads_the_pinned_hashes_and_names_a_missing_file(tmp_path):
-    with pytest.raises(FileNotFoundError, match="wikipedia_model_upload"):
-        LIB["model_hash_check"](str(tmp_path), "pins.json")
-    (tmp_path / LIB["MODEL_FILE"]).write_bytes(b"model")
-    (tmp_path / LIB["TOKENIZER_FILE"]).write_bytes(b"tokenizer")
-    (tmp_path / "pins.json").write_text('{"model_onnx_sha256": "x"}', encoding="utf-8")
-    found, pinned = LIB["model_hash_check"](str(tmp_path), "pins.json")
-    assert pinned == {"model_onnx_sha256": "x"}
-    assert found["model_onnx_sha256"] == LIB["sha256_text"]("model")
-    assert found["tokenizer_sha256"] == LIB["sha256_text"]("tokenizer")

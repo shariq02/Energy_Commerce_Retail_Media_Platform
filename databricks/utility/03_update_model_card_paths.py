@@ -21,8 +21,8 @@
 
 # COMMAND ----------
 
-# DBTITLE 1,Model shared library
-# MAGIC %run ../models/lib/_model_common
+# DBTITLE 1,Model library
+# MAGIC %run ../models/_model_lib
 
 # COMMAND ----------
 

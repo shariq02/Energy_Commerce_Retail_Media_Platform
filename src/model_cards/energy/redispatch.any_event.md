@@ -1,6 +1,6 @@
 # Model card: redispatch.any_event
 
-_model `logistic`, dataset `redispatch`, frozen version 8, primary metric `pr_auc` (higher is better). Generated: 2026-11-23T13:07Z_
+_model `logistic`, dataset `redispatch`, frozen version 34, primary metric `pr_auc` (higher is better). Generated: 2026-12-07T18:46Z_
 
 ## Decision
 
@@ -9,7 +9,7 @@ _model `logistic`, dataset `redispatch`, frozen version 8, primary metric `pr_au
 - recommended by the rules: `approved`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: R10
+- rules applied: none
 
 ## Purpose and task
 
@@ -31,12 +31,12 @@ _model `logistic`, dataset `redispatch`, frozen version 8, primary metric `pr_au
 ## Data
 
 - frame: 1464 rows, columns 37, rows by partition {'test': 1464}
-- held-out read: partition test, frozen_delta_version 8, rows 1464, time_min 2020-01-01 00:00:00, time_max 2020-12-31 00:00:00, groups 366
+- held-out read: partition test, frozen_delta_version 34, rows 1464, time_min 2020-01-01 00:00:00, time_max 2020-12-31 00:00:00, groups 366
 - frame: 1452 rows, columns 37, rows by partition {'validation': 1452}
 
 ## Training
 
-- model family: logistic; MLflow run `3f2d82e7cd714a93bb9caed28453d3d5`
+- model family: logistic; MLflow run `0dcd9d067fd442f59066a7d279158ae0`
 - parameters: {'row_fraction': 1.0, 'C': 1.0}
 - library versions: sklearn 1.7.2
 - processor type: not recorded for the training and evaluation runs
@@ -65,7 +65,7 @@ _model `logistic`, dataset `redispatch`, frozen version 8, primary metric `pr_au
 
 ## Disclosures
 
-- the held-out partition was read in at least 2 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
+- none
 
 ## Revalidation trigger
 

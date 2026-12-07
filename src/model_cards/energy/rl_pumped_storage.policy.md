@@ -1,6 +1,6 @@
 # Model card: rl_pumped_storage.policy
 
-_model `conservative_q`, dataset `rl_pumped_storage`, frozen version 12, primary metric `reward_timing` (higher is better). Generated: 2026-11-23T13:07Z_
+_model `conservative_q`, dataset `rl_pumped_storage`, frozen version 42, primary metric `reward_timing` (higher is better). Generated: 2026-12-07T18:46Z_
 
 ## Decision
 
@@ -9,7 +9,7 @@ _model `conservative_q`, dataset `rl_pumped_storage`, frozen version 12, primary
 - recommended by the rules: `approved_with_conditions`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: R09, R10
+- rules applied: R09
 
 ## Purpose and task
 
@@ -32,12 +32,12 @@ _model `conservative_q`, dataset `rl_pumped_storage`, frozen version 12, primary
 ## Data
 
 - frame: 30086 rows, columns 11, rows by partition {'test': 30086}
-- held-out read: partition test, frozen_delta_version 12, rows 30086, groups 314
+- held-out read: partition test, frozen_delta_version 42, rows 30086, groups 314
 - frame: 17476 rows, columns 11, rows by partition {'validation': 17476}
 
 ## Training
 
-- model family: conservative_q; MLflow run `e4b45f2ab6cf40399eac15af5639b75a`
+- model family: conservative_q; MLflow run `3326c0c4594548fbbb41199c61d57050`
 - parameters: {'row_fraction': 1.0, 'reward': 'price x net energy, price-taker', 'alpha': 1.0, 'bins': 9, 'discount': 0.0}
 - library versions: torch 2.14.1+cpu
 - processor type: not recorded for the training and evaluation runs
@@ -71,7 +71,7 @@ _model `conservative_q`, dataset `rl_pumped_storage`, frozen version 12, primary
 
 ## Disclosures
 
-- the held-out partition was read in at least 2 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
+- none
 
 ## Revalidation trigger
 

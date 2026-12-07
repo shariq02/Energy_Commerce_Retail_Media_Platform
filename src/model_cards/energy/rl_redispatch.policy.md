@@ -1,6 +1,6 @@
 # Model card: rl_redispatch.policy
 
-_model `reward_weighted_gbt_lightgbm`, dataset `rl_redispatch`, frozen version 8, primary metric `action_agreement` (higher is better). Generated: 2026-11-23T13:07Z_
+_model `reward_weighted_gbt_lightgbm`, dataset `rl_redispatch`, frozen version 34, primary metric `action_agreement` (higher is better). Generated: 2026-12-07T18:46Z_
 
 ## Decision
 
@@ -9,7 +9,7 @@ _model `reward_weighted_gbt_lightgbm`, dataset `rl_redispatch`, frozen version 8
 - recommended by the rules: `approved_with_conditions`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: R09, R10
+- rules applied: R09
 
 ## Purpose and task
 
@@ -32,12 +32,12 @@ _model `reward_weighted_gbt_lightgbm`, dataset `rl_redispatch`, frozen version 8
 ## Data
 
 - frame: 6778 rows, columns 39, rows by partition {'test': 6778}
-- held-out read: partition test, frozen_delta_version 8, rows 6778, groups 1026
+- held-out read: partition test, frozen_delta_version 34, rows 6778, groups 1026
 - frame: 5207 rows, columns 39, rows by partition {'validation': 5207}
 
 ## Training
 
-- model family: reward_weighted_gbt_lightgbm; MLflow run `f3238c574ed144cea481152acdad576f`
+- model family: reward_weighted_gbt_lightgbm; MLflow run `e2fb4fafe31e42fbaa9a869d5c238bc9`
 - parameters: {'row_fraction': 1.0}
 - library versions: not recorded
 - processor type: not recorded for the training and evaluation runs
@@ -65,7 +65,7 @@ _model `reward_weighted_gbt_lightgbm`, dataset `rl_redispatch`, frozen version 8
 
 ## Disclosures
 
-- the held-out partition was read in at least 2 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
+- none
 
 ## Revalidation trigger
 

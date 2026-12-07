@@ -1,4 +1,4 @@
-"""Unit tests for the fit and evaluation libraries under `databricks/models/lib`.
+"""Unit tests for the fit and evaluation libraries in `databricks/models/_model_lib.py`.
 
 ECRMAP -- Ecosystem-Centric Real-World Multi-Domain Analytics Platform
 Author: Sharique Mohammad
@@ -237,14 +237,45 @@ def test_only_train_and_validation_may_be_read(c):
 
 def test_task_file_is_complete(c):
     tasks = c["TASKS"]
-    assert len(tasks) == 36
-    assert len({t["task_id"] for t in tasks}) == 36
+    assert len(tasks) == 56
+    assert len({t["task_id"] for t in tasks}) == 56
     by_ecosystem = {e: sum(t["ecosystem"] == e for t in tasks) for e in c["ECOSYSTEMS"]}
-    assert by_ecosystem == {"energy": 16, "commerce": 7, "genomics": 13}
+    assert by_ecosystem == {"energy": 21, "commerce": 10, "genomics": 25}
     runners = load_model_libs()["RUNNERS"]
     for t in tasks:
         assert t["ecosystem"] in c["MODEL_SCHEMAS"]
         assert t["runner"] in runners, t["task_id"]
+
+
+# tasks that share a dataset with another task, or learn a policy from logged rows: their
+# target is not the target of the dataset
+_OWN_TARGET = {
+    "price_quarter_hour.negative_price",
+    "honda_anomaly.anomaly",
+    "redispatch.event_energy",
+    "rl_pumped_storage.policy",
+    "rl_redispatch.policy",
+    "rl_session_sequences.policy",
+}
+
+
+def test_every_task_names_a_dataset_of_the_spec_with_its_target_and_keys(c):
+    datasets = c["ML_SPEC"]["datasets"]
+    problems = []
+    for task in c["TASKS"]:
+        spec = datasets.get(task["dataset_id"])
+        if spec is None:
+            problems.append((task["task_id"], "no dataset in the spec"))
+            continue
+        if task["ecosystem"] != spec["ecosystem"]:
+            problems.append((task["task_id"], "ecosystem"))
+        keys = task["fit"].get("key_cols")
+        if keys is not None and list(keys) != list(spec["grain"]):
+            problems.append((task["task_id"], "key columns differ from the grain"))
+        own = task["task_id"] in _OWN_TARGET
+        if not own and task.get("target") != spec["target_name"]:
+            problems.append((task["task_id"], "target differs from the spec"))
+    assert not problems, problems
 
 
 def test_check_only_sets_are_scored_by_a_trained_task(c):
@@ -285,6 +316,42 @@ def test_ecosystem_predicate_scopes_every_row_predicate(c):
         c["ecosystem_predicate"]("commerce", "task_id = 'x' OR smoke")
         == "ecosystem = 'commerce' AND (task_id = 'x' OR smoke)"
     )
+
+
+def test_eight_logical_tables_share_three_physical_tables_so_there_are_14(c):
+    physical = {c["physical_table"](t) for t in c["MODEL_DDL"]}
+    assert len(physical) == 14
+    shared = {c["physical_table"](t) for t in c["SHARED_KINDS"]}
+    assert shared == {"run_context", "model_spec", "flags"}
+    assert len(set(c["SHARED_KINDS"].values())) == len(c["SHARED_KINDS"]) == 8
+    for table in c["SHARED_KINDS"]:
+        names = [
+            n
+            for n, _t in c["ddl_columns"](c["physical_ddl"](c["physical_table"](table)))
+        ]
+        assert names[0] == c["KIND_COLUMN"]
+        wanted = [n for n, _t in c["ddl_columns"](c["MODEL_DDL"][table])]
+        assert set(wanted) <= set(names), table
+
+
+def test_a_shared_column_has_one_type_in_every_kind(c):
+    for physical in {c["physical_table"](t) for t in c["SHARED_KINDS"]}:
+        seen = {}
+        for logical in (
+            t for t in c["SHARED_KINDS"] if c["physical_table"](t) == physical
+        ):
+            for name, kind in c["ddl_columns"](c["MODEL_DDL"][logical]):
+                assert seen.setdefault(name, kind) == kind, (physical, name)
+
+
+def test_a_logical_table_adds_its_kind_to_a_predicate_and_a_plain_table_does_not(c):
+    assert (
+        c["kind_predicate"]("monitoring_flags", "task_id = 'x'")
+        == "kind = 'monitoring' AND (task_id = 'x')"
+    )
+    assert c["kind_predicate"]("model_registry", "task_id = 'x'") == "task_id = 'x'"
+    assert c["table_kind"]("model_registry") is None
+    assert c["physical_table"]("monitoring_triggers") == "flags"
 
 
 def test_model_ddl_holds_the_agreed_tables(c):
@@ -616,16 +683,16 @@ def _check(component, name, stamp, status="PASS"):
 def test_current_check_rows_keep_the_latest_row_of_a_current_component(c):
     task = next(iter(c["TASK_BY_ID"]))
     rows = [
-        _check("models/approve/04_approval_gate", "x", 1, "FAIL"),
-        _check("models/approve/04_approval_gate", "x", 2, "PASS"),
+        _check("models/approve/03_model_cards", "x", 1, "FAIL"),
+        _check("models/approve/03_model_cards", "x", 2, "PASS"),
         _check(f"models/evaluate/{task}", "baseline_evaluated", 3),
         _check("models/approve/gate/01_approval_guards", "x", 4),
         _check("models/evaluate/weak_supervision.labels", "x", 5),
         _check("models/approve/00_approval_setup", "x", 6),
     ]
-    out = c["current_check_rows"](rows, {"04_approval_gate"})
+    out = c["current_check_rows"](rows, {"03_model_cards"})
     assert [(r["component"], r["status"]) for r in out] == [
-        ("models/approve/04_approval_gate", "PASS"),
+        ("models/approve/03_model_cards", "PASS"),
         (f"models/evaluate/{task}", "PASS"),
     ]
 
@@ -638,8 +705,10 @@ def test_a_check_only_task_is_a_current_component(c):
 
 def test_notebook_stems_name_the_notebooks_of_the_stage_folders(c):
     stems = c["notebook_stems"](("approve",))
-    assert {"01_recommend", "04_approval_gate"} <= stems
-    assert "01_train" not in stems
+    assert {"01_recommend", "03_model_cards"} == {
+        s for s in stems if s != "02_record_decisions"
+    }
+    assert "01_train" not in stems and "04_approval_gate" not in stems
 
 
 def test_near_perfect_is_one_rule_for_the_train_flag_and_the_evaluation_flag(c, lib):
@@ -751,11 +820,6 @@ def test_ranking_metrics(lib):
     assert out["recall_at_2"] == pytest.approx(2 / 3)
     assert out["ndcg_at_2"] == pytest.approx((1 + 1 / math.log2(3)) / 3)
     assert out["mrr"] == pytest.approx(0.5)
-
-
-def test_masked_mae_uses_only_masked_positions(lib):
-    masked = lib["masked_mae"]([1, 2, 3], [2, 2, 5], [True, False, True])
-    assert masked == pytest.approx(1.5)
 
 
 def test_detection_metrics(lib):
@@ -1507,3 +1571,141 @@ def test_recorded_settings_are_numbers_where_they_are_used_as_numbers(lib):
     assert float(d["degradation_flag_relative"]) == pytest.approx(0.2)
     assert int(d["min_bootstrap_blocks"]) >= 2
     assert re.fullmatch(r"\d+", d["bootstrap_seed"])
+
+
+# --- fewer statements: held rows, manifest read once, summary in memory --------------
+
+
+class _FakeWriter:
+    def __init__(self, frame):
+        self.frame = frame
+
+    def format(self, _name):
+        return self
+
+    def mode(self, _name):
+        return self
+
+    def saveAsTable(self, full):
+        self.frame.sink.append((full, self.frame.count))
+
+
+class _FakeFrame:
+    def __init__(self, count, sink):
+        self.count = count
+        self.sink = sink
+        self.write = _FakeWriter(self)
+
+    def unionByName(self, other):
+        return _FakeFrame(self.count + other.count, self.sink)
+
+
+@pytest.fixture
+def fake_table_writes(lib, monkeypatch):
+    sink = []
+    monkeypatch.setitem(lib, "_as_table_rows", lambda df, table, full, eco: df)
+    return sink
+
+
+def test_rows_inside_a_buffered_block_are_appended_once_at_its_end(
+    lib, fake_table_writes
+):
+    sink = fake_table_writes
+    with lib["buffered_model_rows"]():
+        lib["append_model_rows"](
+            _FakeFrame(1, sink), "candidate_results", ecosystem="energy"
+        )
+        lib["append_model_rows"](
+            _FakeFrame(2, sink), "candidate_results", ecosystem="energy"
+        )
+        assert sink == []
+    assert [count for _full, count in sink] == [3]
+
+
+def test_rows_of_a_failed_block_are_still_appended(lib, fake_table_writes):
+    sink = fake_table_writes
+    with (
+        pytest.raises(RuntimeError, match="boom"),
+        lib["buffered_model_rows"](),
+    ):
+        lib["append_model_rows"](
+            _FakeFrame(2, sink), "candidate_results", ecosystem="energy"
+        )
+        raise RuntimeError("boom")
+    assert [count for _full, count in sink] == [2]
+    assert lib["_ROW_BUFFER"]["open"] is False
+
+
+def test_an_immediate_row_is_appended_inside_a_buffered_block(lib, fake_table_writes):
+    sink = fake_table_writes
+    with lib["buffered_model_rows"]():
+        lib["append_model_rows"](
+            _FakeFrame(1, sink),
+            "task_run_context",
+            ecosystem="energy",
+            immediate=True,
+        )
+        assert len(sink) == 1
+
+
+def test_the_manifest_of_an_ecosystem_is_read_once(lib, monkeypatch):
+    reads = []
+
+    class Manifest:
+        def select(self, *_columns):
+            return self
+
+        def collect(self):
+            reads.append(1)
+            return [
+                {
+                    "dataset_id": "a",
+                    "freeze_status": "frozen",
+                    "frozen_delta_version": 7,
+                },
+                {"dataset_id": "b", "freeze_status": "open", "frozen_delta_version": 3},
+            ]
+
+    monkeypatch.setitem(lib, "_MANIFESTS", {})
+    monkeypatch.setitem(lib, "read_ml", lambda table, ecosystem: Manifest())
+    assert lib["frozen_version"]("a", "energy") == 7
+    assert lib["frozen_version"]("a", "energy") == 7
+    with pytest.raises(RuntimeError, match="not frozen"):
+        lib["frozen_version"]("b", "energy")
+    assert len(reads) == 1
+
+
+def _finishing_context(summary):
+    return SimpleNamespace(
+        summary=summary,
+        primary_metric="mae",
+        task_id="task.one",
+        rid="r",
+        component="models/train/task.one",
+        fingerprint=lambda: "fp",
+    )
+
+
+@pytest.mark.parametrize(
+    ("summary", "expected"),
+    [
+        ([("naive", "baseline", "ok", 3.0), ("m", "candidate", "ok", 2.0)], True),
+        ([("naive", "baseline", "failed", None), ("m", "candidate", "ok", 2.0)], False),
+        ([("m", "candidate", "ok", 2.0)], False),
+    ],
+)
+def test_the_baseline_check_reads_the_results_held_in_memory(
+    lib, monkeypatch, capsys, summary, expected
+):
+    contexts, checks = [], []
+    monkeypatch.setitem(
+        lib,
+        "record_task_context",
+        lambda ctx, status, **kw: contexts.append((status, kw)),
+    )
+    monkeypatch.setitem(lib, "check", lambda *args, **kw: checks.append(args[3]))
+    lib["finish_task"](_finishing_context(summary))
+    assert checks == [expected]
+    assert contexts[0][0] == "finished"
+    assert f"baseline_ok={expected}" in contexts[0][1]["detail"]
+    assert "mae=" in capsys.readouterr().out

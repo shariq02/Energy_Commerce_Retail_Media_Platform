@@ -21,23 +21,8 @@
 
 # COMMAND ----------
 
-# DBTITLE 1,ML shared library
-# MAGIC %run ../_ml_common
-
-# COMMAND ----------
-
-# DBTITLE 1,ML inspection library
-# MAGIC %run ../_ml_inspect
-
-# COMMAND ----------
-
-# DBTITLE 1,ML build library
-# MAGIC %run ../_ml_fit
-
-# COMMAND ----------
-
-# DBTITLE 1,Zone weather library
-# MAGIC %run ../_ml_zone_weather
+# DBTITLE 1,ML library
+# MAGIC %run ../_ml_lib
 
 # COMMAND ----------
 
@@ -274,7 +259,6 @@ _spine = calendar.select(
     "month",
     "day_of_year",
     "iso_week",
-    "year",
     "is_holiday",
     "is_bridge_day",
     "local_day_hours",
@@ -906,24 +890,59 @@ target_volatility = (
 volatility_features = _volatility.select(
     "market_area_code", "local_date", "price_volatility_trailing_7d_lag2"
 )
-# the spike threshold is the 95th percentile of the train-partition days
-_train_from, _train_to = SPLIT_CALENDARS["energy_daily"]["train"]
-SPIKE_THRESHOLD = (
-    target_price_daily.filter(F.col("local_date").between(_train_from, _train_to))
-    .agg(F.percentile_approx("target_price_eur_per_mwh", 0.95).alias("p95"))
-    .first()["p95"]
+# a day is a spike when its price is above SPIKE_RATIO times the median of the
+# SPIKE_WINDOW_DAYS days before it, so the label follows short jumps and not the
+# price level of the year; the first days of an area have no history and no target
+SPIKE_WINDOW_DAYS = 90
+SPIKE_RATIO = 1.5
+_prior_days = (
+    Window.partitionBy("market_area_code")
+    .orderBy(F.datediff("local_date", F.lit("1970-01-01")))
+    .rangeBetween(-SPIKE_WINDOW_DAYS, -1)
 )
-target_spike = target_price_daily.select(
-    "market_area_code",
-    "local_date",
-    (F.col("target_price_eur_per_mwh") > F.lit(SPIKE_THRESHOLD)).alias(
-        "target_is_price_spike"
-    ),
-).withColumn("provenance_tier", F.lit("constructed"))
+_first_day = F.min("local_date").over(Window.partitionBy("market_area_code"))
+target_spike = (
+    target_price_daily.select(
+        "market_area_code",
+        "local_date",
+        "target_price_eur_per_mwh",
+        F.percentile_approx("target_price_eur_per_mwh", 0.5)
+        .over(_prior_days)
+        .alias("spike_baseline"),
+        F.date_add(_first_day, SPIKE_WINDOW_DAYS).alias("first_target_day"),
+    )
+    .filter(F.col("local_date") >= F.col("first_target_day"))
+    .select(
+        "market_area_code",
+        "local_date",
+        (
+            (F.col("spike_baseline") > 0)
+            & (
+                F.col("target_price_eur_per_mwh")
+                > F.lit(SPIKE_RATIO) * F.col("spike_baseline")
+            )
+        ).alias("target_is_price_spike"),
+    )
+    .withColumn("provenance_tier", F.lit("constructed"))
+)
 BLOCKS["price_spike"] = [
     (
-        "spike_threshold",
-        markdown_table(["percentile", "eur_per_mwh"], [("train p95", SPIKE_THRESHOLD)]),
+        "spike_days_per_year",
+        markdown_table(
+            ["year", "days", "spike_days"],
+            [
+                (r["year"], r["days"], r["spike_days"])
+                for r in target_spike.groupBy(F.year("local_date").alias("year"))
+                .agg(
+                    F.count(F.lit(1)).alias("days"),
+                    F.sum(F.col("target_is_price_spike").cast("int")).alias(
+                        "spike_days"
+                    ),
+                )
+                .orderBy("year")
+                .collect()
+            ],
+        ),
     )
 ]
 # German daily mean price against the daily mean price of each neighbour area; both

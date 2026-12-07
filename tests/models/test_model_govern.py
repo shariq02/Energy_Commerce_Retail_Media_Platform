@@ -1,4 +1,4 @@
-"""Unit tests for the registry and approval libraries under `databricks/models/lib`.
+"""Unit tests for the registry and approval libraries in `databricks/models/_model_lib.py`.
 
 The entry rules, the version planner, the reproducibility outcome, the approval rule
 engine and the findings and card texts are plain Python; each test builds the
@@ -187,6 +187,57 @@ def test_a_registered_entry_of_an_unapproved_task_is_a_problem(lib):
     first, _decided, _wanted, _new = _replaced(lib)
     problems = lib["planned_registry_problems"](first, [], [])
     assert {p[1] for p in problems} == {"registered but not approved"}
+
+
+def test_a_withdrawn_approval_retires_the_entries_and_a_new_one_restores_them(lib):
+    approved = _approvals(lib)
+    wanted = lib["registry_entries"](approved, {})
+    first = lib["plan_versions"]([], wanted, {}, "rid-1", NOW)
+    blocked = _approvals(lib, decision="not_approved")
+    for row in blocked:
+        row["run_id"] = "model-approval-2"
+    changes = lib["withdrawn_changes"](first, blocked)
+    new = lib["plan_versions"](first, [], changes, "rid-2", LATER)
+    assert [(r["lifecycle_status"], r["version"]) for r in new] == [("retired", 2)] * 2
+    assert new[0]["reason"] == (
+        "approval withdrawn: not_approved (approval run model-approval-2)"
+    )
+    assert lib["planned_registry_problems"](first, new, blocked) == []
+    assert lib["withdrawn_changes"]([*first, *new], blocked) == {}
+    again = lib["plan_versions"]([*first, *new], wanted, {}, "rid-3", LATER)
+    assert [(r["lifecycle_status"], r["version"]) for r in again] == [
+        ("registered", 3)
+    ] * 2
+    assert lib["planned_registry_problems"]([*first, *new], again, approved) == []
+
+
+def test_only_an_entry_that_is_not_retired_needs_a_card(lib, tmp_path):
+    wanted = lib["registry_entries"](_approvals(lib), {})
+    first = lib["plan_versions"]([], wanted, {}, "rid-1", NOW)
+    root = str(tmp_path)
+    assert len(lib["entries_without_card"](first, root)) == 2
+    retired = [{**r, "lifecycle_status": "retired"} for r in first]
+    assert lib["entries_without_card"](retired, root) == []
+    card = tmp_path / first[0]["card_path"]
+    card.parent.mkdir(parents=True)
+    card.write_text("card", encoding="utf-8")
+    assert lib["entries_without_card"](first, root) == []
+
+
+def test_a_model_that_comes_back_records_what_it_replaces(lib):
+    first, _decided, _wanted, new = _replaced(lib)
+    back = lib["registry_entries"](_approvals(lib), {})
+    rows = lib["plan_versions"]([*first, *new], back, {}, "rid-3", LATER)
+    row = next(r for r in rows if r["model_name"] == "cand")
+    assert (row["lifecycle_status"], row["version"]) == ("registered", 3)
+    assert row["replaces"] == "newcand@v1"
+
+
+def test_a_recommendation_alone_retires_nothing(lib):
+    wanted = lib["registry_entries"](_approvals(lib), {})
+    first = lib["plan_versions"]([], wanted, {}, "rid-1", NOW)
+    blocked = _approvals(lib, decision="not_approved", by="rule_engine")
+    assert lib["withdrawn_changes"](first, blocked) == {}
 
 
 def test_a_lifecycle_change_needs_a_reason_and_a_registered_entry(lib):

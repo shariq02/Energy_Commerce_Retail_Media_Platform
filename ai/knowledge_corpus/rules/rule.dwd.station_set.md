@@ -4,19 +4,19 @@ kind: rule
 ecosystem: energy
 source:
 - path: src/schemas/contracts/dwd.yml
-  sha256: d5c2f3fd5ab18edbc7086ec69acdece5ec039d8325c6645cec90304c632fd91c
-version: 1
-last_updated: '2026-10-06'
+  sha256: 9cefcd0388be0ccae6fcac58f48078ad2ac9daabf39c354cfc1a22c0512822fe
+version: 2
+last_updated: '2026-12-07'
 approval:
   status: approved
-  approver: mr.nobody
-  approved_at: '2026-10-07'
-  approved_version: 1
-  approved_content_hash: 25ac1d9792fb2f337dc58c81355adf2b623de152ea4f7fb582174b5e585725ce
+  approver: nobody
+  approved_at: '2026-12-07'
+  approved_version: 2
+  approved_content_hash: 7932d15d7d8210bb3a039880a48fc9eb6a1b61f36b537436c9eb737eecfda3e9
 ---
 
 # Rule: station_set (dwd)
 
-**Expression:** STATIONS_ID in the 28 curated numeric ids (scripts/download/download_dwd.py STATIONS); a non-listed value is a parser artefact
+**Expression:** STATIONS_ID in the 28 curated numeric ids (scripts/download/sources.yml dwd_stations); a non-listed value is a parser artefact
 
 **Severity:** block

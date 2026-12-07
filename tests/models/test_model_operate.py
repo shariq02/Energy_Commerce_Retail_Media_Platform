@@ -1,4 +1,4 @@
-"""Unit tests for the operate libraries under `databricks/models/lib` and for the
+"""Unit tests for the operate libraries in `databricks/models/_model_lib.py` and for the
 foundation model upload command.
 
 The reference profile, the comparison of a window, the performance check, the

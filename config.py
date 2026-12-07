@@ -83,8 +83,8 @@ LOGS_DATABRICKS_DIR = LOGS_DIR / "databricks"
 LOGS_API_DIR = LOGS_DIR / "api"
 LOGS_AI_DIR = LOGS_DIR / "ai"
 
-# ChromaDB vector store path
-CHROMA_DB_PATH = Path(os.getenv("CHROMA_DB_PATH", "./ai/vector_store/data"))
+# Local vector store path
+VECTOR_STORE_PATH = Path(os.getenv("VECTOR_STORE_PATH", "./ai/vector_store/data"))
 
 # Auto-create runtime directories on import
 for directory in [
@@ -102,7 +102,7 @@ for directory in [
     LOGS_DATABRICKS_DIR,
     LOGS_API_DIR,
     LOGS_AI_DIR,
-    CHROMA_DB_PATH,
+    VECTOR_STORE_PATH,
 ]:
     directory.mkdir(parents=True, exist_ok=True)
 
@@ -193,7 +193,7 @@ FASTAPI_CONFIG = {
 AI_CONFIG = {
     "llm_api_key": os.getenv("LLM_API_KEY"),
     "llm_model": os.getenv("LLM_MODEL"),
-    "chroma_db_path": str(CHROMA_DB_PATH),
+    "vector_store_path": str(VECTOR_STORE_PATH),
 }
 
 # Controlled tool-calling functions the LLM may use. The LLM never

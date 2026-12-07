@@ -2,9 +2,7 @@
 unit_id: governance.ai_security_and_governance
 kind: governance
 ecosystem: shared
-source:
-- name: governance_design
-  sha256: 2f497a6ac4c484727a3627f66ea5338a6d25a76209714a248548e2e10219b786
+source: []
 version: 1
 last_updated: '2026-10-07'
 approval:

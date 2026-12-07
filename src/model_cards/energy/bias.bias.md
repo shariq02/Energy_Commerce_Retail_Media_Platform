@@ -1,6 +1,6 @@
 # Model card: bias.bias
 
-_model `gbt_lightgbm`, dataset `bias`, frozen version 14, primary metric `mae` (lower is better). Generated: 2026-11-23T13:07Z_
+_model `gbt_lightgbm`, dataset `bias`, frozen version 66, primary metric `mae` (lower is better). Generated: 2026-12-07T18:46Z_
 
 ## Decision
 
@@ -9,7 +9,7 @@ _model `gbt_lightgbm`, dataset `bias`, frozen version 14, primary metric `mae` (
 - recommended by the rules: `approved_with_conditions`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: R07, R10, R11
+- rules applied: R07, R11
 
 ## Purpose and task
 
@@ -30,13 +30,13 @@ _model `gbt_lightgbm`, dataset `bias`, frozen version 14, primary metric `mae` (
 
 ## Data
 
-- frame: 3379 rows, columns 100, rows by partition {'test': 3379}
-- held-out read: partition test, frozen_delta_version 14, rows 3379, time_min 2025-01-01 00:00:00, time_max 2026-11-10 00:00:00, groups 679
-- frame: 1819 rows, columns 100, rows by partition {'validation': 1819}
+- frame: 3379 rows, columns 98, rows by partition {'test': 3379}
+- held-out read: partition test, frozen_delta_version 66, rows 3379, time_min 2025-01-01 00:00:00, time_max 2026-11-10 00:00:00, groups 679
+- frame: 1819 rows, columns 98, rows by partition {'validation': 1819}
 
 ## Training
 
-- model family: gbt_lightgbm; MLflow run `b75aa35aa30c4aed8ce5f0ef3e7d6fe3`
+- model family: gbt_lightgbm; MLflow run `ad93bc85e9304ce5b238941b71fee57d`
 - parameters: {'row_fraction': 1.0, 'n_estimators': 300, 'learning_rate': 0.05, 'num_leaves': 31}
 - library versions: lightgbm 4.7.0
 - processor type: not recorded for the training and evaluation runs
@@ -77,7 +77,7 @@ _model `gbt_lightgbm`, dataset `bias`, frozen version 14, primary metric `mae` (
 
 ## Disclosures
 
-- the held-out partition was read in at least 2 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
+- none
 
 ## Revalidation trigger
 

@@ -4,7 +4,7 @@ kind: contract
 ecosystem: energy
 source:
 - path: src/schemas/contracts/honda_iot.yml
-  sha256: ecce2378681f571721ff13c94ef4488889694aecc7508f455237a1737e27b568
+  sha256: 8886a0f42e0401e2314f6914cecd9187d04894ba1d7fb47b44b7930b5abd0b8d
 version: 1
 last_updated: '2026-10-06'
 approval:

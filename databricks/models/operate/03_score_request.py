@@ -26,28 +26,8 @@
 
 # COMMAND ----------
 
-# DBTITLE 1,Model shared library
-# MAGIC %run ../lib/_model_common
-
-# COMMAND ----------
-
-# DBTITLE 1,Model fit library
-# MAGIC %run ../lib/_model_fit
-
-# COMMAND ----------
-
-# DBTITLE 1,Model evaluation library
-# MAGIC %run ../lib/_model_evaluate
-
-# COMMAND ----------
-
-# DBTITLE 1,Model governance library
-# MAGIC %run ../lib/_model_govern
-
-# COMMAND ----------
-
-# DBTITLE 1,Model operate library
-# MAGIC %run ../lib/_model_operate
+# DBTITLE 1,Model library
+# MAGIC %run ../_model_lib
 
 # COMMAND ----------
 

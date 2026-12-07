@@ -20,13 +20,8 @@
 
 # COMMAND ----------
 
-# DBTITLE 1,ML shared library
-# MAGIC %run ../_ml_common
-
-# COMMAND ----------
-
-# DBTITLE 1,ML inspection library
-# MAGIC %run ../_ml_inspect
+# DBTITLE 1,ML library
+# MAGIC %run ../_ml_lib
 
 # COMMAND ----------
 
@@ -58,6 +53,9 @@ ONLY = ()
 
 # DBTITLE 1,Run identity
 rid = ml_run_id()
+# the audit rows are appended in batches of this size and once more at the end
+AUDIT_BATCH_ROWS = 200
+start_log_batch()
 
 # COMMAND ----------
 
@@ -73,6 +71,7 @@ def audit(gate, eco, dataset_id, check_name, ok, detail=""):
     record_check(
         f"ml/gate/{gate}/{dataset_id}", SOURCE, check_name, ok, detail=detail, rid=rid
     )
+    flush_log_batch(AUDIT_BATCH_ROWS)
 
 
 def fitted_datasets(eco):
@@ -220,6 +219,9 @@ for eco in ECOSYSTEMS:
 # DBTITLE 1,Leakage -- no few columns reproduce the label, and the null gap by partition
 PROXY_SAMPLE_ROWS = 60_000
 NULL_GAP_SHOWN = 0.2
+# groups of columns that carry article text or literature counts; a tree on the group
+# alone must not give the label away
+TEXT_BLOCKS = ("wikipedia_lead_component_", "literature_europepmc_")
 
 
 def feature_columns(eco, ds, cols):
@@ -237,12 +239,7 @@ for eco in ECOSYSTEMS:
         features = feature_columns(eco, ds, cols)
         frame = read_dataset(ds)
         train = frame.filter(F.col("partition") == "train")
-        values = (
-            {r[0] for r in train.select(target).distinct().limit(3).collect()}
-            if target and target in cols
-            else set()
-        )
-        if features and values and values <= {0, 1}:
+        if features and target and target in cols:
             total = train.count()
             share = min(1.0, PROXY_SAMPLE_ROWS * 1.2 / max(total, 1))
             sample = (
@@ -251,15 +248,63 @@ for eco in ECOSYSTEMS:
                 .limit(PROXY_SAMPLE_ROWS)
                 .toPandas()
             )
-            found = label_proxy_columns(sample, target, features)
+            labelled = sample[sample[target].notna()]
+            kind = label_kind(labelled, target)
+            tree_share, tree_used = tree_error_share(labelled, target, features)
+            if kind == "binary":
+                found = label_proxy_columns(labelled, target, features)
+            elif kind:
+                hit = tree_share is not None and tree_share <= PROXY_ERROR_SHARE
+                how = f"tree of depth {PROXY_TREE_DEPTH}"
+                found = [(c, how) for c in tree_used] if hit else []
+            if kind:
+                audit(
+                    LEAKAGE,
+                    eco,
+                    ds,
+                    "no_few_columns_reproduce_the_label",
+                    not found,
+                    f"columns={[f'{c} ({how})' for c, how in found[:12]]}",
+                )
+            if kind == "binary":
+                listed = single_column_proxies(
+                    labelled, target, features, PROXY_LISTED_ERROR_SHARE
+                )
+                shown = [f"{c} {e:.2f}" for c, e in listed[:12]]
+                audit(
+                    LEAKAGE,
+                    eco,
+                    ds,
+                    "strong_single_column_listed",
+                    True,
+                    f"error share against the best constant guess: {shown}",
+                )
             audit(
                 LEAKAGE,
                 eco,
                 ds,
-                "no_few_columns_reproduce_the_label",
-                not found,
-                f"columns={[f'{c} ({how})' for c, how in found[:12]]}",
+                "tree_error_share_listed",
+                True,
+                f"{kind} label, tree of depth {PROXY_TREE_DEPTH} on all features: "
+                + ("not evaluated" if tree_share is None else f"{tree_share:.2f}"),
             )
+            for prefix in TEXT_BLOCKS:
+                block = [c for c in features if c.startswith(prefix)]
+                if not block:
+                    continue
+                block_share, _used = tree_error_share(labelled, target, block)
+                audit(
+                    LEAKAGE,
+                    eco,
+                    ds,
+                    "no_text_block_reproduces_the_label",
+                    block_share is None or block_share > PROXY_ERROR_SHARE,
+                    f"{prefix}* ({len(block)} columns), tree of depth "
+                    f"{PROXY_TREE_DEPTH}: "
+                    + (
+                        "not evaluated" if block_share is None else f"{block_share:.2f}"
+                    ),
+                )
         rates = (
             frame.groupBy("partition")
             .agg(
@@ -422,7 +467,7 @@ for sub in (*BUILD_DIRS, "."):
     if not _os.path.isdir(d):
         continue
     for name in sorted(_os.listdir(d)):
-        if not name.endswith(".py") or (sub == "." and name != "_ml_fit.py"):
+        if not name.endswith(".py") or (sub == "." and name != "_ml_lib.py"):
             continue
         with open(_os.path.join(d, name), encoding="utf-8") as fh:
             if _pat.search(fh.read()):
@@ -585,6 +630,7 @@ print(
 # COMMAND ----------
 
 # DBTITLE 1,Write the gate results and fail on any FAIL
+stop_log_batch()  # the held audit rows are stored before any failure is raised
 for eco in ECOSYSTEMS:
     for gate in (LEAKAGE, NULLS):
         mine = [

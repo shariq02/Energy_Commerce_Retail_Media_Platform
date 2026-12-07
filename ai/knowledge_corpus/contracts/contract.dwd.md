@@ -4,7 +4,7 @@ kind: contract
 ecosystem: energy
 source:
 - path: src/schemas/contracts/dwd.yml
-  sha256: d5c2f3fd5ab18edbc7086ec69acdece5ec039d8325c6645cec90304c632fd91c
+  sha256: 9cefcd0388be0ccae6fcac58f48078ad2ac9daabf39c354cfc1a22c0512822fe
 version: 1
 last_updated: '2026-10-06'
 approval:

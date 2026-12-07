@@ -1,6 +1,6 @@
 # Model card: benchmark_clinvar_vs_benign.label
 
-_model `logistic`, dataset `benchmark_clinvar_vs_benign`, frozen version 56, primary metric `pr_auc` (higher is better). Generated: 2026-11-23T13:07Z_
+_model `gbt_lightgbm`, dataset `benchmark_clinvar_vs_benign`, frozen version 193, primary metric `pr_auc` (higher is better). Generated: 2026-12-07T18:46Z_
 
 ## Decision
 
@@ -9,7 +9,7 @@ _model `logistic`, dataset `benchmark_clinvar_vs_benign`, frozen version 56, pri
 - recommended by the rules: `approved`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: R10
+- rules applied: none
 
 ## Purpose and task
 
@@ -30,30 +30,30 @@ _model `logistic`, dataset `benchmark_clinvar_vs_benign`, frozen version 56, pri
 
 ## Data
 
-- frame: 8007 rows, columns 28, rows by partition {'test': 8007}
-- held-out read: partition test, frozen_delta_version 56, rows 8007, groups 1180
-- frame: 7120 rows, columns 28, rows by partition {'validation': 7120}
+- frame: 8007 rows, columns 22, rows by partition {'test': 8007}
+- held-out read: partition test, frozen_delta_version 193, rows 8007, groups 1180
+- frame: 7120 rows, columns 22, rows by partition {'validation': 7120}
 
 ## Training
 
-- model family: logistic; MLflow run `22a3b93fc19a4607940ac5c8bc814297`
-- parameters: {'row_fraction': 1.0, 'C': 1.0}
-- library versions: sklearn 1.7.2
+- model family: gbt_lightgbm; MLflow run `3ff5f4d0c0374a59b90ca96da8079d6a`
+- parameters: {'row_fraction': 1.0, 'n_estimators': 300, 'learning_rate': 0.05, 'num_leaves': 15, 'min_child_samples': 50}
+- library versions: lightgbm 4.7.0
 - processor type: not recorded for the training and evaluation runs
 
 ## Metrics
 
-| metric | logistic held-out | logistic validation | base_rate held-out |
+| metric | gbt_lightgbm held-out | gbt_lightgbm validation | base_rate held-out |
 |---|---|---|---|
 | base_rate | 0.4339 | 0.4667 | 0.4339 |
-| calibration_error | 0.01267 | 0.02502 | 0.007292 |
-| log_loss | 0.3365 | 0.3474 | 0.6845 |
-| pr_auc | 0.9085 | 0.9182 | 0.4339 |
-| pr_auc_lift | 2.094 | 1.967 | 1 |
-| primary_change_relative | 0.01048 |  | 0.07037 |
-| skill_primary | 0.4747 |  |  |
-| skill_primary_ci_high | 0.5097 |  |  |
-| skill_primary_ci_low | 0.4334 |  |  |
+| calibration_error | 0.007735 | 0.0228 | 0.007292 |
+| log_loss | 0.3322 | 0.3409 | 0.6845 |
+| pr_auc | 0.9089 | 0.9204 | 0.4339 |
+| pr_auc_lift | 2.095 | 1.972 | 1 |
+| primary_change_relative | 0.01251 |  | 0.07037 |
+| skill_primary | 0.475 |  |  |
+| skill_primary_ci_high | 0.5065 |  |  |
+| skill_primary_ci_low | 0.4323 |  |  |
 
 ## Flags
 
@@ -65,7 +65,7 @@ _model `logistic`, dataset `benchmark_clinvar_vs_benign`, frozen version 56, pri
 
 ## Disclosures
 
-- the held-out partition was read in at least 2 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
+- none
 
 ## Revalidation trigger
 

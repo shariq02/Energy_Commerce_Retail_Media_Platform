@@ -22,23 +22,8 @@
 
 # COMMAND ----------
 
-# DBTITLE 1,ML shared library
-# MAGIC %run ../_ml_common
-
-# COMMAND ----------
-
-# DBTITLE 1,ML inspection library
-# MAGIC %run ../_ml_inspect
-
-# COMMAND ----------
-
-# DBTITLE 1,ML build library
-# MAGIC %run ../_ml_fit
-
-# COMMAND ----------
-
-# DBTITLE 1,Zone weather library
-# MAGIC %run ../_ml_zone_weather
+# DBTITLE 1,ML library
+# MAGIC %run ../_ml_lib
 
 # COMMAND ----------
 
@@ -587,10 +572,6 @@ zone_generation = (
         "left",
     )
     .drop("_capacity_carrier")
-    .withColumn(
-        "trend_years",
-        F.datediff("local_date", F.lit("2018-10-01").cast("date")) / 365.25,
-    )
 )
 BLOCKS["zone_generation"].append(
     (

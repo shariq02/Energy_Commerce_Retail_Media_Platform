@@ -1,6 +1,6 @@
 # Model card: survival.unit_lifetime
 
-_model `boosted_cox_xgboost`, dataset `survival`, frozen version 34, primary metric `concordance` (higher is better). Generated: 2026-11-23T13:07Z_
+_model `boosted_cox_xgboost`, dataset `survival`, frozen version 100, primary metric `concordance` (higher is better). Generated: 2026-12-07T18:46Z_
 
 ## Decision
 
@@ -9,7 +9,7 @@ _model `boosted_cox_xgboost`, dataset `survival`, frozen version 34, primary met
 - recommended by the rules: `approved_with_conditions`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: R10, R12
+- rules applied: R12
 
 ## Purpose and task
 
@@ -31,7 +31,7 @@ _model `boosted_cox_xgboost`, dataset `survival`, frozen version 34, primary met
 ## Data
 
 - frame: 5244 rows, columns 21, rows by partition {'test': 5244}
-- held-out read: partition test, frozen_delta_version 34, rows 5244, groups 5244
+- held-out read: partition test, frozen_delta_version 100, rows 5244, groups 5244
 - frame: 5243 rows, columns 21, rows by partition {'validation': 5243}
 - events in the frozen data, train: 1895 of 24469 rows
 - events in the frozen data, validation: 406 of 5243 rows
@@ -39,7 +39,7 @@ _model `boosted_cox_xgboost`, dataset `survival`, frozen version 34, primary met
 
 ## Training
 
-- model family: boosted_cox_xgboost; MLflow run `97f69ea4bc35421fb7300a2c55034ec3`
+- model family: boosted_cox_xgboost; MLflow run `cc64bea95d8e4e2c93484283c25e86d8`
 - parameters: {'entry': 'ignored', 'row_fraction': 1.0}
 - library versions: not recorded
 - processor type: not recorded for the training and evaluation runs
@@ -72,7 +72,7 @@ _model `boosted_cox_xgboost`, dataset `survival`, frozen version 34, primary met
 
 ## Disclosures
 
-- the held-out partition was read in at least 2 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
+- none
 
 ## Revalidation trigger
 

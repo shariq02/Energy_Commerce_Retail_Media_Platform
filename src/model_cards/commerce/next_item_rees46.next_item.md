@@ -1,6 +1,6 @@
 # Model card: next_item_rees46.next_item
 
-_model `sequence_transformer`, dataset `next_item_rees46`, frozen version 28, primary metric `ndcg_at_10` (higher is better). Generated: 2026-11-23T13:07Z_
+_model `sequence_transformer`, dataset `next_item_rees46`, frozen version 59, primary metric `ndcg_at_10` (higher is better). Generated: 2026-12-07T18:46Z_
 
 ## Decision
 
@@ -9,7 +9,7 @@ _model `sequence_transformer`, dataset `next_item_rees46`, frozen version 28, pr
 - recommended by the rules: `approved`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: R10
+- rules applied: none
 
 ## Purpose and task
 
@@ -31,12 +31,12 @@ _model `sequence_transformer`, dataset `next_item_rees46`, frozen version 28, pr
 ## Data
 
 - frame: 695418 rows, columns 6, rows by partition {'test': 695418}
-- held-out read: partition test, frozen_delta_version 28, rows 300524, groups 21853
+- held-out read: partition test, frozen_delta_version 59, rows 300524, groups 21853
 - frame: 688462 rows, columns 6, rows by partition {'validation': 688462}
 
 ## Training
 
-- model family: sequence_transformer; MLflow run `db94d8614568422a836f7b26d7ae87cb`
+- model family: sequence_transformer; MLflow run `c57601305bd24dc3830b91dcb41c6cb8`
 - parameters: {'vocab': 20000, 'dim': 64, 'epochs': 2, 'history': 10, 'train_rows': 1000000, 'eval_rows': 302614, 'row_fraction': 1.0}
 - library versions: torch 2.14.1+cpu
 - processor type: not recorded for the training and evaluation runs
@@ -67,7 +67,7 @@ _model `sequence_transformer`, dataset `next_item_rees46`, frozen version 28, pr
 
 ## Disclosures
 
-- the held-out partition was read in at least 2 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
+- none
 
 ## Revalidation trigger
 

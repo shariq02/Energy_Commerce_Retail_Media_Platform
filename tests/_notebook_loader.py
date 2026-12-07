@@ -19,9 +19,14 @@ tests built on this loader and must not be exercised through it.
 from __future__ import annotations
 
 import ast
+import datetime
+import re
 import sys
+import time
 import types
 from pathlib import Path
+
+import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -117,44 +122,40 @@ def load_gold_common() -> dict:
 
 
 def load_wikipedia_library() -> dict:
-    """The Silver and Gold shared libraries, then
-    `databricks/knowledge/wikipedia/_wikipedia_common.py` -- the `%run` chain of the
-    Wikipedia notebooks (pure functions only; the model libraries load inside
-    functions)."""
+    """The Silver and Gold shared libraries, then the `Library --` cells of
+    `databricks/knowledge.py` (definitions only; the other cells need a cluster)."""
     namespace = load_gold_common()
-    return _exec_notebook(
-        REPO_ROOT / "databricks" / "knowledge" / "wikipedia" / "_wikipedia_common.py",
-        namespace,
-    )
+    namespace.update(_dt=datetime, re=re, time=time, np=np)
+    path = REPO_ROOT / "databricks" / "knowledge.py"
+    for cell in path.read_text(encoding="utf-8").split("# COMMAND ----------"):
+        if "# DBTITLE 1,Library --" in cell:
+            exec(compile(cell, str(path), "exec"), namespace)  # noqa: S102
+    return namespace
 
 
 def load_ml_common() -> dict:
-    """Silver and Gold shared libraries in order, then `_ml_common.py` -- the
-    same `%run` chain the ML notebooks use."""
+    """Silver and Gold shared libraries in order, then `_ml_lib.py` -- the same
+    `%run` chain the ML notebooks use (the one ML library holds the plumbing, the
+    build of a dataset, the inspection and the zone weather)."""
     namespace = load_gold_common()
-    return _exec_notebook(REPO_ROOT / "databricks" / "ml" / "_ml_common.py", namespace)
+    return _exec_notebook(REPO_ROOT / "databricks" / "ml" / "_ml_lib.py", namespace)
 
 
 def load_ml_inspect() -> dict:
-    """The ML shared library, then `_ml_inspect.py` (the pure label-proxy check)."""
-    namespace = load_ml_common()
-    return _exec_notebook(REPO_ROOT / "databricks" / "ml" / "_ml_inspect.py", namespace)
+    """The ML library; the label-proxy check lives in it (an alias of
+    `load_ml_common`)."""
+    return load_ml_common()
 
 
 def load_model_common() -> dict:
-    """The ML shared library chain, then `databricks/models/lib/_model_common.py`."""
+    """The ML library chain, then `databricks/models/_model_lib.py` -- the one
+    model library (plumbing, fit, evaluation, governance and operation)."""
     namespace = load_ml_common()
     return _exec_notebook(
-        REPO_ROOT / "databricks" / "models" / "lib" / "_model_common.py", namespace
+        REPO_ROOT / "databricks" / "models" / "_model_lib.py", namespace
     )
 
 
 def load_model_libs() -> dict:
-    """The model libraries in the order the notebooks `%run` them: common (with the
-    metrics), fit, evaluate, govern, operate."""
-    namespace = load_model_common()
-    for name in ("_model_fit", "_model_evaluate", "_model_govern", "_model_operate"):
-        _exec_notebook(
-            REPO_ROOT / "databricks" / "models" / "lib" / f"{name}.py", namespace
-        )
-    return namespace
+    """The model library (an alias of `load_model_common`)."""
+    return load_model_common()

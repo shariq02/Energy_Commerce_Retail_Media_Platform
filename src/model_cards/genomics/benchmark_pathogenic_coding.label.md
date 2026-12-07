@@ -1,6 +1,6 @@
 # Model card: benchmark_pathogenic_coding.label
 
-_model `gbt_lightgbm`, dataset `benchmark_pathogenic_coding`, frozen version 56, primary metric `pr_auc` (higher is better). Generated: 2026-11-23T13:07Z_
+_model `gbt_lightgbm`, dataset `benchmark_pathogenic_coding`, frozen version 193, primary metric `pr_auc` (higher is better). Generated: 2026-12-07T18:46Z_
 
 ## Decision
 
@@ -9,7 +9,7 @@ _model `gbt_lightgbm`, dataset `benchmark_pathogenic_coding`, frozen version 56,
 - recommended by the rules: `approved`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: R10
+- rules applied: none
 
 ## Purpose and task
 
@@ -30,14 +30,14 @@ _model `gbt_lightgbm`, dataset `benchmark_pathogenic_coding`, frozen version 56,
 
 ## Data
 
-- frame: 1018 rows, columns 28, rows by partition {'test': 1018}
-- held-out read: partition test, frozen_delta_version 56, rows 1018
-- frame: 5719 rows, columns 28, rows by partition {'validation': 5719}
+- frame: 1018 rows, columns 23, rows by partition {'test': 1018}
+- held-out read: partition test, frozen_delta_version 193, rows 1018
+- frame: 5737 rows, columns 23, rows by partition {'validation': 5737}
 
 ## Training
 
-- model family: gbt_lightgbm; MLflow run `9c9e61685882438f98c13f79d4ad6230`
-- parameters: {'row_fraction': 1.0, 'n_estimators': 300, 'learning_rate': 0.05, 'num_leaves': 31}
+- model family: gbt_lightgbm; MLflow run `cf1210e0373b4a889e93b93065e9f67d`
+- parameters: {'row_fraction': 1.0, 'n_estimators': 300, 'learning_rate': 0.05, 'num_leaves': 15, 'min_child_samples': 50}
 - library versions: lightgbm 4.7.0
 - processor type: not recorded for the training and evaluation runs
 
@@ -45,15 +45,15 @@ _model `gbt_lightgbm`, dataset `benchmark_pathogenic_coding`, frozen version 56,
 
 | metric | gbt_lightgbm held-out | gbt_lightgbm validation | base_rate held-out |
 |---|---|---|---|
-| base_rate | 0.4528 | 0.5567 | 0.4528 |
-| calibration_error | 1.52e-07 | 1.48e-07 | 0.1125 |
-| log_loss | 1.52e-07 | 1.48e-07 | 0.7142 |
-| pr_auc | 1 | 1 | 0.4528 |
-| pr_auc_lift | 2.208 | 1.796 | 1 |
-| primary_change_relative | 0 |  | 0.1866 |
-| skill_primary | 0.5472 |  |  |
-| skill_primary_ci_high | 0.5738 |  |  |
-| skill_primary_ci_low | 0.5167 |  |  |
+| base_rate | 0.4528 | 0.5545 | 0.4528 |
+| calibration_error | 0.02864 | 0.01177 | 0.1129 |
+| log_loss | 0.2103 | 0.225 | 0.7143 |
+| pr_auc | 0.9302 | 0.9489 | 0.4528 |
+| pr_auc_lift | 2.054 | 1.711 | 1 |
+| primary_change_relative | 0.01966 |  | 0.1833 |
+| skill_primary | 0.4773 |  |  |
+| skill_primary_ci_high | 0.497 |  |  |
+| skill_primary_ci_low | 0.4364 |  |  |
 
 ## Flags
 
@@ -65,7 +65,7 @@ _model `gbt_lightgbm`, dataset `benchmark_pathogenic_coding`, frozen version 56,
 
 ## Disclosures
 
-- the held-out partition was read in at least 2 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
+- none
 
 ## Revalidation trigger
 
@@ -73,4 +73,4 @@ _model `gbt_lightgbm`, dataset `benchmark_pathogenic_coding`, frozen version 56,
 
 ## Baseline fallback
 
-- `base_rate`: validation 0.5567, held-out 0.4528 on `pr_auc`
+- `base_rate`: validation 0.5545, held-out 0.4528 on `pr_auc`

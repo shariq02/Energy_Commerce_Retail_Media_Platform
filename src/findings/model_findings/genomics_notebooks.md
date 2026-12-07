@@ -1,45 +1,45 @@
 # GENOMICS NOTEBOOK FINDINGS
 
-_Merged by the findings gate from the files of the model notebooks; a section is replaced when its notebook runs again. Generated: 2026-11-23T14:42Z_
+_Merged by the findings gate from the files of the model notebooks; a section is replaced when its notebook runs again. Generated: 2026-12-07T20:49Z_
 
 <!-- section: genomics__approve__01_recommend -->
 ## Approval Recommendation
 
 ### model_approval
 
-39 row(s), first 30 shown
+75 row(s), first 30 shown
 
 | task_id | model_name | role | decision | restriction | overridden | primary_metric | validation_value | evaluated_value |
 |---|---|---|---|---|---|---|---|---|
-| variant_pathogenicity.pathogenic | gbt_lightgbm | selected | approved |  | False | pr_auc | 1.0 | 0.9991 |
-| variant_pathogenicity.pathogenic | gbt_sklearn | runner_up | not_approved |  | False | pr_auc | 1.0 | 0.9988 |
-| variant_pathogenicity.pathogenic | base_rate | baseline_fallback | approved |  | False | pr_auc | 0.2085 | 0.2315 |
-| variant_high_impact.high_impact | gbt_lightgbm | selected | approved |  | False | pr_auc | 1.0 | 1.0 |
-| variant_high_impact.high_impact | gbt_sklearn | runner_up | not_approved |  | False | pr_auc | 1.0 | 1.0 |
-| variant_high_impact.high_impact | base_rate | baseline_fallback | approved |  | False | pr_auc | 0.3755 | 0.3627 |
-| variant_carrier_screening.carrier | gbt_lightgbm | selected | approved |  | False | pr_auc | 1.0 | 1.0 |
-| variant_carrier_screening.carrier | gbt_sklearn | runner_up | not_approved |  | False | pr_auc | 1.0 | 1.0 |
-| variant_carrier_screening.carrier | base_rate | baseline_fallback | approved |  | False | pr_auc | 0.0906 | 0.0887 |
-| variant_actionable_rare.actionable | gbt_lightgbm | selected | approved |  | False | pr_auc | 1.0 | 1.0 |
-| variant_actionable_rare.actionable | gbt_sklearn | runner_up | not_approved |  | False | pr_auc | 1.0 | 1.0 |
-| variant_actionable_rare.actionable | base_rate | baseline_fallback | approved |  | False | pr_auc | 0.0139 | 0.0149 |
-| structural_variant_disruption.disruption | gbt_lightgbm | selected | approved |  | False | pr_auc | 1.0 | 1.0 |
-| structural_variant_disruption.disruption | gbt_sklearn | runner_up | not_approved |  | False | pr_auc | 1.0 | 1.0 |
+| variant_pathogenicity.pathogenic | gbt_lightgbm | selected | not_approved |  | False | pr_auc | 0.9961 | 0.9905 |
+| variant_pathogenicity.pathogenic | logistic | runner_up | not_approved |  | False | pr_auc | 0.9883 | 0.9694 |
+| variant_pathogenicity.pathogenic | base_rate | baseline_fallback | approved |  | False | pr_auc | 0.2092 | 0.2315 |
+| variant_high_impact.high_impact | gbt_lightgbm | selected | approved |  | False | pr_auc | 0.9874 | 0.9876 |
+| variant_high_impact.high_impact | logistic | runner_up | not_approved |  | False | pr_auc | 0.9773 | 0.9754 |
+| variant_high_impact.high_impact | base_rate | baseline_fallback | approved |  | False | pr_auc | 0.3754 | 0.3627 |
+| variant_carrier_screening.carrier | gbt_lightgbm | selected | approved |  | False | pr_auc | 0.6498 | 0.647 |
+| variant_carrier_screening.carrier | logistic | runner_up | not_approved |  | False | pr_auc | 0.47 | 0.4702 |
+| variant_carrier_screening.carrier | base_rate | baseline_fallback | approved |  | False | pr_auc | 0.0903 | 0.0887 |
+| variant_actionable_rare.actionable | gbt_lightgbm | selected | approved |  | False | pr_auc | 0.9456 | 0.9505 |
+| variant_actionable_rare.actionable | logistic | runner_up | not_approved |  | False | pr_auc | 0.8253 | 0.8501 |
+| variant_actionable_rare.actionable | base_rate | baseline_fallback | approved |  | False | pr_auc | 0.0138 | 0.0149 |
+| structural_variant_disruption.disruption | gbt_lightgbm | selected | not_approved |  | False | pr_auc | 0.9998 | 0.9998 |
+| structural_variant_disruption.disruption | logistic | runner_up | not_approved |  | False | pr_auc | 0.9994 | 0.9994 |
 | structural_variant_disruption.disruption | base_rate | baseline_fallback | approved |  | False | pr_auc | 0.8285 | 0.8287 |
-| gene_pharmacogene.pharmacogene | logistic | selected | approved |  | False | pr_auc | 1.0 | 1.0 |
-| gene_pharmacogene.pharmacogene | gbt_lightgbm | runner_up | not_approved |  | False | pr_auc | 1.0 | 1.0 |
+| gene_pharmacogene.pharmacogene | gbt_lightgbm | selected | approved |  | False | pr_auc | 0.9937 | 0.9939 |
+| gene_pharmacogene.pharmacogene | logistic | runner_up | not_approved |  | False | pr_auc | 0.9777 | 0.9803 |
 | gene_pharmacogene.pharmacogene | base_rate | baseline_fallback | approved |  | False | pr_auc | 0.1086 | 0.1096 |
-| gene_cancer_role.cancer_role | gbt_lightgbm | selected | approved |  | False | balanced_accuracy | 0.8406 | 0.8668 |
-| gene_cancer_role.cancer_role | gbt_sklearn | runner_up | not_approved |  | False | balanced_accuracy | 0.8406 | 0.8668 |
+| gene_cancer_role.cancer_role | gbt_lightgbm | selected | approved |  | False | balanced_accuracy | 0.8474 | 0.8598 |
+| gene_cancer_role.cancer_role | logistic_numeric | runner_up | not_approved |  | False | balanced_accuracy | 0.8018 | 0.8442 |
 | gene_cancer_role.cancer_role | majority_class | baseline_fallback | approved |  | False | balanced_accuracy | 0.3333 | 0.3333 |
-| benchmark_clinvar_vs_benign.label | logistic | selected | approved |  | False | pr_auc | 0.9182 | 0.9085 |
-| benchmark_clinvar_vs_benign.label | gbt_lightgbm | runner_up | not_approved |  | False | pr_auc | 0.9152 | 0.91 |
+| benchmark_clinvar_vs_benign.label | gbt_lightgbm | selected | approved |  | False | pr_auc | 0.9204 | 0.9089 |
+| benchmark_clinvar_vs_benign.label | logistic | runner_up | not_approved |  | False | pr_auc | 0.9188 | 0.907 |
 | benchmark_clinvar_vs_benign.label | base_rate | baseline_fallback | approved |  | False | pr_auc | 0.4667 | 0.4339 |
-| benchmark_gnomad_balanced.label | gbt_sklearn | selected | approved |  | False | pr_auc | 0.5623 | 0.5585 |
-| benchmark_gnomad_balanced.label | gbt_lightgbm | runner_up | not_approved |  | False | pr_auc | 0.5618 | 0.558 |
+| benchmark_gnomad_balanced.label | logistic | selected | approved_with_conditions |  | False | pr_auc | 0.5 | 0.4992 |
+| benchmark_gnomad_balanced.label | gbt_lightgbm | runner_up | not_approved |  | False | pr_auc | 0.4993 | 0.4994 |
 | benchmark_gnomad_balanced.label | base_rate | baseline_fallback | approved |  | False | pr_auc | 0.5 | 0.4992 |
-| benchmark_proteingym_clinical.label | gbt_lightgbm | selected | approved |  | False | pr_auc | 0.7355 | 0.7464 |
-| benchmark_proteingym_clinical.label | gbt_sklearn | runner_up | not_approved |  | False | pr_auc | 0.7344 | 0.7461 |
+| benchmark_proteingym_clinical.label | gbt_lightgbm | selected | approved |  | False | pr_auc | 0.7406 | 0.7472 |
+| benchmark_proteingym_clinical.label | logistic | runner_up | not_approved |  | False | pr_auc | 0.7062 | 0.6875 |
 | benchmark_proteingym_clinical.label | base_rate | baseline_fallback | approved |  | False | pr_auc | 0.4891 | 0.5181 |
 
 <!-- section: genomics__approve__02_record_decisions -->
@@ -47,84 +47,84 @@ _Merged by the findings gate from the files of the model notebooks; a section is
 
 ### model_approval
 
-39 row(s), first 30 shown
+75 row(s), first 30 shown
 
 | task_id | model_name | role | decision | restriction | overridden | primary_metric | validation_value | evaluated_value |
 |---|---|---|---|---|---|---|---|---|
-| variant_pathogenicity.pathogenic | gbt_lightgbm | selected | approved |  | False | pr_auc | 1.0 | 0.9991 |
-| variant_pathogenicity.pathogenic | gbt_sklearn | runner_up | not_approved |  | False | pr_auc | 1.0 | 0.9988 |
-| variant_pathogenicity.pathogenic | base_rate | baseline_fallback | approved |  | False | pr_auc | 0.2085 | 0.2315 |
-| variant_high_impact.high_impact | gbt_lightgbm | selected | approved |  | False | pr_auc | 1.0 | 1.0 |
-| variant_high_impact.high_impact | gbt_sklearn | runner_up | not_approved |  | False | pr_auc | 1.0 | 1.0 |
-| variant_high_impact.high_impact | base_rate | baseline_fallback | approved |  | False | pr_auc | 0.3755 | 0.3627 |
-| variant_carrier_screening.carrier | gbt_lightgbm | selected | approved |  | False | pr_auc | 1.0 | 1.0 |
-| variant_carrier_screening.carrier | gbt_sklearn | runner_up | not_approved |  | False | pr_auc | 1.0 | 1.0 |
-| variant_carrier_screening.carrier | base_rate | baseline_fallback | approved |  | False | pr_auc | 0.0906 | 0.0887 |
-| variant_actionable_rare.actionable | gbt_lightgbm | selected | approved |  | False | pr_auc | 1.0 | 1.0 |
-| variant_actionable_rare.actionable | gbt_sklearn | runner_up | not_approved |  | False | pr_auc | 1.0 | 1.0 |
-| variant_actionable_rare.actionable | base_rate | baseline_fallback | approved |  | False | pr_auc | 0.0139 | 0.0149 |
-| structural_variant_disruption.disruption | gbt_lightgbm | selected | approved |  | False | pr_auc | 1.0 | 1.0 |
-| structural_variant_disruption.disruption | gbt_sklearn | runner_up | not_approved |  | False | pr_auc | 1.0 | 1.0 |
+| variant_pathogenicity.pathogenic | gbt_lightgbm | selected | not_approved |  | False | pr_auc | 0.9961 | 0.9905 |
+| variant_pathogenicity.pathogenic | logistic | runner_up | not_approved |  | False | pr_auc | 0.9883 | 0.9694 |
+| variant_pathogenicity.pathogenic | base_rate | baseline_fallback | approved |  | False | pr_auc | 0.2092 | 0.2315 |
+| variant_high_impact.high_impact | gbt_lightgbm | selected | approved |  | False | pr_auc | 0.9874 | 0.9876 |
+| variant_high_impact.high_impact | logistic | runner_up | not_approved |  | False | pr_auc | 0.9773 | 0.9754 |
+| variant_high_impact.high_impact | base_rate | baseline_fallback | approved |  | False | pr_auc | 0.3754 | 0.3627 |
+| variant_carrier_screening.carrier | gbt_lightgbm | selected | approved |  | False | pr_auc | 0.6498 | 0.647 |
+| variant_carrier_screening.carrier | logistic | runner_up | not_approved |  | False | pr_auc | 0.47 | 0.4702 |
+| variant_carrier_screening.carrier | base_rate | baseline_fallback | approved |  | False | pr_auc | 0.0903 | 0.0887 |
+| variant_actionable_rare.actionable | gbt_lightgbm | selected | approved |  | False | pr_auc | 0.9456 | 0.9505 |
+| variant_actionable_rare.actionable | logistic | runner_up | not_approved |  | False | pr_auc | 0.8253 | 0.8501 |
+| variant_actionable_rare.actionable | base_rate | baseline_fallback | approved |  | False | pr_auc | 0.0138 | 0.0149 |
+| structural_variant_disruption.disruption | gbt_lightgbm | selected | not_approved |  | False | pr_auc | 0.9998 | 0.9998 |
+| structural_variant_disruption.disruption | logistic | runner_up | not_approved |  | False | pr_auc | 0.9994 | 0.9994 |
 | structural_variant_disruption.disruption | base_rate | baseline_fallback | approved |  | False | pr_auc | 0.8285 | 0.8287 |
-| gene_pharmacogene.pharmacogene | logistic | selected | approved |  | False | pr_auc | 1.0 | 1.0 |
-| gene_pharmacogene.pharmacogene | gbt_lightgbm | runner_up | not_approved |  | False | pr_auc | 1.0 | 1.0 |
+| gene_pharmacogene.pharmacogene | gbt_lightgbm | selected | approved |  | False | pr_auc | 0.9937 | 0.9939 |
+| gene_pharmacogene.pharmacogene | logistic | runner_up | not_approved |  | False | pr_auc | 0.9777 | 0.9803 |
 | gene_pharmacogene.pharmacogene | base_rate | baseline_fallback | approved |  | False | pr_auc | 0.1086 | 0.1096 |
-| gene_cancer_role.cancer_role | gbt_lightgbm | selected | approved |  | False | balanced_accuracy | 0.8406 | 0.8668 |
-| gene_cancer_role.cancer_role | gbt_sklearn | runner_up | not_approved |  | False | balanced_accuracy | 0.8406 | 0.8668 |
+| gene_cancer_role.cancer_role | gbt_lightgbm | selected | approved |  | False | balanced_accuracy | 0.8474 | 0.8598 |
+| gene_cancer_role.cancer_role | logistic_numeric | runner_up | not_approved |  | False | balanced_accuracy | 0.8018 | 0.8442 |
 | gene_cancer_role.cancer_role | majority_class | baseline_fallback | approved |  | False | balanced_accuracy | 0.3333 | 0.3333 |
-| benchmark_clinvar_vs_benign.label | logistic | selected | approved |  | False | pr_auc | 0.9182 | 0.9085 |
-| benchmark_clinvar_vs_benign.label | gbt_lightgbm | runner_up | not_approved |  | False | pr_auc | 0.9152 | 0.91 |
+| benchmark_clinvar_vs_benign.label | gbt_lightgbm | selected | approved |  | False | pr_auc | 0.9204 | 0.9089 |
+| benchmark_clinvar_vs_benign.label | logistic | runner_up | not_approved |  | False | pr_auc | 0.9188 | 0.907 |
 | benchmark_clinvar_vs_benign.label | base_rate | baseline_fallback | approved |  | False | pr_auc | 0.4667 | 0.4339 |
-| benchmark_gnomad_balanced.label | gbt_sklearn | selected | approved |  | False | pr_auc | 0.5623 | 0.5585 |
-| benchmark_gnomad_balanced.label | gbt_lightgbm | runner_up | not_approved |  | False | pr_auc | 0.5618 | 0.558 |
+| benchmark_gnomad_balanced.label | logistic | selected | approved_with_conditions |  | False | pr_auc | 0.5 | 0.4992 |
+| benchmark_gnomad_balanced.label | gbt_lightgbm | runner_up | not_approved |  | False | pr_auc | 0.4993 | 0.4994 |
 | benchmark_gnomad_balanced.label | base_rate | baseline_fallback | approved |  | False | pr_auc | 0.5 | 0.4992 |
-| benchmark_proteingym_clinical.label | gbt_lightgbm | selected | approved |  | False | pr_auc | 0.7355 | 0.7464 |
-| benchmark_proteingym_clinical.label | gbt_sklearn | runner_up | not_approved |  | False | pr_auc | 0.7344 | 0.7461 |
+| benchmark_proteingym_clinical.label | gbt_lightgbm | selected | approved |  | False | pr_auc | 0.7406 | 0.7472 |
+| benchmark_proteingym_clinical.label | logistic | runner_up | not_approved |  | False | pr_auc | 0.7062 | 0.6875 |
 | benchmark_proteingym_clinical.label | base_rate | baseline_fallback | approved |  | False | pr_auc | 0.4891 | 0.5181 |
 
 <!-- section: genomics__approve__03_model_cards -->
 ## Model Cards
 
-13 card(s) written to src/model_cards/genomics
+19 card(s) written to src/model_cards/genomics
 
 <!-- section: genomics__evaluate__01_evaluate -->
 ## Model Evaluation
 
 ### evaluation_results
 
-726 row(s), first 30 shown
+1772 row(s), first 30 shown
 
 | task_id | model_name | stage | partition | metric | value | validation_value | n_rows | status | detail |
 |---|---|---|---|---|---|---|---|---|---|
-| variant_pathogenicity.pathogenic | base_rate | baseline | test | pr_auc | 0.2315 | 0.2085 | 314548 | ok | on test |
-| variant_pathogenicity.pathogenic | base_rate | baseline | test | log_loss | 0.5435 | 0.5121 | 314548 | ok | on test |
-| variant_pathogenicity.pathogenic | base_rate | baseline | test | calibration_error | 0.0284 | 0.0054 | 314548 | ok | on test |
-| variant_pathogenicity.pathogenic | base_rate | baseline | test | base_rate | 0.2315 | 0.2085 | 314548 | ok | on test |
-| variant_pathogenicity.pathogenic | base_rate | baseline | test | pred_mean | 0.2031 | 0.2031 | 314548 | ok | on test |
+| variant_pathogenicity.pathogenic | base_rate | baseline | test | pr_auc | 0.2315 | 0.2092 | 314548 | ok | on test |
+| variant_pathogenicity.pathogenic | base_rate | baseline | test | log_loss | 0.5435 | 0.513 | 314548 | ok | on test |
+| variant_pathogenicity.pathogenic | base_rate | baseline | test | calibration_error | 0.0282 | 0.0058 | 314548 | ok | on test |
+| variant_pathogenicity.pathogenic | base_rate | baseline | test | base_rate | 0.2315 | 0.2092 | 314548 | ok | on test |
+| variant_pathogenicity.pathogenic | base_rate | baseline | test | pred_mean | 0.2034 | 0.2034 | 314548 | ok | on test |
 | variant_pathogenicity.pathogenic | base_rate | baseline | test | pred_positive_share | 0.0 | 0.0 | 314548 | ok | on test |
 | variant_pathogenicity.pathogenic | base_rate | baseline | test | pr_auc_lift | 1.0 | 1.0 | 314548 | ok | on test |
-| variant_pathogenicity.pathogenic | base_rate | baseline | test | primary_change_relative | -0.1104 |  | 314548 | ok | on test |
+| variant_pathogenicity.pathogenic | base_rate | baseline | test | primary_change_relative | -0.1067 |  | 314548 | ok | on test |
 | variant_pathogenicity.pathogenic | base_rate | baseline | test | pred_finite_share | 1.0 |  | 314548 | ok | on test |
 | variant_pathogenicity.pathogenic | base_rate | baseline | test | pred_std | 0.0 |  | 314548 | ok | on test |
-| variant_pathogenicity.pathogenic | base_rate | baseline | test | reproduced_validation_value | 0.2085 |  | 314548 | ok | on test |
+| variant_pathogenicity.pathogenic | base_rate | baseline | test | reproduced_validation_value | 0.2092 |  | 314548 | ok | on test |
 | variant_pathogenicity.pathogenic | base_rate | baseline | test | reproduction_gap_relative | 0.0 |  | 314548 | ok | on test |
-| variant_pathogenicity.pathogenic | gbt_lightgbm | candidate | test | pr_auc | 0.9991 | 1.0 | 314548 | ok | on test |
-| variant_pathogenicity.pathogenic | gbt_lightgbm | candidate | test | log_loss | 0.1308 | 0.0002 | 314548 | ok | on test |
-| variant_pathogenicity.pathogenic | gbt_lightgbm | candidate | test | calibration_error | 0.0142 | 0.0001 | 314548 | ok | on test |
-| variant_pathogenicity.pathogenic | gbt_lightgbm | candidate | test | base_rate | 0.2315 | 0.2085 | 314548 | ok | on test |
-| variant_pathogenicity.pathogenic | gbt_lightgbm | candidate | test | pred_mean | 0.2174 | 0.2085 | 314548 | ok | on test |
-| variant_pathogenicity.pathogenic | gbt_lightgbm | candidate | test | pred_positive_share | 0.2174 | 0.2085 | 314548 | ok | on test |
-| variant_pathogenicity.pathogenic | gbt_lightgbm | candidate | test | pr_auc_lift | 4.3152 | 4.7959 | 314548 | ok | on test |
-| variant_pathogenicity.pathogenic | gbt_lightgbm | candidate | test | primary_change_relative | 0.0009 |  | 314548 | ok | on test |
-| variant_pathogenicity.pathogenic | gbt_lightgbm | candidate | test | skill_primary | 0.7676 |  | 314548 | ok | on test |
-| variant_pathogenicity.pathogenic | gbt_lightgbm | candidate | test | skill_primary_ci_low | 0.6465 |  | 314548 | ok | on test |
-| variant_pathogenicity.pathogenic | gbt_lightgbm | candidate | test | skill_primary_ci_high | 0.8019 |  | 314548 | ok | on test |
+| variant_pathogenicity.pathogenic | gbt_lightgbm | candidate | test | pr_auc | 0.9905 | 0.9961 | 314548 | ok | on test |
+| variant_pathogenicity.pathogenic | gbt_lightgbm | candidate | test | log_loss | 0.0687 | 0.0318 | 314548 | ok | on test |
+| variant_pathogenicity.pathogenic | gbt_lightgbm | candidate | test | calibration_error | 0.013 | 0.0022 | 314548 | ok | on test |
+| variant_pathogenicity.pathogenic | gbt_lightgbm | candidate | test | base_rate | 0.2315 | 0.2092 | 314548 | ok | on test |
+| variant_pathogenicity.pathogenic | gbt_lightgbm | candidate | test | pred_mean | 0.2204 | 0.2114 | 314548 | ok | on test |
+| variant_pathogenicity.pathogenic | gbt_lightgbm | candidate | test | pred_positive_share | 0.2178 | 0.2105 | 314548 | ok | on test |
+| variant_pathogenicity.pathogenic | gbt_lightgbm | candidate | test | pr_auc_lift | 4.2783 | 4.7611 | 314548 | ok | on test |
+| variant_pathogenicity.pathogenic | gbt_lightgbm | candidate | test | primary_change_relative | 0.0055 |  | 314548 | ok | on test |
+| variant_pathogenicity.pathogenic | gbt_lightgbm | candidate | test | skill_primary | 0.759 |  | 314548 | ok | on test |
+| variant_pathogenicity.pathogenic | gbt_lightgbm | candidate | test | skill_primary_ci_low | 0.6434 |  | 314548 | ok | on test |
+| variant_pathogenicity.pathogenic | gbt_lightgbm | candidate | test | skill_primary_ci_high | 0.8278 |  | 314548 | ok | on test |
 | variant_pathogenicity.pathogenic | gbt_lightgbm | candidate | test | bootstrap_resamples_valid | 200.0 |  | 314548 | ok | on test |
 | variant_pathogenicity.pathogenic | gbt_lightgbm | candidate | test | bootstrap_blocks | 830.0 |  | 314548 | ok | on test |
-| variant_pathogenicity.pathogenic | gbt_lightgbm | candidate | test | bootstrap_rows_used | 101708.0 |  | 314548 | ok | on test |
+| variant_pathogenicity.pathogenic | gbt_lightgbm | candidate | test | bootstrap_rows_used | 111885.0 |  | 314548 | ok | on test |
 | variant_pathogenicity.pathogenic | gbt_lightgbm | candidate | test | pred_finite_share | 1.0 |  | 314548 | ok | on test |
-| variant_pathogenicity.pathogenic | gbt_lightgbm | candidate | test | pred_std | 0.4123 |  | 314548 | ok | on test |
-| variant_pathogenicity.pathogenic | gbt_lightgbm | candidate | test | reproduced_validation_value | 1.0 |  | 314548 | ok | on test |
+| variant_pathogenicity.pathogenic | gbt_lightgbm | candidate | test | pred_std | 0.4029 |  | 314548 | ok | on test |
+| variant_pathogenicity.pathogenic | gbt_lightgbm | candidate | test | reproduced_validation_value | 0.9961 |  | 314548 | ok | on test |
 | variant_pathogenicity.pathogenic | gbt_lightgbm | candidate | test | reproduction_gap_relative | 0.0 |  | 314548 | ok | on test |
 
 ### evaluation_flags
@@ -133,312 +133,351 @@ _no rows for this run_
 
 ### evaluation_run_context
 
-45 row(s), first 30 shown
+81 row(s), first 30 shown
 
 | task_id | status | smoke | frozen_delta_version | detail | recorded_at |
 |---|---|---|---|---|---|
-| variant_pathogenicity.pathogenic | started | False | 51 |  | 2026-11-23 11:55:31.877499 |
-| variant_pathogenicity.pathogenic | data_ready | False | 51 |  | 2026-11-23 11:55:38.656345 |
-| variant_pathogenicity.pathogenic | finished | False | 51 | baseline_ok=True; fingerprint=a70db2f1d9a7 | 2026-11-23 11:56:12.506228 |
-| variant_high_impact.high_impact | started | False | 51 |  | 2026-11-23 11:57:18.695238 |
-| variant_high_impact.high_impact | data_ready | False | 51 |  | 2026-11-23 11:57:25.605547 |
-| variant_high_impact.high_impact | finished | False | 51 | baseline_ok=True; fingerprint=51df841160f7 | 2026-11-23 11:58:18.585543 |
-| variant_carrier_screening.carrier | started | False | 51 |  | 2026-11-23 11:58:59.172156 |
-| variant_carrier_screening.carrier | data_ready | False | 51 |  | 2026-11-23 11:59:05.856115 |
-| variant_carrier_screening.carrier | finished | False | 51 | baseline_ok=True; fingerprint=cd255c79db9e | 2026-11-23 11:59:38.708478 |
-| variant_actionable_rare.actionable | started | False | 51 |  | 2026-11-23 12:00:22.553315 |
-| variant_actionable_rare.actionable | data_ready | False | 51 |  | 2026-11-23 12:00:30.223785 |
-| variant_actionable_rare.actionable | finished | False | 51 | baseline_ok=True; fingerprint=b2a3ef75e206 | 2026-11-23 12:01:04.368652 |
-| structural_variant_disruption.disruption | started | False | 51 |  | 2026-11-23 12:01:18.725750 |
-| structural_variant_disruption.disruption | data_ready | False | 51 |  | 2026-11-23 12:01:25.203089 |
-| structural_variant_disruption.disruption | finished | False | 51 | baseline_ok=True; fingerprint=a0bf6095c4e7 | 2026-11-23 12:01:37.362312 |
-| gene_pharmacogene.pharmacogene | started | False | 12 |  | 2026-11-23 12:01:54.717483 |
-| gene_pharmacogene.pharmacogene | data_ready | False | 12 |  | 2026-11-23 12:02:01.192715 |
-| gene_pharmacogene.pharmacogene | finished | False | 12 | baseline_ok=True; fingerprint=f99b762e0ea7 | 2026-11-23 12:02:23.067074 |
-| gene_cancer_role.cancer_role | started | False | 12 |  | 2026-11-23 12:02:37.171793 |
-| gene_cancer_role.cancer_role | data_ready | False | 12 |  | 2026-11-23 12:02:44.573930 |
-| gene_cancer_role.cancer_role | finished | False | 12 | baseline_ok=True; fingerprint=5ebda7acdbd1 | 2026-11-23 12:03:01.810544 |
-| benchmark_clinvar_vs_benign.label | started | False | 56 |  | 2026-11-23 12:03:12.852155 |
-| benchmark_clinvar_vs_benign.label | data_ready | False | 56 |  | 2026-11-23 12:03:19.157928 |
-| benchmark_clinvar_vs_benign.label | finished | False | 56 | baseline_ok=True; fingerprint=c197958876b0 | 2026-11-23 12:03:29.405829 |
-| benchmark_gnomad_balanced.label | started | False | 56 |  | 2026-11-23 12:04:01.417780 |
-| benchmark_gnomad_balanced.label | data_ready | False | 56 |  | 2026-11-23 12:04:08.960267 |
-| benchmark_gnomad_balanced.label | finished | False | 56 | baseline_ok=True; fingerprint=bba3ce02e216 | 2026-11-23 12:04:50.323122 |
-| benchmark_proteingym_clinical.label | started | False | 56 |  | 2026-11-23 12:05:01.341889 |
-| benchmark_proteingym_clinical.label | data_ready | False | 56 |  | 2026-11-23 12:05:07.878401 |
-| benchmark_proteingym_clinical.label | finished | False | 56 | baseline_ok=True; fingerprint=593c9b5df95e | 2026-11-23 12:05:18.000278 |
+| variant_pathogenicity.pathogenic | started | False | 121 |  | 2026-12-07 17:23:24.101900 |
+| variant_pathogenicity.pathogenic | data_ready | False | 121 |  | 2026-12-07 17:23:28.975307 |
+| variant_pathogenicity.pathogenic | finished | False | 121 | baseline_ok=True; fingerprint=95a91773b548 | 2026-12-07 17:23:58.915506 |
+| variant_high_impact.high_impact | started | False | 121 |  | 2026-12-07 17:24:58.674547 |
+| variant_high_impact.high_impact | data_ready | False | 121 |  | 2026-12-07 17:25:03.444584 |
+| variant_high_impact.high_impact | finished | False | 121 | baseline_ok=True; fingerprint=231cb94eef43 | 2026-12-07 17:25:49.502501 |
+| variant_carrier_screening.carrier | started | False | 121 |  | 2026-12-07 17:26:24.906601 |
+| variant_carrier_screening.carrier | data_ready | False | 121 |  | 2026-12-07 17:26:29.416632 |
+| variant_carrier_screening.carrier | finished | False | 121 | baseline_ok=True; fingerprint=228817773064 | 2026-12-07 17:26:56.929945 |
+| variant_actionable_rare.actionable | started | False | 121 |  | 2026-12-07 17:27:28.040061 |
+| variant_actionable_rare.actionable | data_ready | False | 121 |  | 2026-12-07 17:27:32.705237 |
+| variant_actionable_rare.actionable | finished | False | 121 | baseline_ok=True; fingerprint=f171f0d94e9d | 2026-12-07 17:27:57.211717 |
+| structural_variant_disruption.disruption | started | False | 121 |  | 2026-12-07 17:28:13.217862 |
+| structural_variant_disruption.disruption | data_ready | False | 121 |  | 2026-12-07 17:28:17.612592 |
+| structural_variant_disruption.disruption | finished | False | 121 | baseline_ok=True; fingerprint=a58391e315b8 | 2026-12-07 17:28:22.776233 |
+| gene_pharmacogene.pharmacogene | started | False | 51 |  | 2026-12-07 17:28:41.818261 |
+| gene_pharmacogene.pharmacogene | data_ready | False | 51 |  | 2026-12-07 17:28:46.208387 |
+| gene_pharmacogene.pharmacogene | finished | False | 51 | baseline_ok=True; fingerprint=3175abc47ec2 | 2026-12-07 17:29:03.260761 |
+| gene_cancer_role.cancer_role | started | False | 51 |  | 2026-12-07 17:29:17.654466 |
+| gene_cancer_role.cancer_role | data_ready | False | 51 |  | 2026-12-07 17:29:23.661480 |
+| gene_cancer_role.cancer_role | finished | False | 51 | baseline_ok=True; fingerprint=608fa459d230 | 2026-12-07 17:29:35.743613 |
+| benchmark_clinvar_vs_benign.label | started | False | 193 |  | 2026-12-07 17:29:49.228479 |
+| benchmark_clinvar_vs_benign.label | data_ready | False | 193 |  | 2026-12-07 17:29:53.709414 |
+| benchmark_clinvar_vs_benign.label | finished | False | 193 | baseline_ok=True; fingerprint=831fa33fa998 | 2026-12-07 17:29:57.195622 |
+| benchmark_gnomad_balanced.label | started | False | 193 |  | 2026-12-07 17:30:25.057854 |
+| benchmark_gnomad_balanced.label | data_ready | False | 193 |  | 2026-12-07 17:30:31.289855 |
+| benchmark_gnomad_balanced.label | finished | False | 193 | baseline_ok=True; fingerprint=b898800ddc95 | 2026-12-07 17:30:46.396330 |
+| benchmark_proteingym_clinical.label | started | False | 193 |  | 2026-12-07 17:30:59.722001 |
+| benchmark_proteingym_clinical.label | data_ready | False | 193 |  | 2026-12-07 17:31:04.459997 |
+| benchmark_proteingym_clinical.label | finished | False | 193 | baseline_ok=True; fingerprint=9b93cfd509e9 | 2026-12-07 17:31:08.251999 |
 
 <!-- section: genomics__operate__01_reference_and_monitor -->
 ## Reference Profiles And Monitoring
 
 ### reference_profile
 
-1890 row(s), first 30 shown
+2613 row(s), first 30 shown
 
 | task_id | model_name | subject | value_kind | n_rows | null_rate |
 |---|---|---|---|---|---|
-| benchmark_causal_eqtl.label | gbt_lightgbm | variant_key | categorical | 75559 | 0.0 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | assembly_basis | categorical | 75559 | 0.0 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | contig | numeric | 75559 | 0.0249 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | position | numeric | 75559 | 0.0 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | reference_allele | categorical | 75559 | 0.0 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | alternate_allele | categorical | 75559 | 0.0 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | consequence | numeric | 75559 | 1.0 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | gene | numeric | 75559 | 1.0 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | allele_count | numeric | 75559 | 1.0 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | allele_number | numeric | 75559 | 1.0 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | allele_frequency | numeric | 75559 | 1.0 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | minor_allele_frequency | numeric | 75559 | 1.0 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | minor_allele_count | numeric | 75559 | 1.0 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | tissue | categorical | 75559 | 0.0 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | distance_to_nearest_transcription_start_site | numeric | 75559 | 0.0 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | gpn_star_v100 | numeric | 75559 | 1.0 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | gpn_star_p243 | numeric | 75559 | 1.0 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | gpn_star_m447 | numeric | 75559 | 1.0 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | protein_id | numeric | 75559 | 1.0 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | mutant | numeric | 75559 | 1.0 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | protein_position | numeric | 75559 | 1.0 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | wild_type_aa | numeric | 75559 | 1.0 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | mutant_aa | numeric | 75559 | 1.0 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | sequence_length | numeric | 75559 | 1.0 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | __prediction__ | numeric | 75559 | 0.0 |
-| benchmark_clinvar_vs_benign.label | logistic | variant_key | categorical | 35037 | 0.0 |
-| benchmark_clinvar_vs_benign.label | logistic | assembly_basis | categorical | 35037 | 0.0 |
-| benchmark_clinvar_vs_benign.label | logistic | contig | categorical | 35037 | 0.0 |
-| benchmark_clinvar_vs_benign.label | logistic | position | numeric | 35037 | 0.0 |
-| benchmark_clinvar_vs_benign.label | logistic | reference_allele | categorical | 35037 | 0.0 |
+| allele_frequency.frequency | gbt_lightgbm | assembly | categorical | 100000 | 0.0 |
+| allele_frequency.frequency | gbt_lightgbm | contig | numeric | 100000 | 0.0284 |
+| allele_frequency.frequency | gbt_lightgbm | position | numeric | 100000 | 0.0 |
+| allele_frequency.frequency | gbt_lightgbm | reference_allele | categorical | 100000 | 0.0 |
+| allele_frequency.frequency | gbt_lightgbm | alternate_allele | categorical | 100000 | 0.0 |
+| allele_frequency.frequency | gbt_lightgbm | in_clinvar | numeric | 100000 | 0.0 |
+| allele_frequency.frequency | gbt_lightgbm | in_gnomad | numeric | 100000 | 0.0 |
+| allele_frequency.frequency | gbt_lightgbm | in_alphamissense | numeric | 100000 | 0.0 |
+| allele_frequency.frequency | gbt_lightgbm | in_cadd | numeric | 100000 | 0.0 |
+| allele_frequency.frequency | gbt_lightgbm | in_dbvar | numeric | 100000 | 0.0 |
+| allele_frequency.frequency | gbt_lightgbm | in_pharmgkb | numeric | 100000 | 0.0 |
+| allele_frequency.frequency | gbt_lightgbm | in_long_range_pathogenic_coding | numeric | 100000 | 0.0 |
+| allele_frequency.frequency | gbt_lightgbm | in_long_range_pathogenic_non_coding | numeric | 100000 | 0.0 |
+| allele_frequency.frequency | gbt_lightgbm | in_long_range_causal_eqtl | numeric | 100000 | 0.0 |
+| allele_frequency.frequency | gbt_lightgbm | in_clinvar_vs_benign | numeric | 100000 | 0.0 |
+| allele_frequency.frequency | gbt_lightgbm | in_gnomad_balanced | numeric | 100000 | 0.0 |
+| allele_frequency.frequency | gbt_lightgbm | in_gnomad_mtdna | numeric | 100000 | 0.0 |
+| allele_frequency.frequency | gbt_lightgbm | in_thousand_genomes | numeric | 100000 | 0.0 |
+| allele_frequency.frequency | gbt_lightgbm | variant_type | categorical | 100000 | 0.0 |
+| allele_frequency.frequency | gbt_lightgbm | origin | categorical | 100000 | 0.0 |
+| allele_frequency.frequency | gbt_lightgbm | allele_class | categorical | 100000 | 0.0 |
+| allele_frequency.frequency | gbt_lightgbm | cancer_variant_priority | categorical | 100000 | 0.0 |
+| allele_frequency.frequency | gbt_lightgbm | clinical_actionability | categorical | 100000 | 0.0 |
+| allele_frequency.frequency | gbt_lightgbm | clinical_impact_priority | categorical | 100000 | 0.0 |
+| allele_frequency.frequency | gbt_lightgbm | clinical_significance_label | categorical | 100000 | 0.0 |
+| allele_frequency.frequency | gbt_lightgbm | clinvar_first_snapshot | categorical | 100000 | 0.0 |
+| allele_frequency.frequency | gbt_lightgbm | clinvar_last_snapshot | categorical | 100000 | 0.0 |
+| allele_frequency.frequency | gbt_lightgbm | conservation_impact_class | categorical | 100000 | 0.0 |
+| allele_frequency.frequency | gbt_lightgbm | disease_specific_priority | categorical | 100000 | 0.0 |
+| allele_frequency.frequency | gbt_lightgbm | domain_impact_severity | categorical | 100000 | 0.0 |
 
 ### monitoring_results
 
-11340 row(s), first 30 shown
+15678 row(s), first 30 shown
 
 | task_id | model_name | window_id | check_kind | subject | value | level |
 |---|---|---|---|---|---|---|
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | feature_drift | variant_key | 0.0025 | ok |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | null_rate | variant_key | 0.0 | ok |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | unseen_category | variant_key | 0.9913 | info |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | feature_drift | assembly_basis | 0.0 | ok |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | null_rate | assembly_basis | 0.0 | ok |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | unseen_category | assembly_basis | 0.0 | info |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | feature_drift | contig | 0.0002 | ok |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | null_rate | contig | 0.1347 | ok |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | out_of_range | contig | 0.0 | info |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | feature_drift | position | 0.0004 | ok |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | null_rate | position | 0.0 | ok |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | out_of_range | position | 0.0 | info |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | feature_drift | reference_allele | 0.0003 | ok |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | null_rate | reference_allele | 0.0 | ok |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | unseen_category | reference_allele | 0.0 | info |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | feature_drift | alternate_allele | 0.0006 | ok |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | null_rate | alternate_allele | 0.0 | ok |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | unseen_category | alternate_allele | 0.0 | info |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | feature_drift | consequence |  | not_applicable |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | null_rate | consequence | 0.0 | ok |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | out_of_range | consequence |  | not_applicable |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | feature_drift | gene |  | not_applicable |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | null_rate | gene | 0.0 | ok |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | out_of_range | gene |  | not_applicable |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | feature_drift | allele_count |  | not_applicable |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | null_rate | allele_count | 0.0 | ok |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | out_of_range | allele_count |  | not_applicable |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | feature_drift | allele_number |  | not_applicable |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | null_rate | allele_number | 0.0 | ok |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | out_of_range | allele_number |  | not_applicable |
+| allele_frequency.frequency | gbt_lightgbm | validation | feature_drift | assembly | 0.0 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | null_rate | assembly | 0.0 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | unseen_category | assembly | 0.0 | info |
+| allele_frequency.frequency | gbt_lightgbm | validation | feature_drift | contig | 0.004 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | null_rate | contig | 0.027 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | out_of_range | contig | 0.0 | info |
+| allele_frequency.frequency | gbt_lightgbm | validation | feature_drift | position | 0.0105 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | null_rate | position | 0.0 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | out_of_range | position | 0.0 | info |
+| allele_frequency.frequency | gbt_lightgbm | validation | feature_drift | reference_allele | 0.0005 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | null_rate | reference_allele | 0.0 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | unseen_category | reference_allele | 0.015 | info |
+| allele_frequency.frequency | gbt_lightgbm | validation | feature_drift | alternate_allele | 0.0012 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | null_rate | alternate_allele | 0.0 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | unseen_category | alternate_allele | 0.0214 | info |
+| allele_frequency.frequency | gbt_lightgbm | validation | feature_drift | in_clinvar | 0.0003 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | null_rate | in_clinvar | 0.0 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | out_of_range | in_clinvar | 0.0 | info |
+| allele_frequency.frequency | gbt_lightgbm | validation | feature_drift | in_gnomad | 0.0 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | null_rate | in_gnomad | 0.0 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | out_of_range | in_gnomad | 0.0 | info |
+| allele_frequency.frequency | gbt_lightgbm | validation | feature_drift | in_alphamissense | 0.0 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | null_rate | in_alphamissense | 0.0 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | out_of_range | in_alphamissense | 0.0 | info |
+| allele_frequency.frequency | gbt_lightgbm | validation | feature_drift | in_cadd | 0.0 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | null_rate | in_cadd | 0.0 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | out_of_range | in_cadd | 0.0 | info |
+| allele_frequency.frequency | gbt_lightgbm | validation | feature_drift | in_dbvar | 0.0 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | null_rate | in_dbvar | 0.0 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | out_of_range | in_dbvar | 0.0 | info |
 
 ### monitoring_flags
 
-28 row(s)
+54 row(s), first 30 shown
 
 | task_id | model_name | window_id | check_kind | subject | level | value | threshold |
 |---|---|---|---|---|---|---|---|
-| benchmark_causal_eqtl.label | gbt_lightgbm | held_out | feature_drift | contig | flag | 8.0235 | 0.25 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | held_out | feature_drift | position | flag | 1.0014 | 0.25 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | held_out | prediction_drift | __prediction__ | flag | 0.4986 | 0.25 |
-| benchmark_clinvar_vs_benign.label | logistic | held_out | feature_drift | position | warning | 0.1022 | 0.1 |
-| benchmark_maps.label | gbt_lightgbm | held_out | feature_drift | protein_id | flag | 0.2965 | 0.25 |
-| benchmark_maps.label | gbt_lightgbm | held_out | feature_drift | protein_position | flag | 0.3615 | 0.25 |
-| benchmark_maps.label | gbt_lightgbm | held_out | feature_drift | sequence_length | flag | 1.5393 | 0.25 |
-| benchmark_maps.label | gbt_lightgbm | held_out | prediction_drift | __prediction__ | warning | 0.1848 | 0.1 |
-| benchmark_pathogenic_coding.label | gbt_lightgbm | held_out | feature_drift | contig | flag | 9.5437 | 0.25 |
-| benchmark_pathogenic_coding.label | gbt_lightgbm | held_out | feature_drift | position | flag | 0.9822 | 0.25 |
-| benchmark_pathogenic_coding.label | gbt_lightgbm | held_out | feature_drift | consequence | warning | 0.1492 | 0.1 |
-| benchmark_pathogenic_coding.label | gbt_lightgbm | held_out | prediction_drift | __prediction__ | warning | 0.1386 | 0.1 |
-| variant_actionable_rare.actionable | gbt_lightgbm | validation | feature_drift | alphamissense_pathogenicity_context | flag | 2.5034 | 0.25 |
-| variant_actionable_rare.actionable | gbt_lightgbm | held_out | feature_drift | alphamissense_pathogenicity_context | flag | 2.4712 | 0.25 |
-| variant_carrier_screening.carrier | gbt_lightgbm | validation | feature_drift | alphamissense_pathogenicity_context | flag | 2.4751 | 0.25 |
-| variant_carrier_screening.carrier | gbt_lightgbm | held_out | feature_drift | alphamissense_pathogenicity_context | flag | 2.4448 | 0.25 |
-| variant_high_impact.high_impact | gbt_lightgbm | validation | null_rate | is_pharmgkb_annotated_variant | flag | 5.944 | 5.0 |
-| variant_high_impact.high_impact | gbt_lightgbm | validation | feature_drift | alphamissense_pathogenicity_context | flag | 2.7943 | 0.25 |
-| variant_pathogenicity.pathogenic | gbt_lightgbm | held_out | null_rate | contig | flag | 95.491 | 5.0 |
-| variant_pathogenicity.pathogenic | gbt_lightgbm | held_out | null_rate | is_druggable_gene | flag | 11.788 | 5.0 |
-| variant_pathogenicity.pathogenic | gbt_lightgbm | held_out | null_rate | is_key_protein_type | flag | 9.656 | 5.0 |
-| variant_pathogenicity.pathogenic | gbt_lightgbm | held_out | null_rate | is_pharmgkb_annotated_variant | flag | 7.314 | 5.0 |
-| variant_pathogenicity.pathogenic | gbt_lightgbm | held_out | feature_drift | alphamissense_pathogenicity_context | flag | 0.5158 | 0.25 |
-| variant_high_impact.high_impact | gbt_lightgbm | held_out | null_rate | is_druggable_gene | flag | 7.859 | 5.0 |
-| variant_high_impact.high_impact | gbt_lightgbm | held_out | null_rate | is_key_protein_type | flag | 6.235 | 5.0 |
-| variant_high_impact.high_impact | gbt_lightgbm | held_out | feature_drift | alphamissense_pathogenicity_context | flag | 2.7312 | 0.25 |
-| variant_pathogenicity.pathogenic | gbt_lightgbm | validation | null_rate | is_pharmgkb_annotated_variant | flag | 7.429 | 5.0 |
-| variant_pathogenicity.pathogenic | gbt_lightgbm | validation | feature_drift | alphamissense_pathogenicity_context | flag | 0.5268 | 0.25 |
+| trial_termination.terminated | gbt_lightgbm | held_out | feature_drift | study_first_submitted_date | flag | 4.0694 | 0.25 |
+| trial_termination.terminated | gbt_lightgbm | held_out | feature_drift | study_first_submitted_quality_check_date | flag | 4.2725 | 0.25 |
+| trial_termination.terminated | gbt_lightgbm | held_out | feature_drift | study_first_posted_date | flag | 4.5565 | 0.25 |
+| trial_termination.terminated | gbt_lightgbm | held_out | feature_drift | study_first_posted_date_type | flag | 7.0405 | 0.25 |
+| trial_termination.terminated | gbt_lightgbm | held_out | feature_drift | start_date_type | flag | 6.4827 | 0.25 |
+| trial_termination.terminated | gbt_lightgbm | held_out | feature_drift | phase | warning | 0.1862 | 0.1 |
+| trial_termination.terminated | gbt_lightgbm | held_out | feature_drift | is_fda_regulated_drug | flag | 4.7366 | 0.25 |
+| trial_termination.terminated | gbt_lightgbm | held_out | feature_drift | is_fda_regulated_device | flag | 4.7041 | 0.25 |
+| trial_termination.terminated | gbt_lightgbm | held_out | feature_drift | plan_to_share_individual_participant_data | flag | 1.0502 | 0.25 |
+| trial_termination.terminated | gbt_lightgbm | held_out | feature_drift | patient_registry | warning | 0.1259 | 0.1 |
+| trial_termination.terminated | gbt_lightgbm | held_out | prediction_drift | __prediction__ | flag | 1.0539 | 0.25 |
+| trial_termination.terminated | gbt_lightgbm | validation | feature_drift | study_first_submitted_date | flag | 2.0056 | 0.25 |
+| trial_termination.terminated | gbt_lightgbm | validation | feature_drift | study_first_submitted_quality_check_date | flag | 2.1402 | 0.25 |
+| trial_termination.terminated | gbt_lightgbm | validation | feature_drift | study_first_posted_date | flag | 2.1582 | 0.25 |
+| trial_termination.terminated | gbt_lightgbm | validation | feature_drift | study_first_posted_date_type | flag | 5.0705 | 0.25 |
+| trial_termination.terminated | gbt_lightgbm | validation | feature_drift | start_date_type | flag | 6.4827 | 0.25 |
+| trial_termination.terminated | gbt_lightgbm | validation | feature_drift | phase | warning | 0.1608 | 0.1 |
+| trial_termination.terminated | gbt_lightgbm | validation | feature_drift | is_fda_regulated_drug | flag | 4.7648 | 0.25 |
+| trial_termination.terminated | gbt_lightgbm | validation | feature_drift | is_fda_regulated_device | flag | 4.8099 | 0.25 |
+| trial_termination.terminated | gbt_lightgbm | validation | feature_drift | plan_to_share_individual_participant_data | flag | 0.9285 | 0.25 |
+| trial_termination.terminated | gbt_lightgbm | validation | prediction_drift | __prediction__ | flag | 0.8789 | 0.25 |
+| variant_high_impact.high_impact | gbt_lightgbm | held_out | feature_drift | locus_block | flag | 0.4697 | 0.25 |
+| variant_high_impact.high_impact | gbt_lightgbm | held_out | null_rate | is_druggable_gene | flag | 7.479 | 5.0 |
+| variant_high_impact.high_impact | gbt_lightgbm | held_out | null_rate | is_key_protein_type | flag | 5.838 | 5.0 |
+| variant_high_impact.high_impact | gbt_lightgbm | held_out | feature_drift | alphamissense_pathogenicity_context | flag | 2.7737 | 0.25 |
+| variant_high_impact.high_impact | gbt_lightgbm | validation | feature_drift | locus_block | flag | 0.4153 | 0.25 |
+| variant_high_impact.high_impact | gbt_lightgbm | validation | null_rate | is_pharmgkb_annotated_variant | flag | 5.831 | 5.0 |
+| variant_high_impact.high_impact | gbt_lightgbm | validation | feature_drift | alphamissense_pathogenicity_context | flag | 2.8403 | 0.25 |
+| benchmark_pathogenic_coding.label | gbt_lightgbm | held_out | feature_drift | consequence | warning | 0.1538 | 0.1 |
+| benchmark_pathogenic_coding.label | gbt_lightgbm | held_out | feature_drift | split_group | flag | 0.4088 | 0.25 |
 
 ### model_predictions
 
-2237140 row(s), first 30 shown
+3427010 row(s), first 30 shown
 
 | task_id | model_name | window_id | row_key | prediction |
 |---|---|---|---|---|
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | d26b8f3fbd78313030ea84619e67a4dabcf599f421db38a83264703196e887ba | 0.4005 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | 6e0bf1ea712111d93f404d7fa54a8deb688df46b5bbfe2702420e892ff73bc0a | 0.3607 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | 6ddc3d509877e152eed1632f45f4939646ecd892aa8cb75de2f0d87aa0b540b7 | 0.3054 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | 62d7c019a36e0a5f61fa770791a2281c66781d1b5c0be22867c00c370cb72f58 | 0.1589 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | d8475f37825cadd4ad245bb52765b22db91c20bd79b585ed84c4fd3407658e93 | 0.2226 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | 0f2658c8d474b4d92a45c848a978b5edab16dac1755c16d84e6f121cb4240e37 | 0.7146 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | c2590d53a87a08fc049a2c227a808cb0e1008cc2db12e18adbfabb2be3d2a4a7 | 0.4212 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | ed295a749b1e4dc3d6369afef1d7b68d5a5e12dd82b826beff6db6ae324906da | 0.4975 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | 83913944f15619e886236b0bfc64b1148954549b3d4568be0ebe7b68f99f7c32 | 0.7923 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | ffaedef4a9940fa0adc5a5def19135663faac465a1b79ef421aee3acaa71a30d | 0.4062 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | 1284afd33885b26b195066733f4a004aad4b9222528a99f8af9f53e5df474495 | 0.6071 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | b398658c418024d89300fd9100565ca4765261691eb749bcd704497f137c5065 | 0.5668 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | 3abf515240c91d4b39f2b3a6e6bb5fdc3139aa2e0d17d54e68f468cf2754bf2f | 0.394 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | d1e17c1551a05b110d5a36b511498bcb2285fe5af9d8b5d141992d1c47271b1e | 0.6197 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | 52928d4b3c775193061e17d7959b0b4e35231277f9acac94757c1986ce687e20 | 0.5606 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | c630d03d95bb4db82daa481c61d90f509cf79894c5613f9d156bee6df8adde1f | 0.6952 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | 0156e1666b04c381c42af0aa6a5cf36e782e54a5133005d761e9474b60802257 | 0.0162 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | 7acf0fa66d0b3db3d590e22c3f9509daf530e3d1ce055dbf847ce1e94ead2519 | 0.4127 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | c866943c0ed2d177e8f0ae7ad226c8b93c299160a94bd99dc803f9f9cb693113 | 0.4187 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | 227854211c0f5e2cf11fbb3d61d9d99ffba3e9fe8d71b47bf15f23e997d1dc9c | 0.4038 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | 6e9b81e2d5d0f300355f8146514a2e0ae834aa85aec30996f8c4b99c9cd3b564 | 0.4252 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | 427f53635aea0790f6696a879ffe1b22562144eca9f94400285644fbd265cb49 | 0.3783 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | 4f503651365195f48044daa3032f7fd5f340b0154bbc8fd0a386a5c16a12f3ec | 0.514 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | 290e837d8504b15b7fdc0407516b217736279da78eb4f73bb3267f9e4eb73c1a | 0.4081 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | 17598fb7645442955397fb5b0cbccf0d676a08975e6dff1bac460709844ad97f | 0.4298 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | ce1281350fe452b9830d34d727af29af265dac249e177a29699b9228ecb38e20 | 0.5051 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | 26fe4f6a07af03f78a9d9ea7a82b979dadb7d5d500e48aa2832efe79ce69d09b | 0.441 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | 1dd35c430f124f38d58c4c1d25cd2d5d751b9a57d40d941773c6c8942c3ec198 | 0.4364 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | 993e0910edf3d91ed99135273d3daaaa277992927bc0c6172df15b4681c1c80b | 0.4808 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | validation | 844e2720505480f3258ca84ed380eca8aabad39d69cd29fd4464a0028b4659fb | 0.3375 |
+| haploinsufficiency.haploinsufficient | gbt_lightgbm | validation | 124975 | 0.0196 |
+| haploinsufficiency.haploinsufficient | gbt_lightgbm | validation | 126070 | 0.0519 |
+| haploinsufficiency.haploinsufficient | gbt_lightgbm | validation | 126306 | 0.0108 |
+| haploinsufficiency.haploinsufficient | gbt_lightgbm | validation | 126308 | 0.0525 |
+| haploinsufficiency.haploinsufficient | gbt_lightgbm | validation | 126526 | 0.0392 |
+| haploinsufficiency.haploinsufficient | gbt_lightgbm | validation | 126541 | 0.0022 |
+| haploinsufficiency.haploinsufficient | gbt_lightgbm | validation | 126638 | 0.0138 |
+| haploinsufficiency.haploinsufficient | gbt_lightgbm | validation | 127077 | 0.0045 |
+| haploinsufficiency.haploinsufficient | gbt_lightgbm | validation | 127700 | 0.043 |
+| haploinsufficiency.haploinsufficient | gbt_lightgbm | validation | 1290 | 0.879 |
+| haploinsufficiency.haploinsufficient | gbt_lightgbm | validation | 129804 | 0.0534 |
+| haploinsufficiency.haploinsufficient | gbt_lightgbm | validation | 1303 | 0.2917 |
+| haploinsufficiency.haploinsufficient | gbt_lightgbm | validation | 130951 | 0.0164 |
+| haploinsufficiency.haploinsufficient | gbt_lightgbm | validation | 131096 | 0.1166 |
+| haploinsufficiency.haploinsufficient | gbt_lightgbm | validation | 131149 | 0.0251 |
+| haploinsufficiency.haploinsufficient | gbt_lightgbm | validation | 132321 | 0.0313 |
+| haploinsufficiency.haploinsufficient | gbt_lightgbm | validation | 133558 | 0.0498 |
+| haploinsufficiency.haploinsufficient | gbt_lightgbm | validation | 133686 | 0.0154 |
+| haploinsufficiency.haploinsufficient | gbt_lightgbm | validation | 136541 | 0.0194 |
+| haploinsufficiency.haploinsufficient | gbt_lightgbm | validation | 1374 | 0.0233 |
+| haploinsufficiency.haploinsufficient | gbt_lightgbm | validation | 137994 | 0.0339 |
+| haploinsufficiency.haploinsufficient | gbt_lightgbm | validation | 138151 | 0.0741 |
+| haploinsufficiency.haploinsufficient | gbt_lightgbm | validation | 138255 | 0.017 |
+| haploinsufficiency.haploinsufficient | gbt_lightgbm | validation | 140453 | 0.0515 |
+| haploinsufficiency.haploinsufficient | gbt_lightgbm | validation | 140545 | 0.0166 |
+| haploinsufficiency.haploinsufficient | gbt_lightgbm | validation | 140576 | 0.022 |
+| haploinsufficiency.haploinsufficient | gbt_lightgbm | validation | 140850 | 0.0039 |
+| haploinsufficiency.haploinsufficient | gbt_lightgbm | validation | 140856 | 0.0166 |
+| haploinsufficiency.haploinsufficient | gbt_lightgbm | validation | 140885 | 0.0438 |
+| haploinsufficiency.haploinsufficient | gbt_lightgbm | validation | 140894 | 0.0221 |
 
 <!-- section: genomics__operate__02_performance_and_triggers -->
 ## Performance And Triggers
 
 ### monitoring_results
 
-13 row(s)
+15697 row(s), first 30 shown
 
 | task_id | model_name | window_id | check_kind | subject | value | level |
 |---|---|---|---|---|---|---|
-| gene_cancer_role.cancer_role | gbt_lightgbm | held_out | performance | balanced_accuracy | -0.0312 | ok |
-| benchmark_proteingym_clinical.label | gbt_lightgbm | held_out | performance | pr_auc | -0.0148 | ok |
-| variant_pathogenicity.pathogenic | gbt_lightgbm | held_out | performance | pr_auc | 0.0009 | ok |
-| benchmark_gnomad_balanced.label | gbt_sklearn | held_out | performance | pr_auc | 0.0069 | ok |
-| benchmark_clinvar_vs_benign.label | logistic | held_out | performance | pr_auc | 0.0105 | ok |
-| benchmark_causal_eqtl.label | gbt_lightgbm | held_out | performance | pr_auc | 0.1344 | ok |
-| benchmark_maps.label | gbt_lightgbm | held_out | performance | pr_auc | -0.026 | ok |
-| variant_high_impact.high_impact | gbt_lightgbm | held_out | performance | pr_auc | 0.0 | ok |
-| structural_variant_disruption.disruption | gbt_lightgbm | held_out | performance | pr_auc | 0.0 | ok |
-| variant_actionable_rare.actionable | gbt_lightgbm | held_out | performance | pr_auc | 0.0 | ok |
-| variant_carrier_screening.carrier | gbt_lightgbm | held_out | performance | pr_auc | 0.0 | ok |
-| benchmark_pathogenic_coding.label | gbt_lightgbm | held_out | performance | pr_auc | 0.0 | ok |
-| gene_pharmacogene.pharmacogene | logistic | held_out | performance | pr_auc | 0.0 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | feature_drift | assembly | 0.0 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | null_rate | assembly | 0.0 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | unseen_category | assembly | 0.0 | info |
+| allele_frequency.frequency | gbt_lightgbm | validation | feature_drift | contig | 0.004 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | null_rate | contig | 0.027 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | out_of_range | contig | 0.0 | info |
+| allele_frequency.frequency | gbt_lightgbm | validation | feature_drift | position | 0.0105 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | null_rate | position | 0.0 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | out_of_range | position | 0.0 | info |
+| allele_frequency.frequency | gbt_lightgbm | validation | feature_drift | reference_allele | 0.0005 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | null_rate | reference_allele | 0.0 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | unseen_category | reference_allele | 0.015 | info |
+| allele_frequency.frequency | gbt_lightgbm | validation | feature_drift | alternate_allele | 0.0012 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | null_rate | alternate_allele | 0.0 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | unseen_category | alternate_allele | 0.0214 | info |
+| allele_frequency.frequency | gbt_lightgbm | validation | feature_drift | in_clinvar | 0.0003 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | null_rate | in_clinvar | 0.0 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | out_of_range | in_clinvar | 0.0 | info |
+| allele_frequency.frequency | gbt_lightgbm | validation | feature_drift | in_gnomad | 0.0 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | null_rate | in_gnomad | 0.0 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | out_of_range | in_gnomad | 0.0 | info |
+| allele_frequency.frequency | gbt_lightgbm | validation | feature_drift | in_alphamissense | 0.0 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | null_rate | in_alphamissense | 0.0 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | out_of_range | in_alphamissense | 0.0 | info |
+| allele_frequency.frequency | gbt_lightgbm | validation | feature_drift | in_cadd | 0.0 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | null_rate | in_cadd | 0.0 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | out_of_range | in_cadd | 0.0 | info |
+| allele_frequency.frequency | gbt_lightgbm | validation | feature_drift | in_dbvar | 0.0 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | null_rate | in_dbvar | 0.0 | ok |
+| allele_frequency.frequency | gbt_lightgbm | validation | out_of_range | in_dbvar | 0.0 | info |
 
 ### monitoring_flags
 
-_no rows for this run_
+54 row(s), first 30 shown
+
+| task_id | model_name | window_id | check_kind | subject | level | value | threshold |
+|---|---|---|---|---|---|---|---|
+| allele_frequency.frequency | gbt_lightgbm | validation | feature_drift | locus_block | warning | 0.2328 | 0.1 |
+| allele_frequency.frequency | gbt_lightgbm | validation | feature_drift | alphamissense_pathogenicity_context | flag | 1.7829 | 0.25 |
+| allele_frequency.frequency | gbt_lightgbm | held_out | feature_drift | locus_block | warning | 0.2406 | 0.1 |
+| allele_frequency.frequency | gbt_lightgbm | held_out | feature_drift | alphamissense_pathogenicity_context | flag | 1.7698 | 0.25 |
+| benchmark_causal_eqtl.label | gbt_lightgbm | validation | feature_drift | split_group | flag | 0.414 | 0.25 |
+| benchmark_causal_eqtl.label | gbt_lightgbm | validation | prediction_drift | __prediction__ | warning | 0.1139 | 0.1 |
+| benchmark_causal_eqtl.label | gbt_lightgbm | held_out | feature_drift | split_group | flag | 0.414 | 0.25 |
+| benchmark_causal_eqtl.label | gbt_lightgbm | held_out | prediction_drift | __prediction__ | warning | 0.1118 | 0.1 |
+| benchmark_maps.label | gbt_lightgbm | held_out | feature_drift | protein_position | flag | 0.3141 | 0.25 |
+| benchmark_maps.label | gbt_lightgbm | held_out | feature_drift | sequence_length | flag | 1.0034 | 0.25 |
+| benchmark_maps.label | gbt_lightgbm | held_out | prediction_drift | __prediction__ | warning | 0.1292 | 0.1 |
+| benchmark_pathogenic_coding.label | gbt_lightgbm | validation | feature_drift | split_group | flag | 0.4088 | 0.25 |
+| benchmark_pathogenic_coding.label | gbt_lightgbm | validation | prediction_drift | __prediction__ | flag | 0.7349 | 0.25 |
+| benchmark_pathogenic_coding.label | gbt_lightgbm | held_out | feature_drift | consequence | warning | 0.1538 | 0.1 |
+| benchmark_pathogenic_coding.label | gbt_lightgbm | held_out | feature_drift | split_group | flag | 0.4088 | 0.25 |
+| benchmark_pathogenic_coding.label | gbt_lightgbm | held_out | prediction_drift | __prediction__ | flag | 0.7591 | 0.25 |
+| depmap_essentiality.essential | gbt_lightgbm | validation | feature_drift | paralogue_group_key | warning | 0.2007 | 0.1 |
+| depmap_essentiality.essential | gbt_lightgbm | held_out | feature_drift | paralogue_group_key | warning | 0.2323 | 0.1 |
+| trial_termination.terminated | gbt_lightgbm | validation | feature_drift | study_first_submitted_date | flag | 2.0056 | 0.25 |
+| trial_termination.terminated | gbt_lightgbm | validation | feature_drift | study_first_submitted_quality_check_date | flag | 2.1402 | 0.25 |
+| trial_termination.terminated | gbt_lightgbm | validation | feature_drift | study_first_posted_date | flag | 2.1582 | 0.25 |
+| trial_termination.terminated | gbt_lightgbm | validation | feature_drift | study_first_posted_date_type | flag | 5.0705 | 0.25 |
+| trial_termination.terminated | gbt_lightgbm | validation | feature_drift | start_date_type | flag | 6.4827 | 0.25 |
+| trial_termination.terminated | gbt_lightgbm | validation | feature_drift | phase | warning | 0.1608 | 0.1 |
+| trial_termination.terminated | gbt_lightgbm | validation | feature_drift | is_fda_regulated_drug | flag | 4.7648 | 0.25 |
+| trial_termination.terminated | gbt_lightgbm | validation | feature_drift | is_fda_regulated_device | flag | 4.8099 | 0.25 |
+| trial_termination.terminated | gbt_lightgbm | validation | feature_drift | plan_to_share_individual_participant_data | flag | 0.9285 | 0.25 |
+| trial_termination.terminated | gbt_lightgbm | validation | prediction_drift | __prediction__ | flag | 0.8789 | 0.25 |
+| trial_termination.terminated | gbt_lightgbm | held_out | feature_drift | study_first_submitted_date | flag | 4.0694 | 0.25 |
+| trial_termination.terminated | gbt_lightgbm | held_out | feature_drift | study_first_submitted_quality_check_date | flag | 4.2725 | 0.25 |
 
 ### monitoring_triggers
 
-7 row(s)
+8 row(s)
 
 | task_id | model_name | trigger_kind | source | condition | value | threshold |
 |---|---|---|---|---|---|---|
-| variant_actionable_rare.actionable | gbt_lightgbm | drift_flag | monitoring | a drift or input-quality check reached the flag level | 2.5034 | 0.25 |
-| variant_carrier_screening.carrier | gbt_lightgbm | drift_flag | monitoring | a drift or input-quality check reached the flag level | 2.4751 | 0.25 |
-| variant_high_impact.high_impact | gbt_lightgbm | drift_flag | monitoring | a drift or input-quality check reached the flag level | 7.859 | 5.0 |
-| benchmark_pathogenic_coding.label | gbt_lightgbm | drift_flag | monitoring | a drift or input-quality check reached the flag level | 9.5437 | 0.25 |
-| benchmark_maps.label | gbt_lightgbm | drift_flag | monitoring | a drift or input-quality check reached the flag level | 1.5393 | 0.25 |
-| variant_pathogenicity.pathogenic | gbt_lightgbm | drift_flag | monitoring | a drift or input-quality check reached the flag level | 95.491 | 5.0 |
-| benchmark_causal_eqtl.label | gbt_lightgbm | drift_flag | monitoring | a drift or input-quality check reached the flag level | 8.0235 | 0.25 |
+| variant_actionable_rare.actionable | gbt_lightgbm | drift_flag | monitoring | a drift or input-quality check reached the flag level | 2.4877 | 0.25 |
+| variant_carrier_screening.carrier | gbt_lightgbm | drift_flag | monitoring | a drift or input-quality check reached the flag level | 2.4839 | 0.25 |
+| allele_frequency.frequency | gbt_lightgbm | drift_flag | monitoring | a drift or input-quality check reached the flag level | 1.7829 | 0.25 |
+| trial_termination.terminated | gbt_lightgbm | drift_flag | monitoring | a drift or input-quality check reached the flag level | 7.0405 | 0.25 |
+| benchmark_pathogenic_coding.label | gbt_lightgbm | drift_flag | monitoring | a drift or input-quality check reached the flag level | 0.7591 | 0.25 |
+| variant_high_impact.high_impact | gbt_lightgbm | drift_flag | monitoring | a drift or input-quality check reached the flag level | 7.479 | 5.0 |
+| benchmark_causal_eqtl.label | gbt_lightgbm | drift_flag | monitoring | a drift or input-quality check reached the flag level | 0.414 | 0.25 |
+| benchmark_maps.label | gbt_lightgbm | drift_flag | monitoring | a drift or input-quality check reached the flag level | 1.0034 | 0.25 |
 
 <!-- section: genomics__register__01_register_models -->
 ## Register Models
 
 ### model_registry
 
-26 row(s)
-
-| task_id | model_name | role | version | lifecycle_status | decision | validation_value | reason |
-|---|---|---|---|---|---|---|---|
-| variant_pathogenicity.pathogenic | gbt_lightgbm | selected | 1 | registered | approved | 1.0 | first registration |
-| variant_pathogenicity.pathogenic | base_rate | baseline_fallback | 1 | registered | approved | 0.2085 | first registration |
-| variant_high_impact.high_impact | gbt_lightgbm | selected | 1 | registered | approved | 1.0 | first registration |
-| variant_high_impact.high_impact | base_rate | baseline_fallback | 1 | registered | approved | 0.3755 | first registration |
-| variant_carrier_screening.carrier | gbt_lightgbm | selected | 1 | registered | approved | 1.0 | first registration |
-| variant_carrier_screening.carrier | base_rate | baseline_fallback | 1 | registered | approved | 0.0906 | first registration |
-| variant_actionable_rare.actionable | gbt_lightgbm | selected | 1 | registered | approved | 1.0 | first registration |
-| variant_actionable_rare.actionable | base_rate | baseline_fallback | 1 | registered | approved | 0.0139 | first registration |
-| structural_variant_disruption.disruption | gbt_lightgbm | selected | 1 | registered | approved | 1.0 | first registration |
-| structural_variant_disruption.disruption | base_rate | baseline_fallback | 1 | registered | approved | 0.8285 | first registration |
-| gene_pharmacogene.pharmacogene | logistic | selected | 1 | registered | approved | 1.0 | first registration |
-| gene_pharmacogene.pharmacogene | base_rate | baseline_fallback | 1 | registered | approved | 0.1086 | first registration |
-| gene_cancer_role.cancer_role | gbt_lightgbm | selected | 1 | registered | approved | 0.8406 | first registration |
-| gene_cancer_role.cancer_role | majority_class | baseline_fallback | 1 | registered | approved | 0.3333 | first registration |
-| benchmark_clinvar_vs_benign.label | logistic | selected | 1 | registered | approved | 0.9182 | first registration |
-| benchmark_clinvar_vs_benign.label | base_rate | baseline_fallback | 1 | registered | approved | 0.4667 | first registration |
-| benchmark_gnomad_balanced.label | gbt_sklearn | selected | 1 | registered | approved | 0.5623 | first registration |
-| benchmark_gnomad_balanced.label | base_rate | baseline_fallback | 1 | registered | approved | 0.5 | first registration |
-| benchmark_proteingym_clinical.label | gbt_lightgbm | selected | 1 | registered | approved | 0.7355 | first registration |
-| benchmark_proteingym_clinical.label | base_rate | baseline_fallback | 1 | registered | approved | 0.4891 | first registration |
-| benchmark_pathogenic_coding.label | gbt_lightgbm | selected | 1 | registered | approved | 1.0 | first registration |
-| benchmark_pathogenic_coding.label | base_rate | baseline_fallback | 1 | registered | approved | 0.5567 | first registration |
-| benchmark_maps.label | gbt_lightgbm | selected | 1 | registered | approved | 0.7436 | first registration |
-| benchmark_maps.label | base_rate | baseline_fallback | 1 | registered | approved | 0.2725 | first registration |
-| benchmark_causal_eqtl.label | gbt_lightgbm | selected | 1 | registered | approved | 0.8033 | first registration |
-| benchmark_causal_eqtl.label | base_rate | baseline_fallback | 1 | registered | approved | 0.4983 | first registration |
+_no rows for this run_
 
 <!-- section: genomics__register__02_reproducibility -->
 ## Reproducibility Check
 
 ### registry_check
 
-26 row(s)
+38 row(s), first 30 shown
 
 | task_id | model_name | role | registry_version | processor_type | reload_status | rescore_status | gap_relative | status | detail |
 |---|---|---|---|---|---|---|---|---|---|
-| variant_pathogenicity.pathogenic | gbt_lightgbm | selected | 1 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
-| variant_pathogenicity.pathogenic | base_rate | baseline_fallback | 1 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
-| variant_high_impact.high_impact | gbt_lightgbm | selected | 1 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
-| variant_high_impact.high_impact | base_rate | baseline_fallback | 1 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
-| variant_carrier_screening.carrier | gbt_lightgbm | selected | 1 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
-| variant_carrier_screening.carrier | base_rate | baseline_fallback | 1 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
-| variant_actionable_rare.actionable | gbt_lightgbm | selected | 1 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
-| variant_actionable_rare.actionable | base_rate | baseline_fallback | 1 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
-| structural_variant_disruption.disruption | gbt_lightgbm | selected | 1 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
-| structural_variant_disruption.disruption | base_rate | baseline_fallback | 1 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
-| gene_pharmacogene.pharmacogene | logistic | selected | 1 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
-| gene_pharmacogene.pharmacogene | base_rate | baseline_fallback | 1 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
-| gene_cancer_role.cancer_role | gbt_lightgbm | selected | 1 | aarch64 | ok | matched | 0.0 | passed | balanced_accuracy on validation |
-| gene_cancer_role.cancer_role | majority_class | baseline_fallback | 1 | aarch64 | ok | matched | 0.0 | passed | balanced_accuracy on validation |
-| benchmark_clinvar_vs_benign.label | logistic | selected | 1 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
-| benchmark_clinvar_vs_benign.label | base_rate | baseline_fallback | 1 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
-| benchmark_gnomad_balanced.label | gbt_sklearn | selected | 1 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
-| benchmark_gnomad_balanced.label | base_rate | baseline_fallback | 1 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
-| benchmark_proteingym_clinical.label | gbt_lightgbm | selected | 1 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
-| benchmark_proteingym_clinical.label | base_rate | baseline_fallback | 1 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
-| benchmark_pathogenic_coding.label | gbt_lightgbm | selected | 1 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
-| benchmark_pathogenic_coding.label | base_rate | baseline_fallback | 1 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
-| benchmark_maps.label | gbt_lightgbm | selected | 1 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
-| benchmark_maps.label | base_rate | baseline_fallback | 1 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
-| benchmark_causal_eqtl.label | gbt_lightgbm | selected | 1 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
-| benchmark_causal_eqtl.label | base_rate | baseline_fallback | 1 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
+| variant_high_impact.high_impact | gbt_lightgbm | selected | 2 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
+| variant_high_impact.high_impact | base_rate | baseline_fallback | 2 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
+| variant_carrier_screening.carrier | gbt_lightgbm | selected | 2 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
+| variant_carrier_screening.carrier | base_rate | baseline_fallback | 2 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
+| variant_actionable_rare.actionable | gbt_lightgbm | selected | 2 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
+| variant_actionable_rare.actionable | base_rate | baseline_fallback | 2 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
+| gene_pharmacogene.pharmacogene | gbt_lightgbm | selected | 1 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
+| gene_pharmacogene.pharmacogene | base_rate | baseline_fallback | 2 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
+| gene_cancer_role.cancer_role | gbt_lightgbm | selected | 2 | aarch64 | ok | matched | 0.0 | passed | balanced_accuracy on validation |
+| gene_cancer_role.cancer_role | majority_class | baseline_fallback | 2 | aarch64 | ok | matched | 0.0 | passed | balanced_accuracy on validation |
+| benchmark_clinvar_vs_benign.label | gbt_lightgbm | selected | 1 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
+| benchmark_clinvar_vs_benign.label | base_rate | baseline_fallback | 2 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
+| benchmark_gnomad_balanced.label | logistic | selected | 1 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
+| benchmark_gnomad_balanced.label | base_rate | baseline_fallback | 2 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
+| benchmark_proteingym_clinical.label | gbt_lightgbm | selected | 2 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
+| benchmark_proteingym_clinical.label | base_rate | baseline_fallback | 2 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
+| benchmark_pathogenic_coding.label | gbt_lightgbm | selected | 2 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
+| benchmark_pathogenic_coding.label | base_rate | baseline_fallback | 2 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
+| benchmark_maps.label | gbt_lightgbm | selected | 2 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
+| benchmark_maps.label | base_rate | baseline_fallback | 2 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
+| benchmark_causal_eqtl.label | gbt_lightgbm | selected | 2 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
+| benchmark_causal_eqtl.label | base_rate | baseline_fallback | 2 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
+| allele_frequency.frequency | gbt_lightgbm | selected | 1 | aarch64 | ok | matched | 0.0 | passed | mae on validation |
+| allele_frequency.frequency | train_mean | baseline_fallback | 1 | aarch64 | ok | matched | 0.0 | passed | mae on validation |
+| gtex_expression.expression | gbt_lightgbm | selected | 1 | aarch64 | ok | matched | 0.0 | passed | mae on validation |
+| gtex_expression.expression | train_mean | baseline_fallback | 1 | aarch64 | ok | matched | 0.0 | passed | mae on validation |
+| clingen_validity.validity | gbt_lightgbm | selected | 1 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
+| clingen_validity.validity | base_rate | baseline_fallback | 1 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
+| depmap_essentiality.essential | gbt_lightgbm | selected | 1 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
+| depmap_essentiality.essential | base_rate | baseline_fallback | 1 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
 
 <!-- section: genomics__setup__02_model_setup -->
 ## Model Setup
 
 ### evaluation_spec
 
-10 row(s)
+21 row(s)
 
 | dataset_id | spec_key | spec_value |
 |---|---|---|
+| evaluation | scoring_rule | models scored as stored, no refit, no re-selection |
+| evaluation | bootstrap_resamples | 200 |
+| evaluation | bootstrap_seed | 43 |
+| evaluation | interval_flag | skill interval includes zero |
+| evaluation | degradation_flag_relative | 0.2 |
+| evaluation | min_bootstrap_blocks | 5 |
+| evaluation | reproduction_tolerance_relative | 1e-06 |
+| evaluation | prediction_range_share_flag | 0.1 |
+| evaluation | min_segment_rows | 30 |
+| evaluation | injection_seed | 43 |
+| evaluation | reconstruction_event_seed | 43 |
 | benchmark_pathogenic_coding | tuning_folds | 5 |
 | benchmark_pathogenic_coding | tuning_rule | hash of source_record_id |
 | benchmark_maps | tuning_folds | 5 |
@@ -452,85 +491,112 @@ _no rows for this run_
 
 ### approval_spec
 
-_no rows for this run_
+15 row(s)
+
+| rule_id | rule_class | parameter | parameter_value |
+|---|---|---|---|
+| R01 | selection |  |  |
+| R02 | conditional |  |  |
+| R03 | blocking |  |  |
+| R04 | conditional | degradation_relative | 0.2 |
+| R05 | blocking | min_rows | 30 |
+| R05 | blocking | min_blocks | 5 |
+| R06 | restriction |  |  |
+| R07 | segment |  |  |
+| R08 | conditional | coverage_target | 0.8 |
+| R08 | conditional | coverage_tolerance | 0.1 |
+| R09 | restriction |  |  |
+| R10 | disclosure |  |  |
+| R11 | conditional |  |  |
+| R12 | conditional |  |  |
+| R15 | blocking |  |  |
 
 ### monitoring_spec
 
-_no rows for this run_
+6 row(s)
+
+| parameter | parameter_value |
+|---|---|
+| psi_warning | 0.10 |
+| psi_flag | 0.25 |
+| null_rate_increase_pp | 5.0 |
+| reference_bins | 10 |
+| max_window_rows | 100000 |
+| max_categories | 20 |
 
 <!-- section: genomics__train__01_train -->
 ## Model Training
 
 ### candidate_results
 
-476 row(s), first 30 shown
+1033 row(s), first 30 shown
 
 | task_id | model_name | family | stage | partition | metric | value | n_rows | status | detail |
 |---|---|---|---|---|---|---|---|---|---|
-| variant_pathogenicity.pathogenic | base_rate | baseline | baseline | validation | pr_auc | 0.2085 | 141509 | ok | seconds=1.2 |
-| variant_pathogenicity.pathogenic | base_rate | baseline | baseline | validation | log_loss | 0.5121 | 141509 | ok | seconds=1.2 |
-| variant_pathogenicity.pathogenic | base_rate | baseline | baseline | validation | calibration_error | 0.0054 | 141509 | ok | seconds=1.2 |
-| variant_pathogenicity.pathogenic | base_rate | baseline | baseline | validation | base_rate | 0.2085 | 141509 | ok | seconds=1.2 |
-| variant_pathogenicity.pathogenic | base_rate | baseline | baseline | validation | pred_mean | 0.2031 | 141509 | ok | seconds=1.2 |
-| variant_pathogenicity.pathogenic | base_rate | baseline | baseline | validation | pred_positive_share | 0.0 | 141509 | ok | seconds=1.2 |
-| variant_pathogenicity.pathogenic | base_rate | baseline | baseline | validation | pr_auc_lift | 1.0 | 141509 | ok | seconds=1.2 |
-| variant_pathogenicity.pathogenic | logistic | tabular | candidate | validation | pr_auc | 0.9997 | 141509 | ok | seconds=23.4 |
-| variant_pathogenicity.pathogenic | logistic | tabular | candidate | validation | log_loss | 0.0063 | 141509 | ok | seconds=23.4 |
-| variant_pathogenicity.pathogenic | logistic | tabular | candidate | validation | calibration_error | 0.0002 | 141509 | ok | seconds=23.4 |
-| variant_pathogenicity.pathogenic | logistic | tabular | candidate | validation | base_rate | 0.2085 | 141509 | ok | seconds=23.4 |
-| variant_pathogenicity.pathogenic | logistic | tabular | candidate | validation | pred_mean | 0.2087 | 141509 | ok | seconds=23.4 |
-| variant_pathogenicity.pathogenic | logistic | tabular | candidate | validation | pred_positive_share | 0.209 | 141509 | ok | seconds=23.4 |
-| variant_pathogenicity.pathogenic | logistic | tabular | candidate | validation | pr_auc_lift | 4.7945 | 141509 | ok | seconds=23.4 |
-| variant_pathogenicity.pathogenic | logistic | tabular | candidate | validation | train_pr_auc | 0.9998 | 141509 | ok | seconds=23.4 |
-| variant_pathogenicity.pathogenic | logistic | tabular | candidate | validation | train_log_loss | 0.0056 | 141509 | ok | seconds=23.4 |
-| variant_pathogenicity.pathogenic | gbt_lightgbm | tabular | candidate | validation | pr_auc | 1.0 | 141509 | ok | seconds=30.0 |
-| variant_pathogenicity.pathogenic | gbt_lightgbm | tabular | candidate | validation | log_loss | 0.0002 | 141509 | ok | seconds=30.0 |
-| variant_pathogenicity.pathogenic | gbt_lightgbm | tabular | candidate | validation | calibration_error | 0.0001 | 141509 | ok | seconds=30.0 |
-| variant_pathogenicity.pathogenic | gbt_lightgbm | tabular | candidate | validation | base_rate | 0.2085 | 141509 | ok | seconds=30.0 |
-| variant_pathogenicity.pathogenic | gbt_lightgbm | tabular | candidate | validation | pred_mean | 0.2085 | 141509 | ok | seconds=30.0 |
-| variant_pathogenicity.pathogenic | gbt_lightgbm | tabular | candidate | validation | pred_positive_share | 0.2085 | 141509 | ok | seconds=30.0 |
-| variant_pathogenicity.pathogenic | gbt_lightgbm | tabular | candidate | validation | pr_auc_lift | 4.7959 | 141509 | ok | seconds=30.0 |
-| variant_pathogenicity.pathogenic | gbt_lightgbm | tabular | candidate | validation | train_pr_auc | 1.0 | 141509 | ok | seconds=30.0 |
-| variant_pathogenicity.pathogenic | gbt_lightgbm | tabular | candidate | validation | train_log_loss | 0.0 | 141509 | ok | seconds=30.0 |
-| variant_pathogenicity.pathogenic | gbt_sklearn | tabular | candidate | validation | pr_auc | 1.0 | 141509 | ok | seconds=150.2 |
-| variant_pathogenicity.pathogenic | gbt_sklearn | tabular | candidate | validation | log_loss | 0.0002 | 141509 | ok | seconds=150.2 |
-| variant_pathogenicity.pathogenic | gbt_sklearn | tabular | candidate | validation | calibration_error | 0.0 | 141509 | ok | seconds=150.2 |
-| variant_pathogenicity.pathogenic | gbt_sklearn | tabular | candidate | validation | base_rate | 0.2085 | 141509 | ok | seconds=150.2 |
-| variant_pathogenicity.pathogenic | gbt_sklearn | tabular | candidate | validation | pred_mean | 0.2085 | 141509 | ok | seconds=150.2 |
+| variant_pathogenicity.pathogenic | base_rate | baseline | baseline | validation | pr_auc | 0.2092 | 180203 | ok | seconds=1.2 |
+| variant_pathogenicity.pathogenic | base_rate | baseline | baseline | validation | log_loss | 0.513 | 180203 | ok | seconds=1.2 |
+| variant_pathogenicity.pathogenic | base_rate | baseline | baseline | validation | calibration_error | 0.0058 | 180203 | ok | seconds=1.2 |
+| variant_pathogenicity.pathogenic | base_rate | baseline | baseline | validation | base_rate | 0.2092 | 180203 | ok | seconds=1.2 |
+| variant_pathogenicity.pathogenic | base_rate | baseline | baseline | validation | pred_mean | 0.2034 | 180203 | ok | seconds=1.2 |
+| variant_pathogenicity.pathogenic | base_rate | baseline | baseline | validation | pred_positive_share | 0.0 | 180203 | ok | seconds=1.2 |
+| variant_pathogenicity.pathogenic | base_rate | baseline | baseline | validation | pr_auc_lift | 1.0 | 180203 | ok | seconds=1.2 |
+| variant_pathogenicity.pathogenic | logistic | tabular | candidate | validation | pr_auc | 0.9883 | 180203 | ok | seconds=38.6 |
+| variant_pathogenicity.pathogenic | logistic | tabular | candidate | validation | log_loss | 0.0559 | 180203 | ok | seconds=38.6 |
+| variant_pathogenicity.pathogenic | logistic | tabular | candidate | validation | calibration_error | 0.0047 | 180203 | ok | seconds=38.6 |
+| variant_pathogenicity.pathogenic | logistic | tabular | candidate | validation | base_rate | 0.2092 | 180203 | ok | seconds=38.6 |
+| variant_pathogenicity.pathogenic | logistic | tabular | candidate | validation | pred_mean | 0.2093 | 180203 | ok | seconds=38.6 |
+| variant_pathogenicity.pathogenic | logistic | tabular | candidate | validation | pred_positive_share | 0.2063 | 180203 | ok | seconds=38.6 |
+| variant_pathogenicity.pathogenic | logistic | tabular | candidate | validation | pr_auc_lift | 4.724 | 180203 | ok | seconds=38.6 |
+| variant_pathogenicity.pathogenic | logistic | tabular | candidate | validation | train_pr_auc | 0.9895 | 180203 | ok | seconds=38.6 |
+| variant_pathogenicity.pathogenic | logistic | tabular | candidate | validation | train_log_loss | 0.0515 | 180203 | ok | seconds=38.6 |
+| variant_pathogenicity.pathogenic | gbt_lightgbm | tabular | candidate | validation | pr_auc | 0.9961 | 180203 | ok | seconds=45.3 |
+| variant_pathogenicity.pathogenic | gbt_lightgbm | tabular | candidate | validation | log_loss | 0.0318 | 180203 | ok | seconds=45.3 |
+| variant_pathogenicity.pathogenic | gbt_lightgbm | tabular | candidate | validation | calibration_error | 0.0022 | 180203 | ok | seconds=45.3 |
+| variant_pathogenicity.pathogenic | gbt_lightgbm | tabular | candidate | validation | base_rate | 0.2092 | 180203 | ok | seconds=45.3 |
+| variant_pathogenicity.pathogenic | gbt_lightgbm | tabular | candidate | validation | pred_mean | 0.2114 | 180203 | ok | seconds=45.3 |
+| variant_pathogenicity.pathogenic | gbt_lightgbm | tabular | candidate | validation | pred_positive_share | 0.2105 | 180203 | ok | seconds=45.3 |
+| variant_pathogenicity.pathogenic | gbt_lightgbm | tabular | candidate | validation | pr_auc_lift | 4.7611 | 180203 | ok | seconds=45.3 |
+| variant_pathogenicity.pathogenic | gbt_lightgbm | tabular | candidate | validation | train_pr_auc | 0.9984 | 180203 | ok | seconds=45.3 |
+| variant_pathogenicity.pathogenic | gbt_lightgbm | tabular | candidate | validation | train_log_loss | 0.0196 | 180203 | ok | seconds=45.3 |
+| variant_high_impact.high_impact | base_rate | baseline | baseline | validation | pr_auc | 0.3754 | 158938 | ok | seconds=1.1 |
+| variant_high_impact.high_impact | base_rate | baseline | baseline | validation | log_loss | 0.662 | 158938 | ok | seconds=1.1 |
+| variant_high_impact.high_impact | base_rate | baseline | baseline | validation | calibration_error | 0.0096 | 158938 | ok | seconds=1.1 |
+| variant_high_impact.high_impact | base_rate | baseline | baseline | validation | base_rate | 0.3754 | 158938 | ok | seconds=1.1 |
+| variant_high_impact.high_impact | base_rate | baseline | baseline | validation | pred_mean | 0.3659 | 158938 | ok | seconds=1.1 |
 
 ### task_run_context
 
-39 row(s), first 30 shown
+75 row(s), first 30 shown
 
 | task_id | status | smoke | frozen_delta_version | detail | recorded_at |
 |---|---|---|---|---|---|
-| variant_pathogenicity.pathogenic | started | False | 51 |  | 2026-11-22 21:14:11.582292 |
-| variant_pathogenicity.pathogenic | data_ready | False | 51 |  | 2026-11-22 21:16:40.344268 |
-| variant_pathogenicity.pathogenic | finished | False | 51 | baseline_ok=True; fingerprint=9006604911c4 | 2026-11-22 21:20:16.869744 |
-| variant_high_impact.high_impact | started | False | 51 |  | 2026-11-22 21:20:21.706829 |
-| variant_high_impact.high_impact | data_ready | False | 51 |  | 2026-11-22 21:22:26.916863 |
-| variant_high_impact.high_impact | finished | False | 51 | baseline_ok=True; fingerprint=fc9bfe91f390 | 2026-11-22 21:25:46.527951 |
-| variant_carrier_screening.carrier | started | False | 51 |  | 2026-11-22 21:25:51.573218 |
-| variant_carrier_screening.carrier | data_ready | False | 51 |  | 2026-11-22 21:28:07.612934 |
-| variant_carrier_screening.carrier | finished | False | 51 | baseline_ok=True; fingerprint=a5c0649b8dd8 | 2026-11-22 21:32:04.842607 |
-| variant_actionable_rare.actionable | started | False | 51 |  | 2026-11-22 21:32:10.260246 |
-| variant_actionable_rare.actionable | data_ready | False | 51 |  | 2026-11-22 21:34:30.892310 |
-| variant_actionable_rare.actionable | finished | False | 51 | baseline_ok=True; fingerprint=bb1a7c7f2b5a | 2026-11-22 21:37:01.701719 |
-| structural_variant_disruption.disruption | started | False | 51 |  | 2026-11-22 21:37:06.887588 |
-| structural_variant_disruption.disruption | data_ready | False | 51 |  | 2026-11-22 21:37:15.656319 |
-| structural_variant_disruption.disruption | finished | False | 51 | baseline_ok=True; fingerprint=4b9d613755f6 | 2026-11-22 21:38:19.544323 |
-| gene_pharmacogene.pharmacogene | started | False | 12 |  | 2026-11-22 21:38:24.145268 |
-| gene_pharmacogene.pharmacogene | data_ready | False | 12 |  | 2026-11-22 21:39:02.232341 |
-| gene_pharmacogene.pharmacogene | finished | False | 12 | baseline_ok=True; fingerprint=a378ccddee16 | 2026-11-22 21:44:15.648441 |
-| gene_cancer_role.cancer_role | started | False | 12 |  | 2026-11-22 21:44:20.561468 |
-| gene_cancer_role.cancer_role | data_ready | False | 12 |  | 2026-11-22 21:44:36.291526 |
-| gene_cancer_role.cancer_role | finished | False | 12 | baseline_ok=True; fingerprint=2b6b607ae0be | 2026-11-22 21:46:16.946828 |
-| benchmark_clinvar_vs_benign.label | started | False | 56 |  | 2026-11-22 21:46:21.542118 |
-| benchmark_clinvar_vs_benign.label | data_ready | False | 56 |  | 2026-11-22 21:46:28.877481 |
-| benchmark_clinvar_vs_benign.label | finished | False | 56 | baseline_ok=True; fingerprint=d1285388c299 | 2026-11-22 21:47:13.231943 |
-| benchmark_gnomad_balanced.label | started | False | 56 |  | 2026-11-22 21:47:17.752606 |
-| benchmark_gnomad_balanced.label | data_ready | False | 56 |  | 2026-11-22 21:48:48.518907 |
-| benchmark_gnomad_balanced.label | finished | False | 56 | baseline_ok=True; fingerprint=e9604b7cc666 | 2026-11-22 21:51:42.743298 |
-| benchmark_proteingym_clinical.label | started | False | 56 |  | 2026-11-22 21:51:47.696300 |
-| benchmark_proteingym_clinical.label | data_ready | False | 56 |  | 2026-11-22 21:51:55.143772 |
-| benchmark_proteingym_clinical.label | finished | False | 56 | baseline_ok=True; fingerprint=7ebd4254734b | 2026-11-22 21:52:31.064985 |
+| variant_pathogenicity.pathogenic | started | False | 121 |  | 2026-12-07 14:58:16.995018 |
+| variant_pathogenicity.pathogenic | data_ready | False | 121 |  | 2026-12-07 15:01:03.429167 |
+| variant_pathogenicity.pathogenic | finished | False | 121 | baseline_ok=True; fingerprint=0db31d1adbfb | 2026-12-07 15:02:30.444875 |
+| variant_high_impact.high_impact | started | False | 121 |  | 2026-12-07 15:02:35.170394 |
+| variant_high_impact.high_impact | data_ready | False | 121 |  | 2026-12-07 15:05:03.780887 |
+| variant_high_impact.high_impact | finished | False | 121 | baseline_ok=True; fingerprint=4ca0b9f9e523 | 2026-12-07 15:06:47.175327 |
+| variant_carrier_screening.carrier | started | False | 121 |  | 2026-12-07 15:06:51.318416 |
+| variant_carrier_screening.carrier | data_ready | False | 121 |  | 2026-12-07 15:09:40.541146 |
+| variant_carrier_screening.carrier | finished | False | 121 | baseline_ok=True; fingerprint=0948756ece15 | 2026-12-07 15:11:06.041201 |
+| variant_actionable_rare.actionable | started | False | 121 |  | 2026-12-07 15:11:10.490829 |
+| variant_actionable_rare.actionable | data_ready | False | 121 |  | 2026-12-07 15:13:13.042829 |
+| variant_actionable_rare.actionable | finished | False | 121 | baseline_ok=True; fingerprint=a2320d8a4fc1 | 2026-12-07 15:14:13.195455 |
+| structural_variant_disruption.disruption | started | False | 121 |  | 2026-12-07 15:14:17.107702 |
+| structural_variant_disruption.disruption | data_ready | False | 121 |  | 2026-12-07 15:14:28.637569 |
+| structural_variant_disruption.disruption | finished | False | 121 | baseline_ok=True; fingerprint=5ea285a785ea | 2026-12-07 15:14:57.920375 |
+| gene_pharmacogene.pharmacogene | started | False | 51 |  | 2026-12-07 15:15:01.974745 |
+| gene_pharmacogene.pharmacogene | data_ready | False | 51 |  | 2026-12-07 15:15:46.420393 |
+| gene_pharmacogene.pharmacogene | finished | False | 51 | baseline_ok=True; fingerprint=0f07eeae0a52 | 2026-12-07 15:18:44.325625 |
+| gene_cancer_role.cancer_role | started | False | 51 |  | 2026-12-07 15:18:48.343758 |
+| gene_cancer_role.cancer_role | data_ready | False | 51 |  | 2026-12-07 15:19:06.487726 |
+| gene_cancer_role.cancer_role | finished | False | 51 | baseline_ok=True; fingerprint=a1c075dbb569 | 2026-12-07 15:20:38.737548 |
+| benchmark_clinvar_vs_benign.label | started | False | 193 |  | 2026-12-07 15:20:42.755216 |
+| benchmark_clinvar_vs_benign.label | data_ready | False | 193 |  | 2026-12-07 15:20:51.687733 |
+| benchmark_clinvar_vs_benign.label | finished | False | 193 | baseline_ok=True; fingerprint=c446ad643806 | 2026-12-07 15:21:03.426221 |
+| benchmark_gnomad_balanced.label | started | False | 193 |  | 2026-12-07 15:21:11.369611 |
+| benchmark_gnomad_balanced.label | data_ready | False | 193 |  | 2026-12-07 15:22:03.631905 |
+| benchmark_gnomad_balanced.label | finished | False | 193 | baseline_ok=True; fingerprint=f458382c350d | 2026-12-07 15:22:44.541729 |
+| benchmark_proteingym_clinical.label | started | False | 193 |  | 2026-12-07 15:22:48.194989 |
+| benchmark_proteingym_clinical.label | data_ready | False | 193 |  | 2026-12-07 15:22:56.699634 |
+| benchmark_proteingym_clinical.label | finished | False | 193 | baseline_ok=True; fingerprint=e9400cd746c9 | 2026-12-07 15:23:09.080861 |

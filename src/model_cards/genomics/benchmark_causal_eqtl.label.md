@@ -1,6 +1,6 @@
 # Model card: benchmark_causal_eqtl.label
 
-_model `gbt_lightgbm`, dataset `benchmark_causal_eqtl`, frozen version 56, primary metric `pr_auc` (higher is better). Generated: 2026-11-23T13:07Z_
+_model `gbt_lightgbm`, dataset `benchmark_causal_eqtl`, frozen version 193, primary metric `pr_auc` (higher is better). Generated: 2026-12-07T18:46Z_
 
 ## Decision
 
@@ -9,7 +9,7 @@ _model `gbt_lightgbm`, dataset `benchmark_causal_eqtl`, frozen version 56, prima
 - recommended by the rules: `approved`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: R10
+- rules applied: none
 
 ## Purpose and task
 
@@ -30,13 +30,13 @@ _model `gbt_lightgbm`, dataset `benchmark_causal_eqtl`, frozen version 56, prima
 
 ## Data
 
-- frame: 8862 rows, columns 28, rows by partition {'test': 8862}
-- held-out read: partition test, frozen_delta_version 56, rows 8862
-- frame: 13501 rows, columns 28, rows by partition {'validation': 13501}
+- frame: 8862 rows, columns 23, rows by partition {'test': 8862}
+- held-out read: partition test, frozen_delta_version 193, rows 8862
+- frame: 12735 rows, columns 23, rows by partition {'validation': 12735}
 
 ## Training
 
-- model family: gbt_lightgbm; MLflow run `09c82c67350b41b5a3525c834bace082`
+- model family: gbt_lightgbm; MLflow run `69b0f17d9b2846e387fafef93d820808`
 - parameters: {'row_fraction': 1.0, 'n_estimators': 300, 'learning_rate': 0.05, 'num_leaves': 31}
 - library versions: lightgbm 4.7.0
 - processor type: not recorded for the training and evaluation runs
@@ -45,15 +45,15 @@ _model `gbt_lightgbm`, dataset `benchmark_causal_eqtl`, frozen version 56, prima
 
 | metric | gbt_lightgbm held-out | gbt_lightgbm validation | base_rate held-out |
 |---|---|---|---|
-| base_rate | 0.5141 | 0.4983 | 0.5141 |
-| calibration_error | 0.07809 | 0.03998 | 0.01546 |
-| log_loss | 0.6558 | 0.5316 | 0.6932 |
-| pr_auc | 0.6954 | 0.8033 | 0.5141 |
-| pr_auc_lift | 1.353 | 1.612 | 1 |
-| primary_change_relative | 0.1344 |  | -0.03165 |
-| skill_primary | 0.1813 |  |  |
-| skill_primary_ci_high | 0.1934 |  |  |
-| skill_primary_ci_low | 0.1694 |  |  |
+| base_rate | 0.5141 | 0.5307 | 0.5141 |
+| calibration_error | 0.0265 | 0.02381 | 0.02087 |
+| log_loss | 0.6441 | 0.6536 | 0.6936 |
+| pr_auc | 0.6946 | 0.6901 | 0.5141 |
+| pr_auc_lift | 1.351 | 1.3 | 1 |
+| primary_change_relative | -0.00655 |  | 0.03135 |
+| skill_primary | 0.1805 |  |  |
+| skill_primary_ci_high | 0.1909 |  |  |
+| skill_primary_ci_low | 0.169 |  |  |
 
 ## Flags
 
@@ -65,7 +65,7 @@ _model `gbt_lightgbm`, dataset `benchmark_causal_eqtl`, frozen version 56, prima
 
 ## Disclosures
 
-- the held-out partition was read in at least 2 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
+- none
 
 ## Revalidation trigger
 
@@ -73,4 +73,4 @@ _model `gbt_lightgbm`, dataset `benchmark_causal_eqtl`, frozen version 56, prima
 
 ## Baseline fallback
 
-- `base_rate`: validation 0.4983, held-out 0.5141 on `pr_auc`
+- `base_rate`: validation 0.5307, held-out 0.5141 on `pr_auc`

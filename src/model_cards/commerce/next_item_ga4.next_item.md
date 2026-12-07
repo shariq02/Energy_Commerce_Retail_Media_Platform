@@ -1,6 +1,6 @@
 # Model card: next_item_ga4.next_item
 
-_model `sequence_transformer`, dataset `next_item_ga4`, frozen version 28, primary metric `ndcg_at_10` (higher is better). Generated: 2026-11-23T13:07Z_
+_model `sequence_transformer`, dataset `next_item_ga4`, frozen version 59, primary metric `ndcg_at_10` (higher is better). Generated: 2026-12-07T18:46Z_
 
 ## Decision
 
@@ -9,7 +9,7 @@ _model `sequence_transformer`, dataset `next_item_ga4`, frozen version 28, prima
 - recommended by the rules: `approved`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: R10
+- rules applied: none
 
 ## Purpose and task
 
@@ -31,12 +31,12 @@ _model `sequence_transformer`, dataset `next_item_ga4`, frozen version 28, prima
 ## Data
 
 - frame: 578611 rows, columns 6, rows by partition {'test': 578611}
-- held-out read: partition test, frozen_delta_version 28, rows 299438, groups 4082
+- held-out read: partition test, frozen_delta_version 59, rows 299438, groups 4082
 - frame: 587889 rows, columns 6, rows by partition {'validation': 587889}
 
 ## Training
 
-- model family: sequence_transformer; MLflow run `49a4b7e7675f4a0fa4c3924ef2798745`
+- model family: sequence_transformer; MLflow run `ac96a909edf143f48e5278b6d558d7a0`
 - parameters: {'vocab': 1356, 'dim': 64, 'epochs': 2, 'history': 10, 'train_rows': 1000000, 'eval_rows': 297216, 'row_fraction': 1.0}
 - library versions: torch 2.14.1+cpu
 - processor type: not recorded for the training and evaluation runs
@@ -68,7 +68,6 @@ _model `sequence_transformer`, dataset `next_item_ga4`, frozen version 28, prima
 ## Disclosures
 
 - The only baseline is item popularity; there is no baseline that uses the items already seen in the session.
-- the held-out partition was read in at least 2 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
 
 ## Revalidation trigger
 

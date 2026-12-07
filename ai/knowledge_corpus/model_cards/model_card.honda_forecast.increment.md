@@ -4,20 +4,20 @@ kind: model_card
 ecosystem: energy
 source:
 - path: src/model_cards/energy/honda_forecast.increment.md
-  sha256: 842b3a9a4f3a243695d858b0cefae4d47784ebec01eb55476009877028676804
-version: 1
-last_updated: '2026-10-27'
+  sha256: 47cca7651f6ae3674a3a6f6563806a2a4962f24e02cc56d954ec4bcfc43ff5cc
+version: 2
+last_updated: '2026-12-07'
 approval:
   status: approved
   approver: nobody
-  approved_at: '2026-10-27'
-  approved_version: 1
-  approved_content_hash: 3f3c5ac7139f9c91bb6c9e99bd2b50790d99261e013dffd7c98484ae853f0bd5
+  approved_at: '2026-12-07'
+  approved_version: 2
+  approved_content_hash: c919a833b9b597da18778400fd706f2c099d8827a46a4e395cd9fc0c8729ab70
 ---
 
 # Model card: honda_forecast.increment
 
-_model `chronos2_lora`, primary metric `mae` (lower is better)_
+_model `gbt_lightgbm`, primary metric `mae` (lower is better)_
 
 ## Decision
 - decision: `approved_with_conditions`
@@ -25,7 +25,7 @@ _model `chronos2_lora`, primary metric `mae` (lower is better)_
 - recommended by the rules: `approved_with_conditions`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: R10, R11, R13
+- rules applied: R02, R07, R11
 
 ## Purpose and task
 - paradigm: supervised; task type: regression
@@ -42,21 +42,21 @@ _model `chronos2_lora`, primary metric `mae` (lower is better)_
 - registration, versioning and serving are separate steps
 
 ## Primary metric
-- mae: chronos2_lora held-out 18.13; chronos2_lora validation 16.15; persistence held-out 23.28
-- skill_primary: chronos2_lora held-out 0.2214
-- skill_primary_ci_high: chronos2_lora held-out 0.2784
-- skill_primary_ci_low: chronos2_lora held-out 0.1768
+- mae: gbt_lightgbm held-out 20.45; gbt_lightgbm validation 17.94; persistence held-out 23.28
+- skill_primary: gbt_lightgbm held-out 0.1217
+- skill_primary_ci_high: gbt_lightgbm held-out 0.1404
+- skill_primary_ci_low: gbt_lightgbm held-out -0.02056
 
 ## Flags
-- none
+- skill interval includes zero: interval -0.02056 to 0.1404
 
 ## Conditions and known limits
-- contamination flag unresolved: the pretraining data of the model was not shown to be free of the evaluated data; revision 29ec3766d36d; pretraining data per register: named on the model card; read before the contamination check; task data names found: none
-- segments with positive skill but no uncertainty interval, conditional until an interval is recorded: combined_heat_and_power (0.186), solar_photovoltaic (0.116), total (0.271)
+- skill interval -0.02056 to 0.1404 includes zero
+- segments not approved: electricity_combined_heat_and_power
+- segments with positive skill but no uncertainty interval, conditional until an interval is recorded: electricity_solar_photovoltaic (0.0424), electricity_total (0.216)
 
 ## Disclosures
-- the held-out partition was read in at least 4 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
-- foundation model amazon/chronos-2 at revision 29ec3766d36d, licence apache-2.0, ran lora
+- none
 
 ## Revalidation trigger
 - a new frozen dataset version, or error on newer data more than 20% above the validation error

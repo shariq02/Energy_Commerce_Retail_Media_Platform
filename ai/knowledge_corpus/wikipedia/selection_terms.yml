@@ -2,7 +2,7 @@
 # matches its title or its lead section (whole word, any case). The first matching
 # term in this order owns the article; each term keeps at most cap_per_term
 # articles, ordered by a hash of the article id.
-version: 1
+version: 2
 cap_per_term: 2000
 terms:
   energy:
@@ -35,3 +35,10 @@ terms:
     - charging station
     - public transport
     - railway
+  genomics:
+    - gene
+    - genome
+    - genetic disorder
+    - mutation
+    - pharmacogenomics
+    - clinical trial

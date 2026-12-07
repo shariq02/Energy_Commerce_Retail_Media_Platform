@@ -4,7 +4,7 @@ kind: contract
 ecosystem: commerce
 source:
 - path: src/schemas/contracts/ga4.yml
-  sha256: 8e7024cc801555559612b0de2bc4be42651989e308db441875d3411ac0ed9c31
+  sha256: 7592591c68399c9f156df837a37140919e2d90b59cfb146b23bb46288951c172
 version: 1
 last_updated: '2026-10-06'
 approval:

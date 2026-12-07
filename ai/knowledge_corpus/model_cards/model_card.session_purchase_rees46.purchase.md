@@ -4,20 +4,20 @@ kind: model_card
 ecosystem: commerce
 source:
 - path: src/model_cards/commerce/session_purchase_rees46.purchase.md
-  sha256: 0a8e17628c31c01a6a0f466b9456020783a6126c81aa5b86a2ad2faf7429b7cd
-version: 1
-last_updated: '2026-10-27'
+  sha256: f499be0f3a9418f2ee5b40f633248f09cb4f0732b84e84f576744fcd5311175a
+version: 2
+last_updated: '2026-12-07'
 approval:
   status: approved
   approver: nobody
-  approved_at: '2026-10-27'
-  approved_version: 1
-  approved_content_hash: 2320b8395b6d20b98c99803536b01fc12938d707f5715eca531881604907156d
+  approved_at: '2026-12-07'
+  approved_version: 2
+  approved_content_hash: a59c5343f95cc03cae2b10f2dd86783a01a5ca633cec411179b000b4783b07ea
 ---
 
 # Model card: session_purchase_rees46.purchase
 
-_model `gbt_sklearn`, primary metric `pr_auc` (higher is better)_
+_model `gbt_lightgbm`, primary metric `pr_auc` (higher is better)_
 
 ## Decision
 - decision: `approved`
@@ -25,7 +25,7 @@ _model `gbt_sklearn`, primary metric `pr_auc` (higher is better)_
 - recommended by the rules: `approved`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: R10
+- rules applied: none
 
 ## Purpose and task
 - paradigm: supervised; task type: classification
@@ -42,10 +42,10 @@ _model `gbt_sklearn`, primary metric `pr_auc` (higher is better)_
 - registration, versioning and serving are separate steps
 
 ## Primary metric
-- pr_auc: gbt_sklearn held-out 0.4398; gbt_sklearn validation 0.4378; base_rate held-out 0.08171
-- skill_primary: gbt_sklearn held-out 0.358
-- skill_primary_ci_high: gbt_sklearn held-out 0.3776
-- skill_primary_ci_low: gbt_sklearn held-out 0.3446
+- pr_auc: gbt_lightgbm held-out 0.44; gbt_lightgbm validation 0.4397; base_rate held-out 0.08171
+- skill_primary: gbt_lightgbm held-out 0.3583
+- skill_primary_ci_high: gbt_lightgbm held-out 0.3491
+- skill_primary_ci_low: gbt_lightgbm held-out 0.3189
 
 ## Flags
 - none
@@ -54,10 +54,10 @@ _model `gbt_sklearn`, primary metric `pr_auc` (higher is better)_
 - none
 
 ## Disclosures
-- the held-out partition was read in at least 3 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
+- none
 
 ## Revalidation trigger
 - a new frozen dataset version, or error on newer data more than 20% above the validation error
 
 ## Baseline fallback
-- `base_rate`: validation 0.08131, held-out 0.08171 on `pr_auc`
+- `base_rate`: validation 0.08128, held-out 0.08171 on `pr_auc`

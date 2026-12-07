@@ -4,15 +4,15 @@ kind: model_card
 ecosystem: commerce
 source:
 - path: src/model_cards/commerce/next_item_rees46.next_item.md
-  sha256: 0838ea9aa225e12a090b69e1c37f563a996ead721e17627ee175dc765dbcaf20
-version: 1
-last_updated: '2026-10-27'
+  sha256: 5b3a93b2153012b7b6b5fc389bd161de0b1b0b6c09e5dbb55bdd70f4563db195
+version: 2
+last_updated: '2026-12-07'
 approval:
   status: approved
   approver: nobody
-  approved_at: '2026-10-27'
-  approved_version: 1
-  approved_content_hash: 4a0456f97dbff310a5e5ea3aceb02ec8cb3f486bf8a2d8850ad25d1c9ad334b5
+  approved_at: '2026-12-07'
+  approved_version: 2
+  approved_content_hash: 6729782593487fa74e0ae79fad22dd097ab2c4744f312262afb7c7cc55fa1406
 ---
 
 # Model card: next_item_rees46.next_item
@@ -25,7 +25,7 @@ _model `sequence_transformer`, primary metric `ndcg_at_10` (higher is better)_
 - recommended by the rules: `approved`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: R10
+- rules applied: none
 
 ## Purpose and task
 - paradigm: ranking; task type: ranking
@@ -42,10 +42,10 @@ _model `sequence_transformer`, primary metric `ndcg_at_10` (higher is better)_
 - registration, versioning and serving are separate steps
 
 ## Primary metric
-- ndcg_at_10: sequence_transformer held-out 0.09879; sequence_transformer validation 0.09651; popularity held-out 0.01693
-- skill_primary: sequence_transformer held-out 0.08186
-- skill_primary_ci_high: sequence_transformer held-out 0.08646
-- skill_primary_ci_low: sequence_transformer held-out 0.07954
+- ndcg_at_10: sequence_transformer held-out 0.09919; sequence_transformer validation 0.0963; popularity held-out 0.01693
+- skill_primary: sequence_transformer held-out 0.08227
+- skill_primary_ci_high: sequence_transformer held-out 0.08695
+- skill_primary_ci_low: sequence_transformer held-out 0.07947
 
 ## Flags
 - none
@@ -54,7 +54,7 @@ _model `sequence_transformer`, primary metric `ndcg_at_10` (higher is better)_
 - none
 
 ## Disclosures
-- the held-out partition was read in at least 2 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
+- none
 
 ## Revalidation trigger
 - a new frozen dataset version, or error on newer data more than 20% above the validation error

@@ -4,7 +4,7 @@ kind: rule
 ecosystem: energy
 source:
 - path: src/schemas/contracts/power_plant_list.yml
-  sha256: 7e01952a23d6a17bf8522674ec2d155cb0037d724cd3a4392d9fc4a4614c6a50
+  sha256: 000d584f279640d072ef5fd6a15b01ed65689f71174f27075ef1a5f2e6ad1031
 version: 1
 last_updated: '2026-10-06'
 approval:
