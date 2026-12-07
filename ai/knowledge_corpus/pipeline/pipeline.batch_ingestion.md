@@ -2,9 +2,7 @@
 unit_id: pipeline.batch_ingestion
 kind: pipeline
 ecosystem: shared
-source:
-- name: pipeline_design
-  sha256: af21799da1175fa1cf39358407c5d1068c455632d84ef5c7a61826c76b202fd1
+source: []
 version: 1
 last_updated: '2026-10-07'
 approval:
@@ -17,12 +15,8 @@ approval:
 
 # Pipeline: batch ingestion
 
-Acquisition by source:
-- SMARD, DWD (28 curated stations), MaStR, power plant list and redispatch: scripted download of public data.
-- Honda IoT: manual download of `reduced_data.zip` from Dryad.
-- REES46 (commerce): manual download from Kaggle, which needs an account and token.
-- GA4 (commerce): BigQuery query and export, not a plain file download.
+One local command, a menu of the ecosystems and their sources, downloads and stages the sources. The list of sources, files and parsers is `scripts/download/sources.yml`. Most files are downloaded by the command. Some files are saved by hand first, for example the Honda IoT and REES46 files. GA4 is read from BigQuery.
 
-Each file source follows one path: download or BigQuery export, raw landing in `data/raw/{source}/`, validation against the data contract, extraction or chunking into `data/staging/{source}/`, upload to Unity Catalog, then the Bronze, Silver, Gold and Analytical Processing notebooks.
+Each source follows one path: download, parse, staged files in `data/staging/<source>/`, upload to the landing Volume in Unity Catalog, then the Bronze, Silver, Gold and Analytics notebooks. The command deletes a downloaded file after its parse, except a file that is marked to be kept.
 
-Raw data is never uploaded directly. Only the staging output reaches Unity Catalog. Each source has its own data contract.
+Raw data is never uploaded directly. Only the staging output reaches Unity Catalog.

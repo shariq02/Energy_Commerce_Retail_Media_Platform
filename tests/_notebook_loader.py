@@ -118,13 +118,11 @@ def load_gold_common() -> dict:
 
 def load_wikipedia_library() -> dict:
     """The Silver and Gold shared libraries, then
-    `databricks/knowledge/wikipedia/_wikipedia_common.py` -- the `%run` chain of the
-    Wikipedia notebooks (pure functions only; the model libraries load inside
-    functions)."""
+    `databricks/knowledge/_wikipedia_common.py` -- the `%run` chain of the knowledge
+    notebook (pure functions only)."""
     namespace = load_gold_common()
     return _exec_notebook(
-        REPO_ROOT / "databricks" / "knowledge" / "wikipedia" / "_wikipedia_common.py",
-        namespace,
+        REPO_ROOT / "databricks" / "knowledge" / "_wikipedia_common.py", namespace
     )
 
 

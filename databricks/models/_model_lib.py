@@ -8737,9 +8737,28 @@ def _replaced_links(replaced_rows) -> dict:
     return {key: sorted(found) for key, found in links.items()}
 
 
+def withdrawn_changes(existing, approvals) -> dict:
+    """A lifecycle change that retires each entry of a task whose selected model the
+    owner does not approve any more."""
+    text = "approval withdrawn: {decision} (approval run {run_id})"
+    reasons = {
+        a["task_id"]: text.format(**a)
+        for a in approvals
+        if a["role"] == "selected"
+        and a["decision"] not in APPROVED
+        and a["decided_by"] == DECIDER_OWNER
+    }
+    return {
+        key: {"status": "retired", "reason": reasons[key[0]]}
+        for key, cur in latest_versions(existing).items()
+        if key[0] in reasons and cur["lifecycle_status"] != "retired"
+    }
+
+
 def plan_versions(existing, wanted, changes, rid, now) -> list:
     """New registry rows only. A first entry is version 1. A changed link creates the
-    next version with the changed fields as reason. A lifecycle change from `changes`
+    next version with the changed fields as reason, and a retired entry that is
+    wanted again is registered as the next version. A lifecycle change from `changes`
     ({(task, model, role): {"status", "reason"}}) creates the next version too. A
     version row is never edited."""
     latest = latest_versions(existing)
@@ -8749,6 +8768,7 @@ def plan_versions(existing, wanted, changes, rid, now) -> list:
     for w in wanted:
         key = _entry_key(w)
         cur = latest.get(key)
+        replaces = ", ".join(links.get((w["task_id"], w["role"]), [])) or None
         if cur is None:
             new.append(
                 {
@@ -8756,20 +8776,22 @@ def plan_versions(existing, wanted, changes, rid, now) -> list:
                     "version": 1,
                     "lifecycle_status": "registered",
                     "reason": w.get("reason") or "first registration",
-                    "replaces": ", ".join(links.get((w["task_id"], w["role"]), []))
-                    or None,
+                    "replaces": replaces,
                 }
             )
             continue
         diff = [f for f in LINK_FIELDS if cur[f] != w[f]]
-        if diff:
+        again = cur["lifecycle_status"] == "retired"
+        if diff or again:
+            status = "registered" if again else cur["lifecycle_status"]
+            reason = "approved again" if again else f"link changed: {', '.join(diff)}"
             new.append(
                 {
                     **w,
                     "version": cur["version"] + 1,
-                    "lifecycle_status": cur["lifecycle_status"],
-                    "reason": f"link changed: {', '.join(diff)}",
-                    "replaces": cur.get("replaces"),
+                    "lifecycle_status": status,
+                    "reason": reason,
+                    "replaces": replaces if again else cur.get("replaces"),
                 }
             )
     new += replaced

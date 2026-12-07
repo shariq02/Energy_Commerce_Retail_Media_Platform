@@ -47,8 +47,7 @@ data/processed/
 !ai/knowledge_corpus/wikipedia/manifest.json
 ai/knowledge_corpus/wikipedia/shards/
 ai/knowledge_corpus/wikipedia/edges.jsonl
-ai/knowledge_corpus/wikipedia/chunks.parquet
-ai/knowledge_corpus/wikipedia/chunks.tmp
+ai/knowledge_corpus/wikipedia/edges.tmp
 
 # Logs
 logs/

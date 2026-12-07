@@ -20,8 +20,6 @@ dependencies = [
     "databricks-sdk>=0.20.0",
     "databricks-sql-connector>=3.0.0",
     "chromadb>=0.5.0",
-    "rank_bm25>=0.2.1",
-    "networkx>=3.6.1",
     "onnxruntime>=1.28.0",
     "tokenizers>=0.23.1",
     "mcp>=1.28,<2",
@@ -70,7 +68,7 @@ extend-ignore = ["E402", "BLE001"]
 # module itself (databricks/eda/_eda_common.py) is NOT exempted and stays
 # fully lint-clean.
 "databricks/eda/*_eda.py" = ["F821"]
-"databricks/knowledge/wikipedia/*.py" = ["F821"]
+"databricks/knowledge/*.py" = ["F821"]
 # Silver source notebooks pull `%run ../../_silver_common` (a Databricks
 # runtime magic). databricks/silver/_silver_common.py is NOT exempted.
 "databricks/silver/[0-9]*_*.py" = ["F821"]
@@ -131,7 +129,7 @@ addopts = [
 ]
 markers = [
     "unit: Unit tests (deselect with '-m \"not unit\"')",
-    "ai: Tests of the Wikipedia notebook library",
+    "ai: Tests of the knowledge base",
     "schema: Schema validation tests",
 ]
 log_cli = true

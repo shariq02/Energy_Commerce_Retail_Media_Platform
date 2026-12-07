@@ -1,0 +1,468 @@
+"""Unit tests for the knowledge base: corpus, index, search, quality, transfer, the
+one command and the library of the knowledge notebook.
+
+ECRMAP -- Ecosystem-Centric Real-World Multi-Domain Analytics Platform
+Author: Sharique Mohammad
+Date: December 2026
+
+Tokens are counted as words and the model, the Databricks cursor and the Files API are
+fakes, so nothing is read from Databricks and no model file is needed. All tests write
+only to a temporary folder; the tracked units and questions are only read.
+"""
+
+from __future__ import annotations
+
+import re
+
+import numpy as np
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+
+from ai.knowledge import corpus as kc
+from ai.knowledge import index as ix
+from ai.knowledge import quality as ql
+from ai.knowledge import run as rn
+from ai.knowledge import search as sr
+from ai.knowledge import transfer as tr
+from tests._notebook_loader import load_wikipedia_library
+
+pytestmark = [pytest.mark.unit, pytest.mark.ai]
+
+LIB = load_wikipedia_library()
+TEXT = (
+    "'''Wind power''' is the use of [[wind|moving air]]<ref>note</ref> to make "
+    "electricity.{{Infobox|a=b}} == History == Early mills were used."
+    "[[Category:Energy]] == See also == [[File:Mill.jpg|thumb]]"
+)
+
+
+def words(text):
+    return len(text.split())
+
+
+@pytest.fixture
+def small_limit(monkeypatch):
+    monkeypatch.setattr(ix, "MAX_TOKENS", 5)
+
+
+# --- notebook library ---------------------------------------------------------
+
+
+def test_wikitext_markup_is_removed_and_split_at_the_headings():
+    cleaned = LIB["clean_wikitext"](TEXT)
+    for marker in ("[[", "{{", "<ref", "'''", "Category", "File:"):
+        assert marker not in cleaned
+    sections = LIB["split_sections"](TEXT)
+    assert [s["section"] for s in sections] == ["Lead", "History"]
+    assert [s["index"] for s in sections] == [0, 1]
+    assert sections[1]["text"] == "Early mills were used."
+    assert LIB["is_redirect"]("#REDIRECT [[Other]]")
+    assert LIB["split_sections"]("{{only a template}}") == []
+
+
+def test_term_pattern_is_whole_word_and_case_free():
+    pattern = re.compile(LIB["term_pattern"]("power plant"))
+    assert pattern.search("A Power Plant opened")
+    assert not pattern.search("empowerment plants")
+
+
+def test_only_the_rows_that_are_not_stored_yet_are_embedded():
+    rows = [{"chunk_id": c, "text_hash": h} for c, h in (("a", "1"), ("b", "2"))]
+    assert LIB["missing_rows"](rows, {("a", "1")}) == [rows[1]]
+    assert LIB["missing_rows"](rows, {("a", "0")}) == rows
+
+
+def test_reduce_components_keeps_the_strongest_directions():
+    rng = np.random.default_rng(3)
+    strong = rng.normal(size=(60, 1)) * 10.0
+    vectors = np.hstack([strong, strong * 0.5, rng.normal(size=(60, 4)) * 0.01])
+    scores, share = LIB["reduce_components"](vectors, 2)
+    assert scores.shape == (60, 2) and share > 0.99
+    assert np.allclose(scores.mean(axis=0), 0.0, atol=1e-9)
+
+
+# --- embedder and chunks ------------------------------------------------------
+
+
+class Encoding:
+    def __init__(self, ids, mask):
+        self.ids, self.attention_mask = ids, mask
+
+
+class PaddingTokenizer:
+    """One token per word, padded to the longest text of the batch."""
+
+    def encode_batch(self, texts):
+        width = max(words(text) for text in texts) + 2
+        out = []
+        for text in texts:
+            n = words(text) + 2
+            ids = [1] * n + [0] * (width - n)
+            out.append(Encoding(ids, ids))
+        return out
+
+
+class Session:
+    """Hidden state 1 for real tokens and 100 for padding: pooling must skip padding."""
+
+    def run(self, _, feeds):
+        mask = feeds["attention_mask"]
+        hidden = np.where(mask[:, :, None] == 1, 1.0, 100.0)
+        return [np.repeat(hidden, ix.DIMENSION, axis=2).astype(np.float32)]
+
+
+def fake_embedder():
+    embedder = object.__new__(ix.Embedder)
+    embedder.profile = ix.MINILM
+    embedder.tokenizer = PaddingTokenizer()
+    embedder.session = Session()
+    embedder.input_names = list(ix.KNOWN_INPUTS)
+    return embedder
+
+
+def test_embedding_skips_padding_keeps_the_text_order_and_reports_the_norm():
+    texts = ["a b c d e f", "a", "a b"]
+    vectors = fake_embedder().embed(texts, batch_size=2)
+    expected = np.full(ix.DIMENSION, 1 / np.sqrt(ix.DIMENSION))
+    assert vectors.shape == (3, ix.DIMENSION) and np.allclose(vectors, expected)
+    again, seconds, error = LIB["embed_with_norm"](fake_embedder(), texts, 2)
+    assert np.allclose(again, vectors) and seconds >= 0 and error < 1e-6
+
+
+def test_long_section_splits_at_sentences_and_a_long_sentence_is_left_out(small_limit):
+    sections = [
+        {"index": 0, "section": "Lead", "text": "One two. Three four. Five six."},
+        {"index": 1, "section": "Long", "text": "Short one. Long " + "w " * 7 + "end."},
+        {"index": 2, "section": "See also", "text": "A link."},
+    ]
+    rows, left_out, dropped = ix.chunk_article(7, "Wind", sections, words)
+    assert [r["text"] for r in rows] == [
+        "One two. Three four.",
+        "Five six.",
+        "Short one.",
+    ]
+    assert [r["chunk_id"] for r in rows] == [f"wikipedia.7#{n}" for n in range(3)]
+    assert left_out == 1 and dropped == 1
+
+
+def test_article_hash_of_a_chunk_is_the_hash_of_the_shard():
+    raw = [{"index": np.int64(0), "section": "Lead", "text": "Wind power."}]
+    sections = ix.normalize_sections(raw)
+    assert type(sections[0]["index"]) is int
+    rows, _, _ = ix.chunk_article(3, "Wind", sections, words)
+    assert rows[0]["article_content_hash"] == kc.unit_hash("Wind", sections)
+    assert rows[0]["text_hash"] == kc.sha256_text("Wind power.")
+
+
+def test_volume_hashes_name_a_missing_file(tmp_path):
+    with pytest.raises(FileNotFoundError, match=r"ai\.knowledge\.run"):
+        ix.volume_hashes(ix.MINILM, tmp_path)
+    (tmp_path / ix.MODEL_FILE).write_bytes(b"model")
+    (tmp_path / ix.TOKENIZER_FILE).write_bytes(b"tokenizer")
+    kc.write_json(tmp_path / ix.HASHES_FILE, {"model_onnx_sha256": "x"})
+    found, pinned = ix.volume_hashes(ix.MINILM, tmp_path)
+    assert pinned == {"model_onnx_sha256": "x"}
+    assert found["model_onnx_sha256"] == kc.sha256_text("model")
+
+
+# --- units and corpus ---------------------------------------------------------
+
+
+def hand_unit(body="# Glossary: a\n\n- `wind`: moving air."):
+    return {
+        "unit_id": "glossary.a",
+        "kind": "glossary",
+        "ecosystem": "energy",
+        "sources": [],
+        "body": body,
+    }
+
+
+def test_a_changed_body_loses_the_approval_and_gets_the_next_version(tmp_path):
+    plan = kc.plan_unit(tmp_path, hand_unit(), "2026-01-01")
+    assert plan.action == "created"
+    kc.write_text(plan.path, plan.text)
+    unit = kc.read_unit(plan.path)
+    assert unit.approval_status == "pending"
+    kc.approve_chosen(tmp_path, [unit], "owner")
+    assert kc.read_unit(plan.path).approval_status == "approved"
+    again = kc.plan_unit(tmp_path, hand_unit(), "2026-01-02")
+    assert again.action == "unchanged"
+    revised = kc.plan_unit(tmp_path, hand_unit("# Other"), "2026-01-02")
+    assert revised.action == "revised" and "version: 2" in revised.text
+
+
+def test_a_hand_edit_after_the_approval_is_stale_and_raises_the_version(tmp_path):
+    plan = kc.plan_unit(tmp_path, hand_unit(), "2026-01-01")
+    kc.write_text(plan.path, plan.text)
+    kc.approve_chosen(tmp_path, [kc.read_unit(plan.path)], "owner")
+    kc.write_text(plan.path, plan.path.read_text(encoding="utf-8") + "More.\n")
+    unit = kc.read_unit(plan.path)
+    assert unit.approval_status == "stale"
+    kc.approve_chosen(tmp_path, [unit], "owner")
+    unit = kc.read_unit(plan.path)
+    assert unit.header["version"] == 2 and unit.approval_status == "approved"
+
+
+def test_a_derived_unit_needs_a_source_and_a_source_stays_in_the_repository():
+    kc.validate_sources([], "glossary", "u")
+    with pytest.raises(ValueError, match="not empty"):
+        kc.validate_sources([], "metric", "u")
+    private = "docs"
+    for path in (f"{private}/a.md", "../a.md", "/a.md"):
+        with pytest.raises(ValueError, match="tracked path"):
+            kc.validate_sources([{"path": path, "sha256": "a" * 64}], "metric", "u")
+
+
+def planned_ids() -> set[str]:
+    """The unit ids after a build: the derived ones and the hand-written files."""
+    derived = {unit["unit_id"] for unit in kc.derived_units()}
+    written = {
+        unit.unit_id
+        for unit in kc.scan_units(kc.CORPUS_DIR)
+        if unit.kind not in kc.DERIVED_KINDS
+    }
+    return derived | written
+
+
+def test_the_derived_units_come_from_the_current_sources():
+    units = kc.derived_units()
+    kinds = {unit["kind"] for unit in units}
+    assert kinds == set(kc.DERIVED_KINDS)
+    ids = {unit["unit_id"] for unit in units}
+    assert "approval_rule.r01" in ids and "approval_rule.r13" not in ids
+    assert any(unit["ecosystem"] == "genomics" for unit in units)
+
+
+def test_every_question_names_a_unit_that_a_build_makes():
+    path = ql.questions_path(kc.CORPUS_DIR.parent, kc.CURATED_ID)
+    asked = ql.load_questions(path, planned_ids())
+    assert any(q.cohort == asked.holdout_cohort for q in asked.questions)
+
+
+def article(number, text="Wind power."):
+    sections = [{"index": 0, "section": "Lead", "text": text}]
+    terms = kc.Terms(1, 10, (("energy", "wind"),), "hash")
+    row = {
+        "article_id": number,
+        "title": f"T{number}",
+        "revision_id": 5,
+        "revision_timestamp": "2015-01-01T00:00:00",
+        "snapshot": "s",
+    }
+    return kc.article_unit(row, sections, "energy", "wind", terms)
+
+
+def write_terms(path, version=1, cap=2, terms=None):
+    terms = terms or {"energy": ["wind power", "solar"], "weather": ["storm"]}
+    lines = [f"version: {version}", f"cap_per_term: {cap}", "terms:"]
+    for ecosystem, items in terms.items():
+        lines.append(f"  {ecosystem}:")
+        lines.extend(f"    - {item}" for item in items)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def test_load_terms_order_errors_and_line_endings(tmp_path):
+    path = write_terms(tmp_path / "t.yml")
+    terms = kc.load_terms(path)
+    assert terms.pairs[0] == ("energy", "wind power") and terms.cap_per_term == 2
+    with pytest.raises(ValueError, match="repeated"):
+        kc.load_terms(write_terms(tmp_path / "d.yml", terms={"a": ["x"], "b": ["X"]}))
+    windows = tmp_path / "w.yml"
+    unix_bytes = path.read_bytes().replace(b"\r\n", b"\n")
+    windows.write_bytes(unix_bytes.replace(b"\n", b"\r\n"))
+    assert kc.load_terms(windows).file_hash == terms.file_hash
+
+
+def test_wikipedia_approval_is_stale_when_the_articles_change(tmp_path):
+    write_terms(tmp_path / kc.TERMS_NAME, cap=10)
+    shard = tmp_path / kc.SHARD_DIR_NAME / "shard_0001.jsonl"
+    kc.write_shard(shard, [article(1)])
+    data, _ = kc.wikipedia_manifest(tmp_path)
+    assert data["approval"]["status"] == "pending"
+    kc.write_json(tmp_path / kc.MANIFEST_NAME, kc.approve_wikipedia(data, "owner"))
+    assert kc.wikipedia_manifest(tmp_path)[0]["approval"]["status"] == "approved"
+    kc.write_shard(shard, [article(1), article(2)])
+    assert kc.wikipedia_manifest(tmp_path)[0]["approval"]["status"] == "stale"
+
+
+# --- indexes and search -------------------------------------------------------
+
+
+def chunk(number, text, kind="metric", ecosystem="energy"):
+    meta = {
+        "unit_id": f"{kind}.u{number}",
+        "kind": kind,
+        "ecosystem": ecosystem,
+        "source": "s",
+        "last_updated": "2026-01-01",
+    }
+    return ix.Chunk(f"{kind}.u{number}#0", text, meta)
+
+
+def test_the_keyword_index_ranks_and_filters(tmp_path):
+    path = tmp_path / ix.KEYWORD_FILE
+    chunks = [
+        chunk(1, "wind power price"),
+        chunk(2, "gene variant", ecosystem="genomics"),
+    ]
+    version = ix.write_keyword_index(path, chunks)
+    assert version == kc.file_digest(path)
+    keyword = sr.FtsKeyword(path)
+    assert keyword.search(("wind",), {}, 5, None)[1][0][0] == "metric.u1#0"
+    assert keyword.search(("wind",), {"ecosystem": ["genomics"]}, 5, None)[1] == []
+    assert keyword.search((), {}, 5, None)[0] == sr.NO_TERMS
+    keyword.close()
+
+
+def stored_file(path, chunks, source="s"):
+    table = pa.table(
+        {
+            "chunk_id": [c.chunk_id for c in chunks],
+            "text_hash": [kc.sha256_text(c.text) for c in chunks],
+            "model_onnx_sha256": ["m"] * len(chunks),
+            "tokenizer_sha256": ["t"] * len(chunks),
+            "source_hash": [source] * len(chunks),
+            "vector": [[1.0, 0.0]] * len(chunks),
+        }
+    )
+    pq.write_table(table, path)
+    return path
+
+
+def test_fetched_vectors_must_match_the_chunks_and_the_model(tmp_path):
+    chunks = [chunk(1, "a"), chunk(2, "b")]
+    path = stored_file(tmp_path / "v.parquet", chunks)
+    stored = ix.StoredVectors(path, 2)
+    hashes = {"model_onnx_sha256": "m", "tokenizer_sha256": "t"}
+    stored.check(chunks, hashes)
+    assert stored.vectors_for(chunks).shape == (2, 2)
+    with pytest.raises(ValueError, match="do not match"):
+        stored.check([chunk(1, "changed"), chunks[1]], hashes)
+    with pytest.raises(ValueError, match="other model files"):
+        stored.check(chunks, {**hashes, "tokenizer_sha256": "x"})
+    assert tr.local_current(path, "s") and not tr.local_current(path, "other")
+
+
+def test_the_designation_chain_finds_a_hand_edit(tmp_path):
+    ix.designate(tmp_path, "curated", {"collection": "a"})
+    ix.designate(tmp_path, "curated", {"collection": "b", "dense_extra": ["c"]})
+    assert ix.verify_state(tmp_path, "curated") == []
+    assert ix.keep_collections(tmp_path, "curated") == {"a", "b", "c"}
+    state = ix.read_state(tmp_path, "curated")
+    state["history"][0]["collection"] = "z"
+    kc.write_json(ix.state_path(tmp_path, "curated"), state)
+    assert ix.verify_state(tmp_path, "curated")
+
+
+def test_fusion_filters_and_glossary_expansion():
+    fused = sr.fuse({"dense": ["a", "b"], "keyword": ["b"]}, 60, 5)
+    assert [c for c, _, _ in fused] == ["b", "a"]
+    filters = sr.normalise_filters({"kind": "metric"}, "curated")
+    assert sr.to_where(filters) == {"kind": "metric"}
+    with pytest.raises(ValueError, match="not allowed"):
+        sr.normalise_filters({"title": "x"}, "curated")
+    glossary = sr.glossary_entries(["- `constraint`: resistance of a gene, here."])
+    processed = sr.process_query("What is constraint?", set(), glossary, 8)
+    assert "resistance" in processed.expansions
+
+
+def test_a_retrieved_text_with_a_marker_line_is_refused():
+    segment = sr.Segment("a#0", "h", f"{sr.END}", "[a]")
+    with pytest.raises(ValueError, match="marker"):
+        sr.render([sr.Block("a", sr.DIRECT, (segment,))])
+
+
+# --- quality ------------------------------------------------------------------
+
+
+def test_threshold_keeps_the_share_of_the_expected_hits():
+    assert ql.threshold_for([]) is None
+    assert ql.threshold_for([0.9, 0.5, 0.7], retention=0.66) == 0.7
+
+
+def test_the_newest_config_runs_with_the_retrievers_of_today(tmp_path):
+    number, config = ql.latest_config(tmp_path, kc.CURATED_ID)
+    assert number is None and config.embedders == (ix.GTE_MODERNBERT.slug,)
+    assert ql.latest_config(tmp_path, kc.WIKIPEDIA_ID)[1].embedders == ()
+
+
+# --- transfer and the command -------------------------------------------------
+
+
+def test_settings_are_complete_or_nothing():
+    assert tr.connection_settings({"DATABRICKS_HOST": "h"}) is None
+    env = {"DATABRICKS_HOST": "https://h/", "DATABRICKS_TOKEN": "t"}
+    assert tr.file_settings(env) == {"host": "h", "token": "t"}
+
+
+class Api:
+    def __init__(self):
+        self.sent = []
+
+    def size(self, path):
+        return None
+
+    def read_text(self, path):
+        return None
+
+    def make_dir(self, path):
+        pass
+
+    def upload(self, path, data):
+        self.sent.append(path.rsplit("/", 1)[-1])
+
+
+def test_a_model_upload_sends_the_files_and_their_hashes(tmp_path):
+    (tmp_path / ix.MODEL_FILE).write_bytes(b"model")
+    (tmp_path / ix.TOKENIZER_FILE).write_bytes(b"tokenizer")
+    api = Api()
+    args = rn.parse(["--apply"])
+    tr.upload_model(api, ix.MINILM, tmp_path, args, make_volume=lambda: None)
+    assert api.sent == [ix.MODEL_FILE, ix.TOKENIZER_FILE, ix.HASHES_FILE]
+
+
+class Row(dict):
+    def asDict(self):
+        return dict(self)
+
+
+class Cursor:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def execute(self, query):
+        self.left = list(self.rows)
+
+    def fetchmany(self, size):
+        taken, self.left = self.left[:size], self.left[size:]
+        return taken
+
+
+def test_fetched_articles_are_written_in_numbered_shards(tmp_path, monkeypatch):
+    monkeypatch.setattr(tr, "ARTICLES_PER_FILE", 2)
+    terms = kc.Terms(1, 10, (("energy", "wind"),), "hash")
+    rows = [
+        Row(
+            article_id=number,
+            title="T",
+            revision_id=1,
+            revision_timestamp="2015-01-01",
+            term_index=0,
+            snapshot="s",
+            sections_json='[{"index": 0, "section": "Lead", "text": "x"}]',
+        )
+        for number in (1, 2, 3)
+    ]
+    assert tr.write_articles(Cursor(rows), terms, tmp_path, 3) == 3
+    articles, entries = kc.scan_shards(tmp_path)
+    assert len(articles) == 3 and [e["articles"] for e in entries] == [2, 1]
+
+
+def test_the_planned_units_are_the_units_after_the_build(tmp_path):
+    plan = kc.plan_unit(tmp_path, hand_unit(), "2026-01-01")
+    assert [u.unit_id for u in rn.planned_units(tmp_path, [plan])] == ["glossary.a"]
+    args = rn.parse(["--root", str(tmp_path), "--dry-run"])
+    assert args.corpus_dir == tmp_path / "ai" / "knowledge_corpus"

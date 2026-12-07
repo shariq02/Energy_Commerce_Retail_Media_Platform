@@ -131,14 +131,3 @@ models:
   include:
   - src/*
   - pyproject.toml
-- key: ms_marco_minilm_l6_v2
-  repo_id: cross-encoder/ms-marco-MiniLM-L6-v2
-  ref: main
-  revision: 233902d25c440f23af6f7d6e94d2946bac0bee0a
-  licence: apache-2.0
-  licence_restriction: Apache 2.0 weights; trained on MS MARCO, read its data terms
-  pretraining_data: MS MARCO passage ranking, named on the model card; the cross-encoder of the knowledge retrieval, not a forecaster
-  include:
-  - '*.json'
-  - model.safetensors
-  - vocab.txt

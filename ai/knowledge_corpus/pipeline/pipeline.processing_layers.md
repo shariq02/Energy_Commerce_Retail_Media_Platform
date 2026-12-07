@@ -2,9 +2,7 @@
 unit_id: pipeline.processing_layers
 kind: pipeline
 ecosystem: shared
-source:
-- name: pipeline_design
-  sha256: af21799da1175fa1cf39358407c5d1068c455632d84ef5c7a61826c76b202fd1
+source: []
 version: 1
 last_updated: '2026-10-07'
 approval:
@@ -17,12 +15,12 @@ approval:
 
 # Pipeline: processing layers in Databricks
 
-One chain runs in Databricks: Bronze, Silver, Gold, Analytical Processing. There is no second input path.
+One chain runs in Databricks: Bronze, Silver, Gold, Analytics. There is no second input path.
 
-- `bronze/`: one notebook per source, flat table names.
-- `silver/`: source-scoped tables, cleaned, typed and localised. There is one primary Silver table per Bronze source table. Folders are grouped by ecosystem and domain.
-- `gold/`: the governed domain model, in `{ecosystem}_gold` and `shared_conformed`.
-- `analytics/`: derived facts, domain marts, metric definitions and cross-ecosystem contextual analytics.
-- `serving/`: local export of selected marts for the PostgreSQL load.
-- `quality/`: layer-transition gates and the shared `quality` schema objects.
-- `setup/`: creation of schemas, the catalog and Volumes.
+- `bronze/`: the loaders and the merge of part tables.
+- `silver/`: cleaned, typed and flat tables with English names. A Silver table has no nested column.
+- `gold/`: the governed domain model, in `energy_gold`, `commerce_gold`, `genomics_gold` and `shared_conformed`. Gold uses tables, not views.
+- `analytics/`: marts in `energy_analytics`, `commerce_analytics` and `genomics_analytics`.
+- `ml/` and `models/`: ML datasets, then training, evaluation, approval and monitoring of models.
+- `eda/`: exploration notebooks. `knowledge/`: the knowledge tables and vectors.
+- `setup/` and `utility/`: schemas and Volumes, retirement of layers and the catalog inventory.

@@ -14,7 +14,8 @@
 # MAGIC
 # MAGIC **Purpose:** register the approved model of each task and the baseline fallback of
 # MAGIC that task, linked to the approval row, the run, the frozen dataset version and the
-# MAGIC model card. A change creates a new version row. The registration reads recorded
+# MAGIC model card. A change creates a new version row, and the entries of a task that the
+# MAGIC owner does not approve any more are retired. The registration reads recorded
 # MAGIC results only; no model is loaded, refitted or scored. Then reload each registered
 # MAGIC model of every ecosystem from its stored run, score it on the validation rows again
 # MAGIC and compare with the recorded validation value; the processor type, the Python
@@ -86,9 +87,12 @@ planned = {}
 for eco, (approvals, fit_versions, existing) in evidence.items():
     wanted = registry_entries(approvals, fit_versions)
     changes = {
-        k: v
-        for k, v in LIFECYCLE_CHANGES.items()
-        if TASK_BY_ID[k[0]]["ecosystem"] == eco
+        **withdrawn_changes(existing, approvals),
+        **{
+            k: v
+            for k, v in LIFECYCLE_CHANGES.items()
+            if TASK_BY_ID[k[0]]["ecosystem"] == eco
+        },
     }
     planned[eco] = plan_versions(existing, wanted, changes, rid, now)
     print(f"{eco}: {len(wanted)} entry(ies) allowed, {len(planned[eco])} new row(s)")

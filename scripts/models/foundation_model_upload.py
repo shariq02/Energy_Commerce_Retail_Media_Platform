@@ -33,16 +33,16 @@ from pathlib import Path
 
 import yaml
 
-from scripts.knowledge import _unit_common as uc
-from scripts.knowledge import wikipedia_fetch as wf
-from scripts.knowledge.wikipedia_model_upload import FilesApi, file_settings
+from ai.knowledge import corpus as kc
+from ai.knowledge import transfer as tr
+from ai.knowledge.transfer import FilesApi, file_settings
 
 CONFIG = Path(__file__).with_name("foundation_models.yml")
 HUB = "https://huggingface.co"
 GITHUB_API = "https://api.github.com"
 GITHUB_RAW = "https://raw.githubusercontent.com"
-VOLUME = f"{wf.CATALOG}.energy_ml_models.foundation_models"
-ROOT = f"/Volumes/{wf.CATALOG}/energy_ml_models/foundation_models"
+VOLUME = f"{tr.CATALOG}.energy_ml_models.foundation_models"
+ROOT = f"/Volumes/{tr.CATALOG}/energy_ml_models/foundation_models"
 MANIFEST_NAME = "foundation_manifest.json"
 CACHE = Path.home() / ".cache" / "ecrmap" / "foundation"
 TIMEOUT = (30, 900)
@@ -66,7 +66,7 @@ def load_config(path: Path = CONFIG) -> list[dict]:
 
 def save_config(models: list[dict], path: Path = CONFIG) -> None:
     text = yaml.safe_dump({"models": models}, sort_keys=False, allow_unicode=True)
-    uc.write_text(path, text)
+    kc.write_text(path, text)
 
 
 def select_files(tree: list[dict], include: list[str]) -> list[dict]:
@@ -206,14 +206,6 @@ def download(
     return target
 
 
-def create_volume() -> None:
-    settings = wf.connection_settings()
-    if settings is None:
-        raise ValueError(f"Set {', '.join(wf.ENV_KEYS)} in .env to create the volume")
-    with wf.open_connection(settings) as connection, connection.cursor() as cursor:
-        cursor.execute(f"CREATE VOLUME IF NOT EXISTS {VOLUME}")
-
-
 def pin_revisions(session, models: list[dict]) -> list[dict]:
     """Models whose revision is not pinned, with the latest revision of their ref."""
     found = []
@@ -285,7 +277,7 @@ def main(
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--model", action="append", help="only this model key")
     parser.add_argument("--pin", action="store_true", help="pin the latest revision")
-    uc.add_write_mode(parser)
+    kc.add_write_mode(parser)
     args = parser.parse_args(argv)
 
     models = load_config()
@@ -302,8 +294,7 @@ def main(
             f"Not pinned: {m['key']} ({m['repo_id']}@{m['ref']}) latest {m['latest']}"
         )
     if unpinned and args.pin:
-        if not args.apply and (args.dry_run or not uc.confirm_apply()):
-            print(uc.NOT_WRITTEN)
+        if not kc.writing(args):
             return 0
         latest = {m["key"]: m["latest"] for m in unpinned}
         everything = load_config()
@@ -334,10 +325,9 @@ def main(
             f"{plan['model']['key']} @ {plan['model']['revision'][:12]}: "
             f"{len(plan['files'])} file(s), {len(plan['todo'])} to send ({size:.0f} MB)"
         )
-    if not args.apply and (args.dry_run or not uc.confirm_apply()):
-        print(uc.NOT_WRITTEN)
+    if not kc.writing(args):
         return 0
-    (make_volume or create_volume)()
+    (make_volume or (lambda: tr.create_volume(VOLUME)))()
     api.make_dir(ROOT)
     text = api.read_text(f"{ROOT}/{MANIFEST_NAME}")
     manifest = json.loads(text) if text else None

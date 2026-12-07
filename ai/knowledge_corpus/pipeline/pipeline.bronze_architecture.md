@@ -2,9 +2,7 @@
 unit_id: pipeline.bronze_architecture
 kind: pipeline
 ecosystem: shared
-source:
-- name: pipeline_design
-  sha256: af21799da1175fa1cf39358407c5d1068c455632d84ef5c7a61826c76b202fd1
+source: []
 version: 1
 last_updated: '2026-10-07'
 approval:
@@ -17,15 +15,13 @@ approval:
 
 # Pipeline: Bronze architecture and logical datasets
 
-A logical dataset is not a physical file. One logical dataset can span many staging files. A large file never becomes many datasets automatically. Many small files with one schema never become many tables.
-
-Three counts are never the same number: the staging dataset count, the physical chunk count and the Bronze table count. Chunking exists only for upload. It never changes dataset boundaries.
+A logical dataset is not a physical file. One logical dataset can span many staging files. Chunking exists only for upload. It never changes dataset boundaries.
 
 Bronze rules:
-1. A staging dataset is not automatically a Bronze table.
-2. Chunk boundaries carry no schema meaning.
-3. One notebook per source reads every chunk in one scan and writes the Bronze tables.
-4. Bronze stays 1:1 with the staged shape. Schema merges wait for Silver.
-5. Table names are flat: `<catalog>.bronze.<source_prefix>_<dataset>`.
+1. One loader notebook handles the energy and commerce sources. One loader notebook handles the genomics sources.
+2. One source folder of the landing Volume is one run.
+3. Energy and commerce tables are in the `bronze` schema. Genomics tables are in `genomics_bronze`.
+4. Datasets of one merge group go into one table with a discriminator column. The merge list is `bronze_merges.yml`.
+5. The loader removes the files of a source only after all of its tables pass their checks.
 
-The notebook checks the schema and a non-zero row count. It drops the source's Volume only after a full pass. The four Samples datasets have no Bronze tables.
+ClinVar keeps the snapshots already loaded and appends the new ones. The four Samples datasets have no Bronze tables.

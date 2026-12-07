@@ -4,7 +4,7 @@ ECRMAP -- Ecosystem-Centric Real-World Multi-Domain Analytics Platform
 Author: Sharique Mohammad
 Date: October 2026
 
-The tool calls `ai.rag.retrieve()` in production mode, so it reads only the curated
+The tool calls `ai.knowledge.search.retrieve()` in production mode, so it reads only the curated
 corpus at its designated build. It uses the retrieval config of the designation and
 changes only the number of results. The text of a hit is platform-owned and comes
 inside the marked blocks of `context`. The retrieval libraries load on the first
@@ -59,12 +59,11 @@ class KnowledgeResult(cm.ToolResult):
 
 def designated_config(k: int) -> Any:
     """The retrieval config of the designated build, with `k` results."""
-    from ai.knowledge_quality import state as qstate
-    from ai.rag import store as st
-    from ai.rag.config import RetrievalConfig
-    from scripts.knowledge import _unit_common as uc
+    from ai.knowledge import corpus as kc
+    from ai.knowledge import index as ix
+    from ai.knowledge.search import RetrievalConfig
 
-    event = qstate.designated_event(uc.CORPUS_DIR.parent, st.CURATED_ID)
+    event = ix.designated_event(kc.CORPUS_DIR.parent, kc.CURATED_ID)
     if event is None:
         raise cm.ToolFailure(
             "internal_error",
@@ -75,12 +74,9 @@ def designated_config(k: int) -> Any:
 
 
 PRELOADED_MODULES = (
-    "ai.knowledge_quality.state",
-    "ai.rag.config",
-    "ai.rag.store",
-    "ai.rag.retrieve",
-    "ai.embeddings.embedder",
-    "scripts.knowledge._unit_common",
+    "ai.knowledge.corpus",
+    "ai.knowledge.index",
+    "ai.knowledge.search",
 )
 
 
@@ -96,17 +92,16 @@ def preload_libraries() -> None:
 
 def run_retrieve(query: str, filters: dict | None, config: Any) -> Any:
     started = time.monotonic()
-    from ai.embeddings import embedder as emb
-    from ai.rag import retrieve as rt
-    from ai.rag import store as st
-    from scripts.knowledge import _unit_common as uc
+    from ai.knowledge import corpus as kc
+    from ai.knowledge import index as ix
+    from ai.knowledge import search as sr
 
     imported = time.monotonic()
-    st.load_designated(
-        st.CURATED_ID, uc.CORPUS_DIR, emb.DEFAULT_MODEL_DIR, config.embedders
+    sr.load_designated(
+        kc.CURATED_ID, kc.CORPUS_DIR, ix.DEFAULT_MODEL_DIR, config.embedders
     )
     opened = time.monotonic()
-    result = rt.retrieve(query, filters=filters, config=config, production=True)
+    result = sr.retrieve(query, filters=filters, config=config, production=True)
     done = time.monotonic()
     sys.stderr.write(
         f"knowledge_retrieve stages: imports {imported - started:.1f} s, "

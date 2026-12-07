@@ -1,15 +1,14 @@
 """Unit tests for the repository rules: the pure (non-Spark-API) parts of the shared
-notebook libraries, the static rules of the notebook sources, the schema, mapping and
-contract rules, and the Wikipedia notebook library.
+notebook libraries, the static rules of the notebook sources, and the schema, mapping
+and contract rules.
 
 ECRMAP -- Ecosystem-Centric Real-World Multi-Domain Analytics Platform
 Author: Sharique Mohammad
 Date: November 2026
 
 The ML library (`_ml_lib.py`, with its label-proxy check), the
-Silver libraries with their genomics part, the Gold library, the EDA library, the
-Wikipedia library, and the registry rows that the generator builds from the Silver
-structures. The libraries are loaded through `tests/_notebook_loader.py`, which
+Silver libraries with their genomics part, the Gold library, the EDA library, and the
+registry rows that the generator builds from the Silver structures. The libraries are loaded through `tests/_notebook_loader.py`, which
 reproduces the notebooks' own `%run` chain. Only functions that do not call a live
 Spark API are exercised: those need a real cluster, which this suite does not have.
 
@@ -22,11 +21,7 @@ and the document references are checked by `lint.py`, not here.
 The source contracts and their mappings (energy and weather), the Bronze merge rules,
 the source-to-ecosystem map, the cross-ecosystem join rules and the static structure
 of the shared_conformed setup notebook. The Bronze data lives in Databricks, so no test
-validates rows.
-
-The Wikipedia library is loaded after the Silver and Gold libraries; tokens are counted
-as words and the model is a fake, so nothing is read from Databricks. All tests write
-only to a temporary folder.
+validates rows. All tests write only to a temporary folder.
 """
 
 from __future__ import annotations
@@ -44,8 +39,6 @@ import pandas as pd
 import pytest
 import yaml
 
-from ai.embeddings import chunks as local_chunks
-from scripts.knowledge import wikipedia_prepare as wp
 from src.schemas._generate_field_classes import (
     _genomics_namespace,
     _semantic_namespace,
@@ -75,10 +68,9 @@ from tests._notebook_loader import (
     load_model_common,
     load_model_libs,
     load_silver_common,
-    load_wikipedia_library,
 )
 
-pytestmark = [pytest.mark.unit, pytest.mark.schema, pytest.mark.ai]
+pytestmark = [pytest.mark.unit, pytest.mark.schema]
 
 _SILVER = REPO_ROOT / "databricks" / "silver"
 _GOLD = REPO_ROOT / "databricks" / "gold"
@@ -3559,189 +3551,3 @@ def test_dim_geography_seed_is_nation_plus_sixteen_states() -> None:
     assert len(bl) == 16
     codes = [c for c, _ in bl]
     assert codes == [f"{i:02d}" for i in range(1, 17)]
-
-
-LIB = load_wikipedia_library()
-TEXT = (
-    "'''Wind power''' is the use of [[wind|moving air]]<ref>note</ref> to make "
-    "electricity.{{Infobox|a=b}} == History == Early mills were used."
-    "[[Category:Energy]] == See also == [[File:Mill.jpg|thumb]]"
-)
-
-
-def words(text):
-    return len(text.split())
-
-
-def write_terms(path, version=1, cap=2, terms=None):
-    terms = terms or {"energy": ["wind power", "solar"], "weather": ["storm"]}
-    lines = [f"version: {version}", f"cap_per_term: {cap}", "terms:"]
-    for ecosystem, items in terms.items():
-        lines.append(f"  {ecosystem}:")
-        lines.extend(f"    - {item}" for item in items)
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return path
-
-
-@pytest.fixture
-def small_limit(monkeypatch):
-    monkeypatch.setitem(LIB, "MAX_TOKENS", 5)
-
-
-def test_clean_wikitext_removes_markup():
-    cleaned = LIB["clean_wikitext"](TEXT)
-    for marker in ("[[", "{{", "<ref", "'''", "Category", "File:"):
-        assert marker not in cleaned
-    assert "moving air" in cleaned
-
-
-def test_split_sections_lead_headings_and_empty_dropped():
-    sections = LIB["split_sections"](TEXT)
-    assert [s["section"] for s in sections] == ["Lead", "History"]
-    assert [s["index"] for s in sections] == [0, 1]
-    assert sections[0]["text"].startswith("Wind power is the use of moving air")
-    assert sections[1]["text"] == "Early mills were used."
-    assert LIB["split_sections"]("Plain text only.") == [
-        {"index": 0, "section": "Lead", "text": "Plain text only."}
-    ]
-
-
-def test_redirect_and_template_only_text():
-    assert LIB["is_redirect"]("#REDIRECT [[Other]]")
-    assert not LIB["is_redirect"]("Not a redirect")
-    assert LIB["split_sections"]("{{only a template}}") == []
-
-
-def test_term_pattern_is_whole_word_and_case_free():
-    pattern = re.compile(LIB["term_pattern"]("power plant"))
-    assert pattern.search("A Power Plant opened")
-    assert not pattern.search("empowerment plants")
-
-
-def test_load_terms_order_hash_errors_and_the_local_loader(tmp_path):
-    path = write_terms(tmp_path / "t.yml")
-    terms = LIB["load_terms"](path)
-    assert terms.pairs == (
-        ("energy", "wind power"),
-        ("energy", "solar"),
-        ("weather", "storm"),
-    )
-    assert terms.cap_per_term == 2
-    with pytest.raises(ValueError, match="repeated"):
-        LIB["load_terms"](
-            write_terms(tmp_path / "d.yml", terms={"a": ["x"], "b": ["X"]})
-        )
-    with pytest.raises(ValueError, match="positive integers"):
-        LIB["load_terms"](write_terms(tmp_path / "c.yml", cap=0))
-    local = wp.load_terms(path)
-    assert (terms.version, terms.pairs, terms.file_hash) == (
-        local.version,
-        local.pairs,
-        local.file_hash,
-    )
-    windows = tmp_path / "w.yml"
-    unix_bytes = path.read_bytes().replace(b"\r\n", b"\n")
-    windows.write_bytes(unix_bytes.replace(b"\n", b"\r\n"))
-    assert wp.load_terms(windows).file_hash == local.file_hash
-    assert LIB["load_terms"](windows).file_hash == local.file_hash
-
-
-def test_pack_is_the_rule_of_the_local_build(monkeypatch):
-    monkeypatch.setitem(LIB, "MAX_TOKENS", 4)
-    monkeypatch.setattr(local_chunks, "MAX_TOKENS", 4)
-    parts = ["a b", "c d", "e f g h i j", "k"]
-    here, there = [], []
-    packed = LIB["pack"](parts, " ", words, here.append)
-    assert packed == local_chunks.pack(parts, " ", words, there.append)
-    assert packed == ["a b c d", "k"]
-    assert here == there == ["e f g h i j"]
-
-
-def test_long_section_splits_at_sentences_and_a_long_sentence_is_left_out(small_limit):
-    sections = [
-        {"index": 0, "section": "Lead", "text": "One two. Three four. Five six."},
-        {"index": 1, "section": "Long", "text": "Short one. Long " + "w " * 7 + "end."},
-        {"index": 2, "section": "See also", "text": "A link."},
-    ]
-    rows, left_out, dropped = LIB["chunk_article"](7, "Wind", sections, words)
-    assert [r["text"] for r in rows] == [
-        "One two. Three four.",
-        "Five six.",
-        "Short one.",
-    ]
-    assert [r["chunk_id"] for r in rows] == [f"wikipedia.7#{n}" for n in range(3)]
-    assert [r["section_index"] for r in rows] == [0, 0, 1]
-    assert left_out == 1 and dropped == 1
-
-
-def test_article_hash_matches_the_local_shard_hash():
-    raw = [{"index": np.int64(0), "section": "Lead", "text": "Wind power."}]
-    sections = LIB["normalize_sections"](raw)
-    assert type(sections[0]["index"]) is int
-    assert LIB["unit_hash"]("Wind", sections) == wp.unit_hash("Wind", sections)
-    rows, _, _ = LIB["chunk_article"](3, "Wind", sections, words)
-    assert rows[0]["article_content_hash"] == wp.unit_hash("Wind", sections)
-    assert rows[0]["text_hash"] == LIB["sha256_text"]("Wind power.")
-
-
-class Encoding:
-    def __init__(self, ids, mask):
-        self.ids, self.attention_mask = ids, mask
-
-
-class PaddingTokenizer:
-    """One token per word, padded to the longest text of the batch."""
-
-    def encode_batch(self, texts):
-        width = max(words(text) for text in texts) + 2
-        out = []
-        for text in texts:
-            n = words(text) + 2
-            out.append(
-                Encoding([1] * n + [0] * (width - n), [1] * n + [0] * (width - n))
-            )
-        return out
-
-
-class Session:
-    """Hidden state 1 for real tokens and 100 for padding: pooling must skip padding."""
-
-    def run(self, _, feeds):
-        mask = feeds["attention_mask"]
-        hidden = np.where(mask[:, :, None] == 1, 1.0, 100.0)
-        return [np.repeat(hidden, LIB["DIMENSION"], axis=2).astype(np.float32)]
-
-
-def test_embedding_skips_padding_keeps_the_text_order_and_reports_the_norm():
-    texts = ["a b c d e f", "a", "a b"]
-    vectors = LIB["embed_texts"](Session(), PaddingTokenizer(), texts, batch_size=2)
-    assert vectors.shape == (3, LIB["DIMENSION"])
-    expected = np.full(LIB["DIMENSION"], 1 / np.sqrt(LIB["DIMENSION"]))
-    assert np.allclose(vectors, expected)
-    assert np.allclose(np.linalg.norm(vectors, axis=1), 1.0)
-    again, seconds, error = LIB["embed_with_norm"](
-        Session(), PaddingTokenizer(), texts, 2
-    )
-    assert np.allclose(again, vectors) and seconds >= 0 and error < 1e-6
-
-
-def test_reduce_components_keeps_the_strongest_directions():
-    rng = np.random.default_rng(3)
-    strong = rng.normal(size=(60, 1)) * 10.0
-    vectors = np.hstack([strong, strong * 0.5, rng.normal(size=(60, 4)) * 0.01])
-    scores, share = LIB["reduce_components"](vectors, 2)
-    assert scores.shape == (60, 2)
-    assert share > 0.99
-    assert np.allclose(scores.mean(axis=0), 0.0, atol=1e-9)
-
-
-def test_model_hash_check_reads_the_pinned_hashes_and_names_a_missing_file(tmp_path):
-    with pytest.raises(FileNotFoundError, match="wikipedia_model_upload"):
-        LIB["model_hash_check"](str(tmp_path), "pins.json")
-    (tmp_path / LIB["MODEL_FILE"]).write_bytes(b"model")
-    (tmp_path / LIB["TOKENIZER_FILE"]).write_bytes(b"tokenizer")
-    (tmp_path / "pins.json").write_text('{"model_onnx_sha256": "x"}', encoding="utf-8")
-    found, pinned = LIB["model_hash_check"](str(tmp_path), "pins.json")
-    assert pinned == {"model_onnx_sha256": "x"}
-    assert found["model_onnx_sha256"] == LIB["sha256_text"]("model")
-    assert found["tokenizer_sha256"] == LIB["sha256_text"]("tokenizer")

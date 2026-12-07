@@ -2,9 +2,7 @@
 unit_id: pipeline.execution_model
 kind: pipeline
 ecosystem: shared
-source:
-- name: pipeline_design
-  sha256: af21799da1175fa1cf39358407c5d1068c455632d84ef5c7a61826c76b202fd1
+source: []
 version: 1
 last_updated: '2026-10-07'
 approval:
@@ -17,6 +15,6 @@ approval:
 
 # Pipeline: execution model
 
-The project uses no orchestration or scheduling platform. The operator runs the Databricks notebooks and the local scripts directly, in the required order.
+No external orchestration platform is used. The operator runs the local scripts and the Databricks notebooks in the required order. A Databricks job can group notebooks into one run.
 
-Rerun safety and the layer-transition gates belong to the notebooks and to the `quality` schema (`pipeline_watermarks` and `quality_audit_log`). They do not belong to an external scheduler.
+Rerun safety and the layer gates belong to the notebooks and to the `quality` schema (`pipeline_watermarks` and `quality_audit_log`). They do not belong to an external scheduler.

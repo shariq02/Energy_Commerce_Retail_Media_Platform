@@ -2,9 +2,7 @@
 unit_id: glossary.energy_carriers_and_status_terms
 kind: glossary
 ecosystem: energy
-source:
-- name: localisation_record
-  sha256: 2f0d4f9a5a5abb5cafce8f44b7780ff525e3bc33125b76c3d801c71cbd85510b
+source: []
 version: 1
 last_updated: '2026-10-07'
 approval:
@@ -17,10 +15,10 @@ approval:
 
 # Glossary: energy carriers and operating status
 
-Every source that carries a concept spells it the same way, so the Gold layer needs no second normalisation.
+Sources spell one carrier in different ways. A value becomes a token, and a list of synonyms maps the token to one `energy_carrier_key`. For example `photovoltaic` and `solar` map to `solar_radiation`, `hydro` maps to `hydropower`, and `onshore_wind` maps to `wind_onshore`.
 
-Energy carrier names: `wind_onshore`, `wind_offshore`, `solar_photovoltaic`, `hydropower`, `pumped_storage`, `biomass`, `natural_gas`, `hard_coal`, `lignite`, `nuclear`, `geothermal`, `battery_storage`, `waste`, `mine_gas`, `other_renewable`, `other_conventional`, `heat`.
+Frequent carrier keys: `wind_onshore`, `wind_offshore`, `solar_radiation`, `hydropower`, `pumped_storage`, `biomass`, `natural_gas`, `hard_coal`, `lignite`, `nuclear`, `battery_storage`, `waste`, `heat`, `other_renewable`, `other_conventional`.
 
-The redispatch primary energy type has only three coarse values (conventional, renewable, other). It maps to the coarse buckets (`other_conventional`, `other_renewable`), not to single carriers.
+The redispatch primary energy type has only three coarse values: `conventional`, `renewable` and `other`. They are not single carriers.
 
-Operating-status buckets for MaStR and the power plant list: `planned`, `in_operation`, `temporarily_shut_down`, `permanently_shut_down`, `reserve`. The legal basis that BNetzA reports is kept in a separate `status_legal_basis` attribute and is not folded into the bucket.
+MaStR operating status codes decode to `planned`, `in_operation`, `temporarily_shut_down` and `permanently_shut_down`. The power plant list has its own status values, for example `in_operation`, `provisionally_decommissioned`, and values for permanent decommissioning, grid reserve and capacity reserve that name their legal basis.
