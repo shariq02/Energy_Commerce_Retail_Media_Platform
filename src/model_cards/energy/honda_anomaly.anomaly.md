@@ -1,6 +1,6 @@
 # Model card: honda_anomaly.anomaly
 
-_model `forecast_residual_sklearn`, dataset `honda_anomaly`, frozen version 15, primary metric `pr_auc` (higher is better). Generated: 2026-11-23T13:07Z_
+_model `forecast_residual_lightgbm`, dataset `honda_anomaly`, frozen version 37, primary metric `pr_auc` (higher is better). Generated: 2026-12-07T18:46Z_
 
 ## Decision
 
@@ -9,7 +9,7 @@ _model `forecast_residual_sklearn`, dataset `honda_anomaly`, frozen version 15, 
 - recommended by the rules: `approved_with_conditions`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: R09, R10
+- rules applied: R09
 
 ## Purpose and task
 
@@ -32,29 +32,29 @@ _model `forecast_residual_sklearn`, dataset `honda_anomaly`, frozen version 15, 
 ## Data
 
 - frame: 26277 rows, columns 21, rows by partition {'test': 26277}
-- held-out read: partition test, frozen_delta_version 15, rows 26277, time_min 2022-12-31 23:00:00, time_max 2023-12-31 21:00:00, groups 8759
+- held-out read: partition test, frozen_delta_version 37, rows 26277, time_min 2022-12-31 23:00:00, time_max 2023-12-31 21:00:00, groups 8759
 
 ## Training
 
-- model family: forecast_residual_sklearn; MLflow run `f34ac44fc7b04e6ea269442cadd518cd`
+- model family: forecast_residual_lightgbm; MLflow run `4f66bccd92374601a3c978bbad026420`
 - parameters: {'inject_rate': 0.02, 'flag_quantile': 0.99, 'injected_rows': 537, 'row_fraction': 1.0}
-- library versions: sklearn 1.7.2
+- library versions: not recorded
 - processor type: not recorded for the training and evaluation runs
 
 ## Metrics
 
-| metric | forecast_residual_sklearn held-out | forecast_residual_sklearn validation | seasonal_zscore held-out |
+| metric | forecast_residual_lightgbm held-out | forecast_residual_lightgbm validation | seasonal_zscore held-out |
 |---|---|---|---|
-| flag_rate | 0.02984 | 0.03156 | 0.03124 |
+| flag_rate | 0.03041 | 0.03022 | 0.03124 |
 | injected_rows | 575 |  | 575 |
-| pr_auc | 0.5587 | 0.6517 | 0.357 |
-| precision | 0.3251 | 0.3112 | 0.266 |
-| primary_change_relative | 0.1428 |  | 0.1923 |
-| recall | 0.6435 | 0.6909 | 0.5061 |
-| skill_primary | 0.2016 |  |  |
-| skill_primary_ci_high | 0.3074 |  |  |
-| skill_primary_ci_low | 0.08569 |  |  |
-| threshold | 4.323 | 4.323 | 2.546 |
+| pr_auc | 0.5568 | 0.6483 | 0.357 |
+| precision | 0.3191 | 0.3192 | 0.266 |
+| primary_change_relative | 0.1412 |  | 0.1923 |
+| recall | 0.6383 | 0.6853 | 0.5061 |
+| skill_primary | 0.1998 |  |  |
+| skill_primary_ci_high | 0.3062 |  |  |
+| skill_primary_ci_low | 0.08055 |  |  |
+| threshold | 4.343 | 4.343 | 2.546 |
 
 ## Flags
 
@@ -66,7 +66,7 @@ _model `forecast_residual_sklearn`, dataset `honda_anomaly`, frozen version 15, 
 
 ## Disclosures
 
-- the held-out partition was read in at least 2 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
+- none
 
 ## Revalidation trigger
 

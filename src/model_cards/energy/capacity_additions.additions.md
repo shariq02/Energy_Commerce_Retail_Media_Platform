@@ -1,6 +1,6 @@
 # Model card: capacity_additions.additions
 
-_model `poisson_gbt_sklearn`, dataset `capacity_additions`, frozen version 34, primary metric `mae` (lower is better). Generated: 2026-11-23T13:07Z_
+_model `poisson_gbt_lightgbm`, dataset `capacity_additions`, frozen version 100, primary metric `mae` (lower is better). Generated: 2026-12-07T18:46Z_
 
 ## Decision
 
@@ -9,7 +9,7 @@ _model `poisson_gbt_sklearn`, dataset `capacity_additions`, frozen version 34, p
 - recommended by the rules: `approved_with_conditions`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: R04, R10
+- rules applied: R02
 
 ## Purpose and task
 
@@ -30,43 +30,43 @@ _model `poisson_gbt_sklearn`, dataset `capacity_additions`, frozen version 34, p
 
 ## Data
 
-- frame: 168 rows, columns 7, rows by partition {'test': 168}
-- held-out read: partition test, frozen_delta_version 34, rows 168, time_min 2025-01-01 00:00:00, time_max 2026-09-01 00:00:00, groups 21
-- frame: 100 rows, columns 7, rows by partition {'validation': 100}
+- frame: 168 rows, columns 6, rows by partition {'test': 168}
+- held-out read: partition test, frozen_delta_version 100, rows 168, time_min 2025-01-01 00:00:00, time_max 2026-09-01 00:00:00, groups 21
+- frame: 100 rows, columns 6, rows by partition {'validation': 100}
 
 ## Training
 
-- model family: poisson_gbt_sklearn; MLflow run `8e17abec9d32448dada33b2526fe61b5`
+- model family: poisson_gbt_lightgbm; MLflow run `237b000e06f44229931a95ea096d86a4`
 - parameters: {'row_fraction': 1.0, 'n_estimators': 300, 'learning_rate': 0.05, 'num_leaves': 31}
-- library versions: sklearn 1.7.2
+- library versions: not recorded
 - processor type: not recorded for the training and evaluation runs
 
 ## Metrics
 
-| metric | poisson_gbt_sklearn held-out | poisson_gbt_sklearn validation | seasonal_mean held-out |
+| metric | poisson_gbt_lightgbm held-out | poisson_gbt_lightgbm validation | seasonal_mean held-out |
 |---|---|---|---|
-| mae | 94.99 | 75.02 | 173.8 |
-| mean_error | -15 | -2.05 | -134.2 |
-| mean_error_relative | -0.05771 | -0.008471 | -0.5162 |
-| primary_change_relative | 0.2661 |  | 0.1435 |
-| rmse | 180.5 | 140.4 | 301.3 |
-| skill_mae | 0.4535 | 0.5064 |  |
-| skill_primary | 0.4535 |  |  |
-| skill_primary_ci_high | 0.5369 |  |  |
-| skill_primary_ci_low | 0.3075 |  |  |
-| skill_rmse | 0.4007 | 0.5101 |  |
+| mae | 172.7 | 152.2 | 173.8 |
+| mean_error | -131.7 | -109 | -134.2 |
+| mean_error_relative | -0.5066 | -0.4502 | -0.5162 |
+| primary_change_relative | 0.1353 |  | 0.1435 |
+| rmse | 300.8 | 287.9 | 301.3 |
+| skill_mae | 0.006175 | -0.001068 |  |
+| skill_primary | 0.006175 |  |  |
+| skill_primary_ci_high | 0.02099 |  |  |
+| skill_primary_ci_low | -0.01055 |  |  |
+| skill_rmse | 0.001642 | -0.004204 |  |
 
 ## Flags
 
-- validation-to-test degradation above the threshold: primary metric +26.6% worse than on validation
+- skill interval includes zero: interval -0.01055 to 0.02099
 
 ## Conditions and known limits
 
-- primary metric +26.6% worse than on validation; revalidate on newer data before relying on it
+- skill interval -0.01055 to 0.02099 includes zero
 
 ## Disclosures
 
-- the held-out partition was read in at least 2 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
+- none
 
 ## Revalidation trigger
 

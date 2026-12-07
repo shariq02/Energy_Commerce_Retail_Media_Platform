@@ -1,6 +1,6 @@
 # Model card: rl_session_sequences.policy
 
-_model `sequence_gru`, dataset `rl_session_sequences`, frozen version 28, primary metric `action_agreement` (higher is better). Generated: 2026-11-23T13:07Z_
+_model `sequence_gru`, dataset `rl_session_sequences`, frozen version 59, primary metric `action_agreement` (higher is better). Generated: 2026-12-07T18:46Z_
 
 ## Decision
 
@@ -9,7 +9,7 @@ _model `sequence_gru`, dataset `rl_session_sequences`, frozen version 28, primar
 - recommended by the rules: `approved_with_conditions`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: R02, R09, R10
+- rules applied: R02, R09
 
 ## Purpose and task
 
@@ -32,12 +32,12 @@ _model `sequence_gru`, dataset `rl_session_sequences`, frozen version 28, primar
 ## Data
 
 - frame: 1053871 rows, columns 12, rows by partition {'test': 1053871}
-- held-out read: partition test, frozen_delta_version 28, rows 1053871, groups 56030
+- held-out read: partition test, frozen_delta_version 59, rows 1053871, groups 56030
 - frame: 1014461 rows, columns 12, rows by partition {'validation': 1014461}
 
 ## Training
 
-- model family: sequence_gru; MLflow run `3bea5eee2b04431ca1dde29b2afe48ac`
+- model family: sequence_gru; MLflow run `b91364b034744546950c56b29c80524d`
 - parameters: {'row_fraction': 1.0, 'history': 10, 'epochs': 2}
 - library versions: torch 2.14.1+cpu
 - processor type: not recorded for the training and evaluation runs
@@ -66,7 +66,7 @@ _model `sequence_gru`, dataset `rl_session_sequences`, frozen version 28, primar
 
 ## Disclosures
 
-- the held-out partition was read in at least 2 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
+- none
 
 ## Revalidation trigger
 

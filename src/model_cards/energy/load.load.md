@@ -1,6 +1,6 @@
 # Model card: load.load
 
-_model `gbt_sklearn`, dataset `load`, frozen version 14, primary metric `mae` (lower is better). Generated: 2026-11-23T13:07Z_
+_model `gbt_lightgbm`, dataset `load`, frozen version 66, primary metric `mae` (lower is better). Generated: 2026-12-07T18:46Z_
 
 ## Decision
 
@@ -9,7 +9,7 @@ _model `gbt_sklearn`, dataset `load`, frozen version 14, primary metric `mae` (l
 - recommended by the rules: `approved`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: R10
+- rules applied: none
 
 ## Purpose and task
 
@@ -30,31 +30,31 @@ _model `gbt_sklearn`, dataset `load`, frozen version 14, primary metric `mae` (l
 
 ## Data
 
-- frame: 4073 rows, columns 104, rows by partition {'test': 4073}
-- held-out read: partition test, frozen_delta_version 14, rows 4073, time_min 2025-01-01 00:00:00, time_max 2026-11-10 00:00:00, groups 679
-- frame: 2184 rows, columns 104, rows by partition {'validation': 2184}
+- frame: 4073 rows, columns 106, rows by partition {'test': 4073}
+- held-out read: partition test, frozen_delta_version 66, rows 4073, time_min 2025-01-01 00:00:00, time_max 2026-11-10 00:00:00, groups 679
+- frame: 2184 rows, columns 106, rows by partition {'validation': 2184}
 
 ## Training
 
-- model family: gbt_sklearn; MLflow run `81b073bbb971472b9d07ff79e19ee069`
+- model family: gbt_lightgbm; MLflow run `dd88f998d6f14cf4b24d47c547916fd8`
 - parameters: {'row_fraction': 1.0, 'n_estimators': 300, 'learning_rate': 0.05, 'num_leaves': 31}
-- library versions: sklearn 1.7.2
+- library versions: lightgbm 4.7.0
 - processor type: not recorded for the training and evaluation runs
 
 ## Metrics
 
-| metric | gbt_sklearn held-out | gbt_sklearn validation | seasonal_mean held-out |
+| metric | gbt_lightgbm held-out | gbt_lightgbm validation | seasonal_mean held-out |
 |---|---|---|---|
-| mae | 2.647e+04 | 2.451e+04 | 6.491e+04 |
-| mean_error | 3887 | 539.4 | 4.606e+04 |
-| mean_error_relative | 0.007178 | 0.0009835 | 0.08504 |
-| primary_change_relative | 0.07965 |  | 0.1386 |
-| rmse | 4.327e+04 | 4.16e+04 | 1.273e+05 |
-| skill_mae | 0.5922 | 0.57 |  |
-| skill_primary | 0.5922 |  |  |
-| skill_primary_ci_high | 0.6379 |  |  |
-| skill_primary_ci_low | 0.5412 |  |  |
-| skill_rmse | 0.6602 | 0.6224 |  |
+| mae | 2.459e+04 | 2.299e+04 | 6.491e+04 |
+| mean_error | 5203 | 737.9 | 4.606e+04 |
+| mean_error_relative | 0.009608 | 0.001345 | 0.08504 |
+| primary_change_relative | 0.06952 |  | 0.1386 |
+| rmse | 4.169e+04 | 4.022e+04 | 1.273e+05 |
+| skill_mae | 0.6212 | 0.5967 |  |
+| skill_primary | 0.6212 |  |  |
+| skill_primary_ci_high | 0.6603 |  |  |
+| skill_primary_ci_low | 0.5786 |  |  |
+| skill_rmse | 0.6726 | 0.6349 |  |
 
 ## Flags
 
@@ -66,7 +66,7 @@ _model `gbt_sklearn`, dataset `load`, frozen version 14, primary metric `mae` (l
 
 ## Disclosures
 
-- the held-out partition was read in at least 2 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
+- none
 
 ## Revalidation trigger
 
