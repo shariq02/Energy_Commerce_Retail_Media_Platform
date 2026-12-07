@@ -1,4 +1,4 @@
-"""Unit tests for the registry and approval libraries under `databricks/models/lib`.
+"""Unit tests for the registry and approval libraries in `databricks/models/_model_lib.py`.
 
 The entry rules, the version planner, the reproducibility outcome, the approval rule
 engine and the findings and card texts are plain Python; each test builds the

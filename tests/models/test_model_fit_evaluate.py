@@ -1,4 +1,4 @@
-"""Unit tests for the fit and evaluation libraries under `databricks/models/lib`.
+"""Unit tests for the fit and evaluation libraries in `databricks/models/_model_lib.py`.
 
 ECRMAP -- Ecosystem-Centric Real-World Multi-Domain Analytics Platform
 Author: Sharique Mohammad

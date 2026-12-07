@@ -143,11 +143,11 @@ def load_ml_inspect() -> dict:
 
 
 def load_model_common() -> dict:
-    """The ML library chain, then `databricks/models/lib/_model_lib.py` -- the one
+    """The ML library chain, then `databricks/models/_model_lib.py` -- the one
     model library (plumbing, fit, evaluation, governance and operation)."""
     namespace = load_ml_common()
     return _exec_notebook(
-        REPO_ROOT / "databricks" / "models" / "lib" / "_model_lib.py", namespace
+        REPO_ROOT / "databricks" / "models" / "_model_lib.py", namespace
     )
 
 

@@ -22,7 +22,7 @@
 # COMMAND ----------
 
 # DBTITLE 1,Model library
-# MAGIC %run ../models/lib/_model_lib
+# MAGIC %run ../models/_model_lib
 
 # COMMAND ----------
 

@@ -2477,7 +2477,7 @@ _TO_PANDAS = [
             "gate/01_ml_gates.py",
         },
     ),
-    (_MODELS, ".toPandas(", {"lib/_model_lib.py"}),
+    (_MODELS, ".toPandas(", {"_model_lib.py"}),
 ]
 _TO_PANDAS_FILES = [
     (root, needle, ok, p) for root, needle, ok in _TO_PANDAS for p in _py(root)
@@ -2648,8 +2648,8 @@ _RETIRED_NAMES = re.compile(
     r"timesfm|granite_tsfm|task_registry|evaluation_split_manifest"
 )
 _MAY_NAME_THE_TEST_PARTITION = {
-    "lib/_model_lib.py",
-    "evaluate/01_evaluate.py",
+    "_model_lib.py",
+    "evaluate.py",
 }
 _MODEL_TABLE_ACCESS = [
     r"saveAsTable\(model_fqn\(",
@@ -2659,20 +2659,26 @@ _MODEL_TABLE_ACCESS = [
 _MODEL_FILE_LIST = {
     "setup/01_model_libraries.py",
     "setup/02_model_setup.py",
-    "train/01_train.py",
-    "evaluate/01_evaluate.py",
+    "train.py",
+    "evaluate.py",
     "approve/01_recommend.py",
     "approve/02_record_decisions.py",
     "approve/03_model_cards.py",
-    "register/01_register_models.py",
+    "register_models.py",
     "operate/01_reference_and_monitor.py",
     "operate/03_score_request.py",
-    "lib/_model_lib.py",
+    "_model_lib.py",
+}
+# a stage with one notebook has no folder; its check rows and findings keep the
+# numbered name of the earlier layout
+_ROOT_NOTEBOOK_KEYS = {
+    "train.py": "train__01_train",
+    "evaluate.py": "evaluate__01_evaluate",
+    "register_models.py": "register__01_register_models",
 }
 _APPROVAL = [p for p in _MODEL_NOTEBOOKS if _mrel(p).startswith("approve/")]
-_REGISTER = [p for p in _MODEL_NOTEBOOKS if _mrel(p).startswith("register/")]
 _OPERATE = [p for p in _MODEL_NOTEBOOKS if _mrel(p).startswith("operate/")]
-_REPRODUCIBILITY = _MODELS / "register" / "01_register_models.py"
+_REPRODUCIBILITY = _MODELS / "register_models.py"
 # a gate is a cell group of the notebook it audits; a smoke run ends before it
 _GATE_MARK = "# DBTITLE 1,The gate reads the full record"
 
@@ -2692,17 +2698,16 @@ def test_model_code_never_names_the_test_partition(path):
     assert not re.search(r"""['"]test['"]""", _read(path)), _mrel(path)
 
 
-def test_every_notebook_has_a_numbered_name_in_its_folder():
+def test_a_stage_with_several_notebooks_has_a_folder_and_a_stage_with_one_has_none():
+    folders = {}
     for p in _MODEL_NOTEBOOKS:
-        assert re.match(r"\d\d_", p.name), _mrel(p)
-    assert {p.parent.name for p in _MODEL_NOTEBOOKS} == {
-        "setup",
-        "train",
-        "evaluate",
-        "approve",
-        "register",
-        "operate",
-    }
+        if p.parent == _MODELS:
+            assert _mrel(p) in _ROOT_NOTEBOOK_KEYS, _mrel(p)
+        else:
+            assert re.match(r"\d\d_", p.name), _mrel(p)
+            folders.setdefault(p.parent.name, []).append(p)
+    assert set(folders) == {"setup", "approve", "operate"}
+    assert all(len(files) > 1 for files in folders.values())
 
 
 def test_the_task_notebooks_hold_no_task_id_of_their_own():
@@ -2714,8 +2719,8 @@ def test_the_task_notebooks_hold_no_task_id_of_their_own():
 
 def test_training_and_evaluation_run_every_task_through_the_task_file():
     for name, entry in (
-        ("train/01_train.py", "run_task("),
-        ("evaluate/01_evaluate.py", "evaluate_by_id("),
+        ("train.py", "run_task("),
+        ("evaluate.py", "evaluate_by_id("),
     ):
         text = _read(_MODELS / name)
         assert entry in text, name
@@ -2767,14 +2772,14 @@ def test_approval_notebooks_read_recorded_results_only(path):
     text = _read(path)
     assert ".toPandas(" not in text
     assert "evaluate_by_id(" not in text and "load_bundle(" not in text
-    assert "%run ../lib/_model_lib" in text
+    assert "%run ../_model_lib" in text
 
 
 def _model_parts() -> dict:
     """The parts of the one model library, cut at the first cell of each: the fit part
     (baselines and candidates), the evaluation part, the governance part and the
     operate part. The plumbing part (common) comes before the fit part."""
-    text = _read(_MODELS / "lib" / "_model_lib.py")
+    text = _read(_MODELS / "_model_lib.py")
     fit = text.index("# DBTITLE 1,Baselines")
     evaluate = text.rindex(
         "# COMMAND ----------", 0, text.index('TEST_PARTITION = "test"')
@@ -2792,7 +2797,7 @@ def _model_parts() -> dict:
 
 def test_register_notebook_uses_the_check_functions_and_scores_no_test_data():
     text = _read(_REPRODUCIBILITY)
-    assert "%run ../lib/_model_lib" in text
+    assert "%run ./_model_lib" in text
     assert "reproduce_ecosystem(" in text and "record_checks(" in text
     assert "evaluate_by_id(" not in text and "load_bundle(" not in text
     parts = _model_parts()
@@ -2846,7 +2851,7 @@ def test_genomics_texts_hold_no_identifier():
 
 # --- the findings call of the model notebooks ---------------------------------
 
-_FINDING_FILES = sorted(p for p in _MODELS.rglob("[0-9]*.py") if p.parent.name != "lib")
+_FINDING_FILES = sorted(_MODEL_NOTEBOOKS)
 # a gate writes the findings files itself and ends with the merge
 _GATES = [p for p in _FINDING_FILES if "FINDINGS_DIR" in _read(p)]
 _FINDING_NOTEBOOKS = [
@@ -2895,24 +2900,25 @@ def test_the_findings_key_is_the_notebook_path():
     keys = set()
     for path in _FINDING_NOTEBOOKS:
         key = ast.literal_eval(_findings_call(path).args[1])
-        assert key == _mrel(path)[:-3].replace("/", "__")
+        want = _ROOT_NOTEBOOK_KEYS.get(_mrel(path), _mrel(path)[:-3].replace("/", "__"))
+        assert key == want
         keys.add(key)
     assert len(keys) == len(_FINDING_NOTEBOOKS)
 
 
 def test_every_gate_that_writes_findings_is_listed():
     assert {_mrel(p) for p in _GATES} == {
-        "train/01_train.py",
-        "evaluate/01_evaluate.py",
+        "train.py",
+        "evaluate.py",
         "approve/03_model_cards.py",
-        "register/01_register_models.py",
+        "register_models.py",
         "operate/01_reference_and_monitor.py",
     }
 
 
 def test_the_gates_are_cell_groups_of_the_notebooks_they_audit():
     assert not list(_MODELS.rglob("*_gate.py"))
-    for name in ("train/01_train.py", "evaluate/01_evaluate.py"):
+    for name in ("train.py", "evaluate.py"):
         text = _read(_MODELS / name)
         assert "if SMOKE:\n    dbutils.notebook.exit(" in text, name
         assert text.index(_GATE_MARK) < text.index("merge_notebook_findings()"), name
