@@ -211,6 +211,19 @@ def test_a_withdrawn_approval_retires_the_entries_and_a_new_one_restores_them(li
     assert lib["planned_registry_problems"]([*first, *new], again, approved) == []
 
 
+def test_only_an_entry_that_is_not_retired_needs_a_card(lib, tmp_path):
+    wanted = lib["registry_entries"](_approvals(lib), {})
+    first = lib["plan_versions"]([], wanted, {}, "rid-1", NOW)
+    root = str(tmp_path)
+    assert len(lib["entries_without_card"](first, root)) == 2
+    retired = [{**r, "lifecycle_status": "retired"} for r in first]
+    assert lib["entries_without_card"](retired, root) == []
+    card = tmp_path / first[0]["card_path"]
+    card.parent.mkdir(parents=True)
+    card.write_text("card", encoding="utf-8")
+    assert lib["entries_without_card"](first, root) == []
+
+
 def test_a_model_that_comes_back_records_what_it_replaces(lib):
     first, _decided, _wanted, new = _replaced(lib)
     back = lib["registry_entries"](_approvals(lib), {})

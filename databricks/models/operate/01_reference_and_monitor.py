@@ -62,6 +62,14 @@ print(environment_record())
 
 # COMMAND ----------
 
+# DBTITLE 1,Remove the rows of models that are not registered
+# the registration can retire a model after the setup notebook ran
+for eco in ECOSYSTEMS:
+    removed = remove_rows_without_entry(eco)
+    print(f"{eco}: rows of {len(removed)} model(s) removed")
+
+# COMMAND ----------
+
 # DBTITLE 1,Profile every registered model (reference windows)
 profile_failed = {
     eco: operate_ecosystem(eco, rid, "profile", RERUN) for eco in ECOSYSTEMS

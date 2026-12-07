@@ -8632,6 +8632,17 @@ def card_path(ecosystem: str, task_id: str) -> str:
     return f"{CARDS_SUBDIR}/{ecosystem}/{task_id}.md"
 
 
+def entries_without_card(rows, root: str) -> list:
+    """The (task, model, role) of each row that is not retired and has no card file.
+    A task that is not approved has no card, and its entries are retired."""
+    return [
+        (r["task_id"], r["model_name"], r["role"])
+        for r in rows
+        if r["lifecycle_status"] != "retired"
+        and not _os.path.isfile(_os.path.join(root, r["card_path"]))
+    ]
+
+
 def artifact_uri(run_id):
     return f"runs:/{run_id}/candidate/candidate.pkl" if run_id else None
 

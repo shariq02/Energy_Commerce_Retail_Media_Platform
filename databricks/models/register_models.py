@@ -159,10 +159,9 @@ for eco, rows in planned.items():
 # DBTITLE 1,Every entry has an artifact and a card
 _unlinked = []
 for eco in evidence:
-    for key, r in latest_versions(registry_rows(eco)).items():
-        card = _os.path.join(REPO_ROOT, r["card_path"])
-        if not r["mlflow_run_id"] or not _os.path.isfile(card):
-            _unlinked.append(key)
+    latest = latest_versions(registry_rows(eco))
+    _unlinked += [key for key, r in latest.items() if not r["mlflow_run_id"]]
+    _unlinked += entries_without_card(latest.values(), REPO_ROOT)
 guard(
     COMPONENT,
     rid,
@@ -350,11 +349,7 @@ guard(
     COMPONENT,
     rid,
     "every_entry_has_a_card",
-    [
-        (r["task_id"], r["model_name"])
-        for r in _latest
-        if not _os.path.isfile(_os.path.join(REPO_ROOT, r["card_path"]))
-    ],
+    entries_without_card(_latest, REPO_ROOT),
     "entries without a card file",
 )
 
