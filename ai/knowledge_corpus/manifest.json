@@ -6,28 +6,24 @@
   },
   "corpus_version": 5,
   "embedding": {
-    "articles_without_chunks": 0,
-    "build_id": "5ba0f58d3f7d",
-    "built_on": "2026-10-27",
-    "chunk_count": 184,
-    "collection": "curated_5ba0f58d3f7d",
-    "corpus_fingerprint": "ef07bb6fcc2612f9ad134c7be9ddc6624c2ebfc01af67a12eedf5be902b2ab90",
+    "build_id": "818bbc37ed4b",
+    "built_on": "2026-12-08",
+    "chunk_count": 236,
+    "collection": "curated_818bbc37ed4b",
+    "corpus_fingerprint": "d635d509c0054d423ecb325a9d4bc397ca25c0c4e7a63ac0e794c37af6841030",
     "corpus_id": "curated",
-    "corpus_version": 3,
+    "corpus_version": 5,
     "graph": {
-      "directory": "knowledge_graph",
-      "edges": 742,
-      "nodes": 147,
-      "version": "266f812867557ff984baa6facfee419df5223d57e33f781f4bce4ed7620541a2"
+      "edges": 783,
+      "nodes": 180,
+      "version": "73fd833334e49e13a02fe89006a95ce0e790c8e91b06f77ee60933dcd691a57f"
     },
     "keyword_index": {
-      "file": "vector_store/data/builds/curated/5ba0f58d3f7d/keyword.json",
-      "version": "4278ac1f47815e56edd922a56d47fa591e8942bff8d3cf48bafc3f400417b853"
+      "version": "0e606856560ea8c425c1e7796ec062b0e1bef092705e6fd3e46aaa20c92fb420"
     },
-    "last_known_good": "curated_5e70ab63ba7c",
+    "last_known_good": "curated_5ba0f58d3f7d",
     "mode": "production",
     "model": {
-      "archive_sha256": "913d7300ceae3b2dbc2c50d1de4baacab4be7b9380491c27fab7418616a16ec3",
       "dimension": 384,
       "id": "all-MiniLM-L6-v2",
       "max_tokens": 256,
@@ -35,50 +31,31 @@
       "similarity": "cosine",
       "tokenizer_sha256": "da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0"
     },
-    "skipped_sentences": 0,
-    "split_units": 27,
-    "unit_count": 147,
-    "vectors": {
-      "made_in": "local"
-    }
+    "split_units": 51,
+    "unit_count": 180
   },
   "embedding_extra": {
     "gte-modernbert-base": {
-      "base_corpus_id": "curated",
-      "build_id": "b6efed83bc47",
-      "built_on": "2026-10-27",
-      "chunk_count": 184,
-      "chunks_digest": "5e18f42ebbc8a9d82d76d0311ab9dbfcfa89484e49e21b27b0fe49cfa63427b4",
-      "collection": "curated.gte-modernbert-base_b6efed83bc47",
-      "corpus_fingerprint": "ef07bb6fcc2612f9ad134c7be9ddc6624c2ebfc01af67a12eedf5be902b2ab90",
+      "build_id": "60296a941c06",
+      "built_on": "2026-12-08",
+      "chunk_count": 236,
+      "collection": "curated.gte-modernbert-base_60296a941c06",
+      "corpus_fingerprint": "d635d509c0054d423ecb325a9d4bc397ca25c0c4e7a63ac0e794c37af6841030",
       "corpus_id": "curated.gte-modernbert-base",
-      "corpus_version": 3,
-      "embedder": {
-        "archive_sha256": null,
+      "corpus_version": 5,
+      "last_known_good": "curated.gte-modernbert-base_b6efed83bc47",
+      "mode": "production",
+      "model": {
         "dimension": 768,
-        "document_prefix": "",
         "id": "gte-modernbert-base",
         "max_tokens": 8192,
         "model_onnx_sha256": "947f31df7effaeec4edb57c50e4ed7e0f2034d9336063f92615b92e3e0d24d78",
-        "pooling": "cls",
-        "query_prefix": "",
-        "revision": "e7f32e3c00f91d699e8c43b53106206bcc72bb22",
         "similarity": "cosine",
-        "source": "Alibaba-NLP/gte-modernbert-base",
         "tokenizer_sha256": "6c8aaa9a542084f2457eab775d4eeb51f92a70c0fd9de28d5edb0ddec3c08d30"
       },
-      "graph": {
-        "build_id": "5ba0f58d3f7d"
-      },
-      "keyword_index": {
-        "build_id": "5ba0f58d3f7d"
-      },
-      "last_known_good": null,
-      "mode": "production",
-      "primary_build_id": "5ba0f58d3f7d",
-      "vectors": {
-        "made_in": "local"
-      }
+      "primary_build_id": "818bbc37ed4b",
+      "split_units": 51,
+      "unit_count": 180
     }
   },
   "fingerprint": "d635d509c0054d423ecb325a9d4bc397ca25c0c4e7a63ac0e794c37af6841030",

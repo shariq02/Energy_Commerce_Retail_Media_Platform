@@ -12,13 +12,13 @@
 # MAGIC
 # MAGIC **Date:** October 2026
 # MAGIC
-# MAGIC **Purpose:** give the service principal of each tool server (`ecrmap_tools_energy`,
-# MAGIC `_commerce`, `_ml`, `_dq`) `SELECT` on its own schemas and nothing else. The
-# MAGIC energy and commerce principals also read `quality.quality_audit_log`.
+# MAGIC **Purpose:** give the service principal of each tool server
+# MAGIC (`ecrmap_tools_energy`, `_commerce`, `_genomics`, `_ml`, `_dq`) `SELECT` on its
+# MAGIC own schemas and single tables and nothing else.
 # MAGIC
 # MAGIC The principals and their token and warehouse permissions are set by hand. The
-# MAGIC notebook finds each Application ID by name. The grants match the scope lists in
-# MAGIC `ai/mcp_servers/servers.yml` (a test compares them).
+# MAGIC notebook finds each Application ID by name. It reads the grants from the scope
+# MAGIC lists in `ai/mcp_servers/servers.yml`.
 # MAGIC
 # MAGIC Writes are off in the configuration cell (`APPLY`). Run with `APPLY = False` to
 # MAGIC read the plan, then with `True`. A repeated `GRANT` changes nothing.
@@ -26,18 +26,26 @@
 # COMMAND ----------
 
 # DBTITLE 1,Configuration
-CATALOG = "energy_commerce_retail_media"
+from pathlib import Path
+
+import yaml
+
+SCOPE_FILE = "ai/mcp_servers/servers.yml"
+repo_root = next(
+    (p for p in (Path.cwd(), *Path.cwd().parents) if (p / SCOPE_FILE).exists()), None
+)
+if repo_root is None:
+    raise FileNotFoundError(f"{SCOPE_FILE} is not above {Path.cwd()}")
+scope_data = yaml.safe_load((repo_root / SCOPE_FILE).read_text(encoding="utf-8"))
+CATALOG = scope_data["catalog"]
+# A server without schemas reads no Databricks and has no principal.
 GRANTS = {
-    "energy": {
-        "schemas": ["energy_analytics", "energy_semantic"],
-        "tables": ["quality.quality_audit_log"],
-    },
-    "commerce": {
-        "schemas": ["commerce_analytics", "commerce_semantic"],
-        "tables": ["quality.quality_audit_log"],
-    },
-    "ml": {"schemas": ["ml_models"], "tables": []},
-    "dq": {"schemas": ["quality"], "tables": []},
+    server.removesuffix("_tools"): {
+        "schemas": item["schemas"],
+        "tables": item["extra_tables"],
+    }
+    for server, item in scope_data["servers"].items()
+    if item["schemas"]
 }
 APPLY = False  # True
 

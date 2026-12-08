@@ -1,5 +1,5 @@
 corpus: curated
-version: 8
+version: 9
 questions:
 - id: q001
   class: definitional_wording
@@ -2971,167 +2971,307 @@ questions:
   kind: glossary
   expected_unit_id: glossary.genomics_terms
   text: What does it mean when a variant is classified as benign?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 48a36fe8352a6259f6be393a93e3bfae1baf4f603886f46f021b6ff210cc92b4
   cohort: holdout6
 - id: q476
   class: definitional_wording
   kind: governance
   expected_unit_id: governance.genomics_licensing
   text: Is it allowed to send genomics records to a hosted language model?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 09a9a6ccf0784c85053a6c0e13d0945a6b8fde4febeea2eccb40d7e61c34d3a3
   cohort: holdout6
 - id: q477
   class: definitional_wording
   kind: pipeline
   expected_unit_id: pipeline.genomics_processing
   text: Which Silver step do all the other genomics tables build on?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 8d6041db219d2c82eb8be1e98b6ff47fef9e9592f49eebcac511636147d849a1
   cohort: holdout6
 - id: q479
   class: identifier_lookup
   kind: model_card
   expected_unit_id: model_card.gene_pharmacogene.pharmacogene
   text: Show the model card of gene_pharmacogene.pharmacogene.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: c94e36293d1dc1cc72c551ab6db8b682075570b40fe2a1aec2be4d6be4523515
   cohort: holdout6
 - id: q480
   class: negative
   kind: null
   expected_unit_id: null
   text: How do I bake a sourdough bread?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 42a594c366a80cc37a71d4e8d25a65ba0c89a8a5f1af945c38bfd5df4077a343
   cohort: holdout6
 - id: q481
   class: definitional_wording
   kind: metric
   expected_unit_id: metric.renewable_share
   text: How is the part of generation that comes from renewable sources measured per day?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 90c4c3f6910a269ece4786485411b5b7efb1a7f4c8e8cf5e1e6bd0bfd52df10e
   cohort: holdout6
 - id: q482
   class: identifier_lookup
   kind: metric
   expected_unit_id: metric.forecast_mean_absolute_error
   text: Define forecast_mean_absolute_error.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 86786a55f0bde0b23d539d5d49c59a1d9a45604dc92e90b4e4fd2684de75e6e6
   cohort: holdout6
 - id: q483
   class: definitional_wording
   kind: metric
   expected_unit_id: metric.grid_intervention_energy
   text: Which measure sums the energy of redispatch actions for each instructing operator?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 05886f7d54728b0ee842b824c074f90c339b7305178d9f32c209a024ed76e3e8
   cohort: holdout6
 - id: q484
   class: negative
   kind: null
   expected_unit_id: null
   text: Who won the football world cup in 1998?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: c932bca6dad7cd46420173eb817815abee26d0cd6c0599642a3dc7657482630b
   cohort: holdout6
 - id: q485
   class: definitional_wording
   kind: metric
   expected_unit_id: metric.negative_price_intervals
   text: Where is the number of price windows below zero per day defined?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 650bffcae7c8eff14c2b16b1935ffa90979ab94309ebd932e94d80a032aeb3c2
   cohort: holdout6
 - id: q486
   class: definitional_wording
   kind: metric
   expected_unit_id: metric.national_mean_air_temperature
   text: Which metric averages the daily temperature over all weather stations?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 5f81ecbca5b7208561de917fa5b87d1ec1aedeea7abe0485ab50e67f0e3b0e9c
   cohort: holdout6
 - id: q487
   class: glossary_term
   kind: glossary
   expected_unit_id: glossary.genomics_terms
   text: What is meant by the constraint of a gene?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 8f0fff1ec5d74b1b50b204bca8e2744a7f9f4c095996a9b78e3fb561851505d9
   cohort: holdout6
 - id: q488
   class: definitional_wording
   kind: governance
   expected_unit_id: governance.data_contracts
   text: Which ecosystem values may a record carry at the Silver boundary?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 0d3c283aec3f2ee62a7fce81ffc8c3714db75e5203e6e30397adff90b0bd9d4a
   cohort: holdout6
 - id: q489
   class: cross_reference
   kind: pipeline
   expected_unit_id: pipeline.genomics_processing
   text: How is a gene connected to a Wikipedia article of the same name?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: c83c5016bac36d5af14e7e4c14d0c4a81ec5d05e298cf7b65887a3cdce7ccd7a
   cohort: holdout6
 - id: q490
   class: negative
   kind: null
   expected_unit_id: null
   text: What is the best phone plan for travelling in Japan?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: fa67be5a1d58d55a88db161622701bcbd72f3791c046ab34154288ddf0104d36
   cohort: holdout6
 - id: q491
   class: definitional_wording
   kind: pipeline
   expected_unit_id: pipeline.bronze_architecture
   text: Which schema holds the raw genomics tables after loading?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 4955829305c27e0da40c87d28d50cf479bedb177238ba51d2f1ed1fad9c8075f
   cohort: holdout6
 - id: q492
   class: definitional_wording
   kind: pipeline
   expected_unit_id: pipeline.processing_layers
   text: Does the Gold layer use views?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: d111f9cc15859c77402fc3b69bdcd425908ed6f77faf04786fe2b133706f950a
   cohort: holdout6
 - id: q493
   class: negative
   kind: null
   expected_unit_id: null
   text: Which stocks should I buy this month?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 9ff59b19b57e3e8177087fc627717667d92aa9a3653e58ad5e31a57017f274b4
   cohort: holdout6
 - id: q495
   class: identifier_lookup
   kind: model_card
   expected_unit_id: model_card.price_quarter_hour.negative_price
   text: Show the model card for price_quarter_hour.negative_price.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 9f03bfc9af677be0c3354173ba6eca24cdb3c6ffea12c8d64151f9d20ff0842a
   cohort: holdout6
 - id: q496
   class: identifier_lookup
   kind: model_card
   expected_unit_id: model_card.survival.unit_lifetime
   text: What are the known limits in the model card survival.unit_lifetime?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: f34f32e5a0c1eed653144b19e2426984710b0764ecd73db02ea749b8369912a4
   cohort: holdout6
 - id: q497
   class: glossary_term
   kind: glossary
   expected_unit_id: glossary.energy_carriers_and_status_terms
   text: Which carrier key does the source value photovoltaic map to?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 39331e35a2101af91d9cc295874e8252f80730e0072a51ecfaa4aa8d188a1f7e
   cohort: holdout6
 - id: q498
   class: negative
   kind: null
   expected_unit_id: null
   text: How do I renew my passport?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: e8de45a4849f0cac2e35dce4d9de8913fb2628ebe418b90a48da9aa17ef94792
   cohort: holdout6
 - id: q499
   class: definitional_wording
   kind: pipeline
   expected_unit_id: pipeline.batch_ingestion
   text: How are the source files downloaded and staged?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: affc05ea73d75fc6fe0048293eedf061d85775bce12a5ae5283e6b52919b082d
   cohort: holdout6
 - id: q500
   class: negative
   kind: null
   expected_unit_id: null
   text: What is the boiling point of tungsten?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: ecfd8ac61e83a1913cb0064e20cb83bcd2707e941c652ba8e397ce99fb846685
   cohort: holdout6
 - id: q501
   class: definitional_wording
   kind: pipeline
   expected_unit_id: pipeline.genomics_processing
   text: Which genomics results are computed in the analytics layer without a new score?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 89548c52caf820964877afd57b86251c90a5b02187201547953ee6ccc3324088
   cohort: holdout6
 - id: q502
   class: glossary_term
   kind: glossary
   expected_unit_id: glossary.genomics_terms
   text: What does pharmacogenomics study?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 049447650bcf1d6c77b44a5391045c4e033d02b763a9414dc6ffda2d6aedc0a7
   cohort: holdout6
 - id: q503
   class: definitional_wording
   kind: governance
   expected_unit_id: governance.data_quality_gates
   text: What happens when a quality check fails in the Gold layer?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 9aada320fefcfe78f5a7282a0ac5c4fc6e6f966ff06fcab44931288f7d6b40c8
   cohort: holdout6
 - id: q504
   class: definitional_wording
   kind: model_card
   expected_unit_id: model_card.gene_cancer_role.cancer_role
   text: When must the model that assigns a cancer role to a gene be checked again?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: efc77896813f265fe2f7916272f5ee49aa7f4f27b15440a5ff864dddaf52a701
   cohort: holdout6
 holdout_cohort: holdout6

@@ -1,19 +1,26 @@
-# Metric bindings of the energy and commerce tool servers.
+# Metric bindings of the energy, commerce and genomics tool servers.
 # ECRMAP -- Ecosystem-Centric Real-World Multi-Domain Analytics Platform
 # Author: Sharique Mohammad
 # Date: October 2026
 #
 # Purpose: the `formula` column of metric_definition is text, so each metric is
-# bound here to a mart, a value column and the way a period is aggregated. The
-# keys and marts must equal the live metric_definition rows (python -m
-# ai.mcp_servers.check compares them).
+# bound here to a mart, a value column and the way it is aggregated. The keys and
+# marts must equal the metrics of src/schemas/mappings/analytics_rules.yml (a test)
+# and the live metric_definition rows (python -m ai.mcp_servers.check).
 #
 #   period: sum | mean | weighted_mean (weight: the column that weights the mean)
+#     | count (rows) | distinct_count (distinct values of `value`)
+#   value: a column, or a list of columns that are added
 #   dimensions: the columns a caller may filter on, besides local_date
+#   dated: false for a mart without dates; its metric is grouped by the dimensions
+#   trust_source: the source name under which the mart notebook logs its checks
 #   default_filters: a dimension that is filtered unless the caller sets it ('*' = all)
-#   one_row_per + prefer_largest: the mart holds several rows per key; the row with the
-#     largest value of prefer_largest is used (the daily row of a source, not the sum
-#     of its quarter-hour rows, which the mart also holds)
+#   total_of: {dimension: column}: the filter value 'total' means the dimension
+#     value '<column>_total'
+#   resolution: the mart holds several resolutions per day (one_row_per: the key).
+#     take largest: the longest interval that has a value
+#     take finest: the shortest interval among the rows with count_column above 1
+#   note: a warning that every result of the metric carries
 
 energy:
   generation_by_carrier:
@@ -22,32 +29,88 @@ energy:
     unit: MWh
     period: sum
     dimensions: [market_area_code, carrier_key]
-    one_row_per: [market_area_code, local_date, carrier_key]
-    prefer_largest: resolution_seconds
-    source_system: smard
+    resolution:
+      column: resolution_seconds
+      take: largest
+      one_row_per: [market_area_code, local_date, carrier_key]
+    trust_source: smard
   average_market_price:
     mart: energy_analytics.market_price_daily
     value: mean_price_eur_per_mwh
     unit: EUR/MWh
-    period: weighted_mean
-    weight: interval_count
+    period: mean
     dimensions: [market_area_code]
-    source_system: smard
+    resolution:
+      column: interval_seconds
+      take: largest
+      one_row_per: [market_area_code, local_date]
+    trust_source: smard
   price_volatility:
     mart: energy_analytics.market_price_daily
     value: price_volatility_eur_per_mwh
     unit: EUR/MWh
     period: mean
     dimensions: [market_area_code]
-    source_system: smard
+    resolution:
+      column: interval_seconds
+      take: finest
+      count_column: interval_count
+      one_row_per: [market_area_code, local_date]
+    trust_source: smard
+    note: only days with more than one price count; for de_lu they start on 2024-11-18
+  negative_price_intervals:
+    mart: energy_analytics.market_price_daily
+    value: negative_interval_count
+    unit: price windows
+    period: sum
+    dimensions: [market_area_code]
+    resolution:
+      column: interval_seconds
+      take: finest
+      count_column: interval_count
+      one_row_per: [market_area_code, local_date]
+    trust_source: smard
+    note: only days with more than one price count; for de_lu they start on 2024-11-18
+  renewable_share:
+    mart: energy_analytics.market_price_daily
+    value: renewable_share
+    unit: share
+    period: weighted_mean
+    weight: generation_mwh
+    dimensions: [market_area_code]
+    resolution:
+      column: interval_seconds
+      take: largest
+      one_row_per: [market_area_code, local_date]
+    trust_source: smard
+  forecast_mean_absolute_error:
+    mart: energy_analytics.forecast_accuracy
+    value: mean_absolute_error_mwh
+    unit: MWh
+    period: mean
+    dimensions: [market_area_code, forecast_scope]
+    trust_source: smard
+    note: errors of different forecast scopes are not comparable; filter on forecast_scope
+  grid_intervention_energy:
+    mart: energy_analytics.grid_intervention_daily
+    value: energy_mwh
+    unit: MWh
+    period: sum
+    dimensions: [instructing_market_area_code, direction, reason]
+    trust_source: smard
   site_energy_consumption:
-    mart: energy_analytics.site_energy_daily
+    mart: energy_analytics.site_energy_weather_daily
     value: daily_energy
     unit: kWh
     period: sum
     dimensions: [location_key, subsystem, channel]
     default_filters: {channel: total}
-    source_system: honda_iot
+    total_of: {channel: subsystem}
+    resolution:
+      column: resolution_seconds
+      take: largest
+      one_row_per: [location_key, local_date, subsystem, channel]
+    trust_source: honda_iot
   site_energy_weather_context:
     mart: energy_analytics.site_energy_weather_daily
     value: daily_energy
@@ -55,7 +118,19 @@ energy:
     period: sum
     dimensions: [location_key, subsystem, channel]
     default_filters: {channel: total}
-    source_system: honda_iot
+    total_of: {channel: subsystem}
+    resolution:
+      column: resolution_seconds
+      take: largest
+      one_row_per: [location_key, local_date, subsystem, channel]
+    trust_source: honda_iot
+  national_mean_air_temperature:
+    mart: energy_analytics.weather_energy_daily
+    value: mean_air_temperature_degc
+    unit: degC
+    period: mean
+    dimensions: [market_area_code]
+    trust_source: mastr
 
 commerce:
   ga4_sessions:
@@ -64,18 +139,85 @@ commerce:
     unit: sessions
     period: sum
     dimensions: [geo_country]
-    source_system: ga4
+    trust_source: rees46
   ga4_revenue:
     mart: commerce_analytics.ga4_demand_daily
     value: revenue
     unit: revenue as stored in the source
     period: sum
     dimensions: [geo_country]
-    source_system: ga4
+    trust_source: rees46
   rees46_event_demand:
-    mart: commerce_analytics.rees46_demand_daily
-    value: event_count
+    mart: commerce_analytics.product_demand_daily
+    value: [view_count, cart_count, purchase_count]
     unit: events
     period: sum
-    dimensions: [category_l1, event_type]
-    source_system: rees46
+    dimensions: [category_l1, category_l2]
+    trust_source: rees46
+  category_purchases:
+    mart: commerce_analytics.product_demand_daily
+    value: purchase_count
+    unit: events
+    period: sum
+    dimensions: [category_l1, category_l2]
+    trust_source: rees46
+  purchase_session_share:
+    mart: commerce_analytics.customer_journey_daily
+    value: purchase_session_share
+    unit: share
+    period: weighted_mean
+    weight: session_count
+    dimensions: [source_system]
+    trust_source: rees46
+
+genomics:
+  gene_count:
+    mart: genomics_analytics.gene_prioritization
+    value: gene_key
+    unit: genes
+    period: count
+    dimensions: [primary_gene_category, is_pharmacogene]
+    dated: false
+    trust_source: genomics
+    note: is_pharmacogene 'not set' means the gene carries no pharmacogene flag
+  disease_count:
+    mart: genomics_analytics.disease_overview
+    value: disease_key
+    unit: diseases
+    period: count
+    dimensions: [disease_complexity]
+    dated: false
+    trust_source: genomics
+  genetic_test_count:
+    mart: genomics_analytics.genetic_test_panel
+    value: test_key
+    unit: tests
+    period: distinct_count
+    dimensions: [test_type]
+    dated: false
+    trust_source: genomics
+  review_queue_variant_count:
+    mart: genomics_analytics.variant_review_queue
+    value: variant_key
+    unit: variants
+    period: count
+    dimensions: [clinical_significance_label, quality_tier]
+    dated: false
+    trust_source: genomics
+  pathogenic_mean_allele_frequency:
+    mart: genomics_analytics.population_risk
+    value: allele_frequency
+    unit: allele frequency
+    period: mean
+    dimensions: [population_group]
+    dated: false
+    trust_source: genomics
+  classification_change_count:
+    mart: genomics_analytics.classification_change_summary
+    value: change_count
+    unit: changes
+    period: sum
+    dimensions: [classification_type, previous_clinical_significance_simple, clinical_significance_simple]
+    dated: false
+    trust_source: genomics
+    note: "class 1 means a pathogenic or likely pathogenic submission, 0 none, -1 no significance given"

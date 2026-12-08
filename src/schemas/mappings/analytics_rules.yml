@@ -185,3 +185,45 @@ metrics:
     source_mart: product_demand_daily
     grain: "category_l1 x category_l2 x local_date"
     source_system: rees46
+  - ecosystem: genomics
+    metric_key: gene_count
+    definition: "Number of genes, by primary category and pharmacogene flag."
+    formula: "count(*) grouped by primary_gene_category, is_pharmacogene"
+    source_mart: gene_prioritization
+    grain: "one row per gene"
+    source_system: genomics
+  - ecosystem: genomics
+    metric_key: disease_count
+    definition: "Number of diseases, by disease complexity."
+    formula: "count(*) grouped by disease_complexity"
+    source_mart: disease_overview
+    grain: "one row per disease"
+    source_system: genomics
+  - ecosystem: genomics
+    metric_key: genetic_test_count
+    definition: "Number of genetic tests, by test type."
+    formula: "count(distinct test_key) grouped by test_type"
+    source_mart: genetic_test_panel
+    grain: "test_key"
+    source_system: genomics
+  - ecosystem: genomics
+    metric_key: review_queue_variant_count
+    definition: "Number of variants in the review queue, by significance label and quality tier."
+    formula: "count(*) grouped by clinical_significance_label, quality_tier"
+    source_mart: variant_review_queue
+    grain: "one row per variant"
+    source_system: genomics
+  - ecosystem: genomics
+    metric_key: pathogenic_mean_allele_frequency
+    definition: "Mean allele frequency of the pathogenic and likely pathogenic variants, by population group."
+    formula: "avg(allele_frequency) grouped by population_group"
+    source_mart: population_risk
+    grain: "population_group"
+    source_system: genomics
+  - ecosystem: genomics
+    metric_key: classification_change_count
+    definition: "Number of changes of a variant classification, by type, old class and new class."
+    formula: "sum(change_count) grouped by classification_type, previous_clinical_significance_simple, clinical_significance_simple"
+    source_mart: classification_change_summary
+    grain: "classification_type x previous_clinical_significance_simple x clinical_significance_simple"
+    source_system: genomics

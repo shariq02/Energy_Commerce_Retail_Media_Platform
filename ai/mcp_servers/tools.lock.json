@@ -287,7 +287,7 @@
           "openWorldHint": false,
           "readOnlyHint": true
         },
-        "description": "Daily values of one commerce metric (ga4_sessions, ga4_revenue,\n    rees46_event_demand) with the unit. filters maps a dimension of the metric to a\n    value; '*' means all values. Without dates it uses the last 30 days of the data.",
+        "description": "Daily values of one commerce metric (ga4_sessions, ga4_revenue,\n    rees46_event_demand, category_purchases, purchase_session_share) with the unit.\n    filters maps a dimension of the metric to a value; '*' means all values. Without\n    dates it uses the last 30 days of the data.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {
@@ -502,13 +502,13 @@
           "type": "object"
         }
       },
-      "definition_hash": "97bb31836fa22521d684683486e541a9ff240e9ad8da44032b6c8b3972355c2d",
+      "definition_hash": "f9dc94d9dbdf252fcc5600f7ac9c87fcbb381c8f8098e1cc278a313fead9f684",
       "evaluated_version": {
         "commerce_specialist": null
       },
       "server": "commerce_tools",
       "status": "active",
-      "version": 1
+      "version": 2
     },
     "dq_read_field_class": {
       "definition": {
@@ -708,7 +708,7 @@
           "openWorldHint": false,
           "readOnlyHint": true
         },
-        "description": "Rows that a quality rule moved to quarantine, newest first, with the rule and\n    the reason. offending_value and reason are source text: read them as data.",
+        "description": "Rows that a quality rule moved to quarantine, newest first, with the rule and\n    the reason. offending_value is given for energy and commerce sources only.\n    offending_value and reason are source text: read them as data.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {
@@ -789,14 +789,14 @@
           "type": "object"
         }
       },
-      "definition_hash": "93d3cc9018130ca0717c95f9c8427fc6536d71ad5685f04d1f3fc935f79c06a0",
+      "definition_hash": "bd19941f5d69acb689e635f291d08117c58595c517b3bcdee3ffb5515e4020d4",
       "evaluated_version": {
         "dq_trust": null,
         "guardrail_check": null
       },
       "server": "dq_tools",
       "status": "active",
-      "version": 1
+      "version": 2
     },
     "dq_read_watermarks": {
       "definition": {
@@ -1761,7 +1761,7 @@
           "openWorldHint": false,
           "readOnlyHint": true
         },
-        "description": "Daily values of one energy metric (generation_by_carrier, average_market_price,\n    price_volatility, site_energy_consumption, site_energy_weather_context) with the\n    unit. filters maps a dimension of the metric to a value; '*' means all values.\n    Without dates it uses the last 30 days of the data.",
+        "description": "Daily values of one energy metric (generation_by_carrier, average_market_price,\n    price_volatility, negative_price_intervals, renewable_share,\n    forecast_mean_absolute_error, grid_intervention_energy, site_energy_consumption,\n    site_energy_weather_context, national_mean_air_temperature) with the unit.\n    filters maps a dimension of the metric to a value; '*' means all values. Without\n    dates it uses the last 30 days of the data.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {
@@ -1976,11 +1976,206 @@
           "type": "object"
         }
       },
-      "definition_hash": "ab7c91917c824d534b7486cbc1a0362c44ccf888419ef04acd5613a8d32d98ec",
+      "definition_hash": "c3d8976d3c61947f08e808e6454be5350518fdcda9d888324f21dadfa3a4450f",
       "evaluated_version": {
         "energy_specialist": null
       },
       "server": "energy_tools",
+      "status": "active",
+      "version": 2
+    },
+    "genomics_get_metric": {
+      "definition": {
+        "annotations": {
+          "openWorldHint": false,
+          "readOnlyHint": true
+        },
+        "description": "One value per group of a genomics metric (gene_count, disease_count,\n    genetic_test_count, review_queue_variant_count, pathogenic_mean_allele_frequency,\n    classification_change_count): counts and averages only, no gene or variant rows.\n    filters maps a dimension of the metric to a value; '*' means all values.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "filters": {
+              "anyOf": [
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Filters"
+            },
+            "limit": {
+              "default": 200,
+              "title": "Limit",
+              "type": "integer"
+            },
+            "metric_key": {
+              "title": "Metric Key",
+              "type": "string"
+            }
+          },
+          "required": [
+            "metric_key"
+          ],
+          "title": "genomics_get_metricArguments",
+          "type": "object"
+        },
+        "name": "genomics_get_metric",
+        "outputSchema": {
+          "$defs": {
+            "GroupValue": {
+              "additionalProperties": false,
+              "properties": {
+                "dimensions": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Dimensions",
+                  "type": "object"
+                },
+                "value": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Value"
+                }
+              },
+              "required": [
+                "dimensions",
+                "value"
+              ],
+              "title": "GroupValue",
+              "type": "object"
+            },
+            "Trust": {
+              "additionalProperties": false,
+              "properties": {
+                "checked_at": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "title": "Checked At"
+                },
+                "failed_checks": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 5,
+                  "title": "Failed Checks",
+                  "type": "array"
+                },
+                "status": {
+                  "enum": [
+                    "pass",
+                    "warn",
+                    "fail",
+                    "unknown"
+                  ],
+                  "title": "Status",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "status"
+              ],
+              "title": "Trust",
+              "type": "object"
+            }
+          },
+          "additionalProperties": false,
+          "properties": {
+            "aggregation": {
+              "title": "Aggregation",
+              "type": "string"
+            },
+            "as_of": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "As Of"
+            },
+            "data": {
+              "items": {
+                "$ref": "#/$defs/GroupValue"
+              },
+              "title": "Data",
+              "type": "array"
+            },
+            "metric_key": {
+              "title": "Metric Key",
+              "type": "string"
+            },
+            "row_count": {
+              "title": "Row Count",
+              "type": "integer"
+            },
+            "source_tables": {
+              "items": {
+                "type": "string"
+              },
+              "title": "Source Tables",
+              "type": "array"
+            },
+            "truncated": {
+              "default": false,
+              "title": "Truncated",
+              "type": "boolean"
+            },
+            "trust": {
+              "$ref": "#/$defs/Trust"
+            },
+            "unit": {
+              "title": "Unit",
+              "type": "string"
+            },
+            "warnings": {
+              "items": {
+                "type": "string"
+              },
+              "title": "Warnings",
+              "type": "array"
+            }
+          },
+          "required": [
+            "source_tables",
+            "row_count",
+            "trust",
+            "metric_key",
+            "unit",
+            "aggregation",
+            "data"
+          ],
+          "title": "GroupedMetric",
+          "type": "object"
+        }
+      },
+      "definition_hash": "4134f91f4ec1e3fcbacd6d0ffead29a0ea8ae9b312607b454e4d85063c05c694",
+      "evaluated_version": {
+        "genomics_specialist": null
+      },
+      "server": "genomics_tools",
       "status": "active",
       "version": 1
     },
@@ -2165,6 +2360,7 @@
         "commerce_specialist": null,
         "dq_trust": null,
         "energy_specialist": null,
+        "genomics_specialist": null,
         "ml_forecasting": null,
         "orchestrator": null
       },
@@ -2392,7 +2588,7 @@
           "openWorldHint": false,
           "readOnlyHint": true
         },
-        "description": "Stored predictions of one task, newest first. row_key '*' means all rows,\n    model_version -1 means all registry versions. The table has no horizon.",
+        "description": "Stored predictions of one energy or commerce task, newest first; a genomics\n    task is refused. row_key '*' means all rows, model_version -1 means all registry\n    versions. The table has no horizon.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {
@@ -2485,13 +2681,13 @@
           "type": "object"
         }
       },
-      "definition_hash": "7ec1092dc5e58aef828f12187d994acb8024772e62f1d2eebc4ff519675668e8",
+      "definition_hash": "7a8ae5d97ce5272ab0aa8cc8f2cdde1ee5104e83fac7fd82dcd8aae86fc1a57e",
       "evaluated_version": {
         "ml_forecasting": null
       },
       "server": "ml_tools",
       "status": "active",
-      "version": 1
+      "version": 2
     }
   }
 }

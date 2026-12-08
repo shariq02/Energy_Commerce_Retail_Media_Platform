@@ -4,9 +4,10 @@
 # Date: October 2026
 #
 # Purpose: the single source for the scope of every tool server. ai/tools/common.py
-# reads it; a test compares it with the code. A server reads only the listed
-# schemas (and the listed single tables); a tool name is unique across all servers
-# and the tools of a server are sorted by name.
+# reads it, and databricks/setup/03_tool_principals.py makes the grants from it. A
+# server reads only the listed schemas (and the listed single tables); a tool name is
+# unique across all servers and the tools of a server are sorted by name. The one
+# table of shared_conformed that a server may list is metric_definition.
 #
 # Per tool (the contract, checked by python -m ai.mcp_servers.contracts):
 #   version      counts compatible revisions; a breaking change is a new tool name
@@ -22,6 +23,7 @@ agents:
   - orchestrator
   - energy_specialist
   - commerce_specialist
+  - genomics_specialist
   - ml_forecasting
   - dq_trust
   - guardrail_check          # the graph node that may read the quality tools
@@ -29,8 +31,9 @@ agents:
 servers:
   energy_tools:
     ecosystem: energy
-    schemas: [energy_analytics, energy_semantic]
-    extra_tables: [quality.quality_audit_log]   # only for the trust annotation
+    schemas: [energy_analytics]
+    # the quality log is for the trust annotation, the metric table for the check
+    extra_tables: [quality.quality_audit_log, shared_conformed.metric_definition]
     allowed_agents: [energy_specialist]
     tools:
       energy_analyse_market_conditions:
@@ -55,17 +58,18 @@ servers:
         changes:
           - {date: "2026-10-28", version: 1, kind: new, note: first version}
       energy_get_metric:
-        version: 1
+        version: 2
         status: active
         replaced_by: null
         errors: [unknown_metric, wrong_ecosystem, invalid_argument, range_outside_data, internal_error]
         changes:
           - {date: "2026-10-28", version: 1, kind: new, note: first version}
+          - {date: "2026-12-08", version: 2, kind: description, note: the metric names of the rebuilt marts}
 
   commerce_tools:
     ecosystem: commerce
-    schemas: [commerce_analytics, commerce_semantic]
-    extra_tables: [quality.quality_audit_log]   # only for the trust annotation
+    schemas: [commerce_analytics]
+    extra_tables: [quality.quality_audit_log, shared_conformed.metric_definition]
     allowed_agents: [commerce_specialist]
     tools:
       commerce_compare_periods:
@@ -76,12 +80,27 @@ servers:
         changes:
           - {date: "2026-10-28", version: 1, kind: new, note: first version}
       commerce_get_metric:
-        version: 1
+        version: 2
         status: active
         replaced_by: null
         errors: [unknown_metric, wrong_ecosystem, invalid_argument, range_outside_data, internal_error]
         changes:
           - {date: "2026-10-28", version: 1, kind: new, note: first version}
+          - {date: "2026-12-08", version: 2, kind: description, note: the metric names of the rebuilt marts}
+
+  genomics_tools:
+    ecosystem: genomics
+    schemas: [genomics_analytics]
+    extra_tables: [quality.quality_audit_log, shared_conformed.metric_definition]
+    allowed_agents: [genomics_specialist]
+    tools:
+      genomics_get_metric:
+        version: 1
+        status: active
+        replaced_by: null
+        errors: [unknown_metric, wrong_ecosystem, invalid_argument, internal_error]
+        changes:
+          - {date: "2026-12-08", version: 1, kind: new, note: first version}
 
   ml_tools:
     ecosystem: both
@@ -104,12 +123,13 @@ servers:
         changes:
           - {date: "2026-10-28", version: 1, kind: new, note: first version}
       ml_read_predictions:
-        version: 1
+        version: 2
         status: active
         replaced_by: null
         errors: [invalid_argument, internal_error]
         changes:
           - {date: "2026-10-28", version: 1, kind: new, note: first version}
+          - {date: "2026-12-08", version: 2, kind: description, note: a genomics task is refused}
 
   dq_tools:
     ecosystem: both
@@ -132,12 +152,13 @@ servers:
         changes:
           - {date: "2026-10-28", version: 1, kind: new, note: first version}
       dq_read_quarantine:
-        version: 1
+        version: 2
         status: active
         replaced_by: null
         errors: [invalid_argument, internal_error]
         changes:
           - {date: "2026-10-28", version: 1, kind: new, note: first version}
+          - {date: "2026-12-08", version: 2, kind: description, note: offending_value only for energy and commerce}
       dq_read_watermarks:
         version: 1
         status: active
@@ -161,6 +182,7 @@ servers:
       - orchestrator
       - energy_specialist
       - commerce_specialist
+      - genomics_specialist
       - ml_forecasting
       - dq_trust
     tools:

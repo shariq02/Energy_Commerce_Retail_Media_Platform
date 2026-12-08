@@ -6,42 +6,60 @@ Date: October 2026
 
 `invoke_tool(call, ctx)` never raises to the caller. It checks the grant of the agent
 and the call budget, calls the tool with a time limit of 60 s (120 s for
-`knowledge_retrieve`, whose first call loads the models), retries only a
-transient failure (a timeout or a server that stopped or did not start) at most twice
-with a wait of 1 s and 3 s, and only for a tool with `readOnlyHint`. It writes one log
-line per attempt and returns a `ToolEvidence`. A run context keeps one client session
-per server for one question, so a server starts once; a session that timed out or
-crashed is dropped and the next attempt starts the server again. When a server starts,
-the hash of each running tool definition is compared with the contract lock; a
-difference gives `contract_violation` (code `definition_changed`) and no call is made.
+`knowledge_retrieve`, whose first call loads the models), retries only a transient
+failure (a timeout or a server that stopped or did not start) at most twice with a
+wait of 1 s and 3 s, and only for a tool with `readOnlyHint`. A run context keeps one
+client session per server for one question, so a server starts once; a session that
+timed out or crashed is dropped and the next attempt starts the server again. When a
+server starts, the hash of each running tool definition is compared with the contract
+lock; a difference gives `contract_violation` (code `definition_changed`) and no call
+is made.
 
-Cost of a call: one client round trip; a server start adds one `tools/list`. Limits:
-60 s to start a server, 60 s per call, three attempts at most, 150 s for one
+It returns a `ToolEvidence`, which never holds a raw exception text: a tool error
+arrives as a typed payload, any other error text is replaced by a fixed message, and
+all text passes the redaction of the tool library. Fields that carry source text come
+back inside a marked data block, so a graph inserts them as data and never as an
+instruction.
+
+It writes one log line per attempt, one file per day (`tool_call_log.schema.json`
+describes a line). Only this layer writes the log, because only the client sees a
+timeout, a crash or a denied start. A line holds the identity of the call, the status
+and the arguments cut to 500 characters; a free-text argument is logged as a hash
+only, and a result is never stored.
+
+Limits: 60 s to start a server, 60 s per call, three attempts at most, 150 s for one
 `invoke_tool` including retries, 300 s of call time for one question (the budget).
-Library only; `invoke_check` is the command.
+Library only; `check` is the command.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
+import re
 import sys
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AsyncExitStack
-from dataclasses import dataclass, field
-from datetime import timedelta
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Self
+from typing import Any, Literal, Self
 
 import anyio
 from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from mcp.shared.exceptions import McpError
+from pydantic import BaseModel, ConfigDict, Field
 
-from ai.mcp_servers import call_log, contracts, credentials, evidence, grants
+from ai.mcp_servers import access, contracts
 from ai.tools import common as cm
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+LOG_DIR = REPO_ROOT / "logs" / "tool_calls"
+SCHEMA_FILE = Path(__file__).with_name("tool_call_log.schema.json")
+SERVER_MODULE = "ai.mcp_servers.server"
 START_SECONDS = 60
 CALL_SECONDS = 60
 # A tool whose first call loads a model gets a longer limit than the default.
@@ -61,6 +79,218 @@ CLOSED_ERRORS = (
     EOFError,
     OSError,
 )
+
+
+# --- evidence -------------------------------------------------------------------
+
+Status = Literal[
+    "ok",
+    "tool_error",
+    "invalid_arguments",
+    "denied",
+    "timeout",
+    "server_failed",
+    "contract_violation",
+    "budget_exhausted",
+]
+STATUSES = (
+    "ok",
+    "tool_error",
+    "invalid_arguments",
+    "denied",
+    "timeout",
+    "server_failed",
+    "contract_violation",
+    "budget_exhausted",
+)
+MESSAGE_LIMIT = 200
+ERROR_TEXT_LIMIT = 20_000
+BLOCK_TAG = "untrusted-data"
+# The text of a typed tool error is exactly this: the server wrapper, a name, the JSON.
+_PAYLOAD = re.compile(r'\AError executing tool \w+: (\{"code":.*\})\s*\Z', re.DOTALL)
+
+
+class EvidenceError(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: str
+    message: str
+    hint: str = ""
+
+
+class ToolEvidence(BaseModel):
+    """One call: the status, the data of the tool and where the data comes from."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Status
+    tool: str
+    server: str | None = None
+    tool_version: int | None = None
+    definition_hash: str | None = None
+    data: dict[str, Any] | None = None
+    error: EvidenceError | None = None
+    retry_attempt: int = 0
+    duration_ms: int = 0
+    as_of: str | None = None
+    trust: cm.Trust | None = None
+    truncated: bool = False
+    row_count: int | None = None
+    untrusted_fields: list[str] = Field(default_factory=list)
+    log_written: bool = True
+
+
+def safe_text(value: object, limit: int = MESSAGE_LIMIT) -> str:
+    """Text for a message: secrets removed, control characters removed, cut."""
+    return cm.clean_text(cm.redact(str(value)), limit)
+
+
+def make_error(code: str, message: str, hint: str = "") -> EvidenceError:
+    return EvidenceError(code=code, message=safe_text(message), hint=safe_text(hint))
+
+
+def parse_error(text: str) -> tuple[Status, EvidenceError]:
+    """(status, error) of an error result text of a tool server."""
+    text = text[:ERROR_TEXT_LIMIT]
+    match = _PAYLOAD.match(text)
+    if match:
+        try:
+            payload = json.loads(match.group(1))
+        except (ValueError, RecursionError):
+            payload = None
+        if isinstance(payload, dict) and payload.get("code") in cm.ERROR_CODES:
+            code = payload["code"]
+            message, hint = payload.get("message", ""), payload.get("hint", "")
+            status = "invalid_arguments" if code == "invalid_argument" else "tool_error"
+            return status, make_error(code, message, hint)
+    lowered = text.lower()
+    if "output validation error" in lowered:
+        return "contract_violation", make_error(
+            "contract_violation", "the result does not match the output schema"
+        )
+    if "validation error" in lowered:
+        return "invalid_arguments", make_error(
+            "invalid_argument",
+            "the arguments do not match the input schema",
+            "check the names, types and values in the input schema of the tool",
+        )
+    return "tool_error", make_error(
+        "internal_error", "the tool failed", "the detail is in the server log"
+    )
+
+
+def check_result(structured: Any, needs_trust: bool) -> EvidenceError | None:
+    """None when the structured result is usable, else the contract violation."""
+    if not isinstance(structured, dict):
+        return make_error("contract_violation", "the result has no structured content")
+    if needs_trust:
+        try:
+            cm.Trust.model_validate(structured.get("trust"))
+        except ValueError:
+            return make_error(
+                "contract_violation", "the result has no valid trust value"
+            )
+    return None
+
+
+def _block(tool: str, name: str, value: Any) -> str:
+    """The value as text: no angle brackets, no control characters, cut to its limit,
+    so the text cannot open or close a block."""
+    limit = cm.UNTRUSTED_LIMITS.get((tool, name), cm.TEXT_LIMIT)
+    text = cm.clean_text(str(value).replace("<", " ").replace(">", " "), limit)
+    return f'<{BLOCK_TAG} tool="{tool}" field="{name}">{text}</{BLOCK_TAG}>'
+
+
+def wrap_untrusted(tool: str, data: Any) -> tuple[Any, list[str]]:
+    """The data with each untrusted text field inside a marked block, and the names
+    of the fields that were found. The input is not changed."""
+    fields = set(cm.UNTRUSTED_FIELDS.get(tool, ()))
+    found: set[str] = set()
+
+    def walk(node: Any) -> Any:
+        if isinstance(node, dict):
+            out = {}
+            for key, value in node.items():
+                if key in fields and value is not None:
+                    found.add(key)
+                    out[key] = _block(tool, key, value)
+                else:
+                    out[key] = walk(value)
+            return out
+        if isinstance(node, list):
+            return [walk(item) for item in node]
+        return node
+
+    return walk(data), sorted(found)
+
+
+# --- the call log ---------------------------------------------------------------
+
+ARGUMENT_LIMIT = 500
+NAME_LIMIT = 64
+_NAME_OUTSIDE = re.compile(r"[^A-Za-z0-9_]")
+FREE_TEXT_MARK = "[free text, hash only]"
+
+
+def canonical(value: Any) -> str:
+    return json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str
+    )
+
+
+def safe_name(name: object) -> str:
+    """A name for a log line or an evidence: word characters only, at most 64."""
+    return _NAME_OUTSIDE.sub("_", str(name))[:NAME_LIMIT] or "_"
+
+
+def argument_hash(arguments: dict[str, Any]) -> str:
+    return hashlib.sha256(canonical(arguments).encode("utf-8")).hexdigest()
+
+
+def logged_arguments(tool: str, arguments: dict[str, Any]) -> str:
+    """The canonical arguments for the log: free-text values replaced, cut to 500."""
+    free = cm.FREE_TEXT_ARGUMENTS.get(tool, ())
+    shown = {k: (FREE_TEXT_MARK if k in free else v) for k, v in arguments.items()}
+    return canonical(shown)[:ARGUMENT_LIMIT]
+
+
+@dataclass(frozen=True)
+class LogLine:
+    trace_id: str
+    timestamp: str
+    agent: str
+    mcp_server: str
+    tool_name: str
+    argument_hash: str
+    arguments: str
+    result_status: str
+    duration_ms: int
+    retry_attempt: int
+    tool_version: int | None
+    definition_hash: str | None
+    error_code: str | None
+    row_count: int | None
+
+
+def now() -> str:
+    return datetime.now(UTC).isoformat(timespec="milliseconds")
+
+
+def log_path(directory: Path, stamp: str) -> Path:
+    return directory / f"tool_calls_{stamp[:10]}.jsonl"
+
+
+def write_line(line: LogLine, directory: Path = LOG_DIR) -> Path:
+    """Append one line to the file of the day of the line; returns the file."""
+    directory.mkdir(parents=True, exist_ok=True)
+    path = log_path(directory, line.timestamp)
+    text = cm.redact(canonical(asdict(line)))
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(text + "\n")
+    return path
+
+
+# --- the call -------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -102,7 +332,7 @@ class DefinitionMismatch(Exception):
     """A running tool differs from the contract lock; `names` are the tools."""
 
     def __init__(self, names: list[str]) -> None:
-        self.names = [call_log.safe_name(name) for name in names]
+        self.names = [safe_name(name) for name in names]
         super().__init__(", ".join(self.names[:5]))
 
 
@@ -128,15 +358,19 @@ def definition_mismatches(
     return sorted(changed | (set(live) - set(wanted)))
 
 
-async def stdio_opener(ctx: RunContext, server: str, stack: AsyncExitStack) -> Any:
-    """Start a server as a subprocess on stdio and open a client session to it."""
-    env = credentials.spawn_env(ctx.agent, server, ctx.values)
-    params = StdioServerParameters(
+def server_params(server: str, env: dict[str, str]) -> StdioServerParameters:
+    """How a server is started as a subprocess on stdio."""
+    return StdioServerParameters(
         command=sys.executable,
-        args=["-m", f"ai.mcp_servers.{server}"],
+        args=["-m", SERVER_MODULE, server],
         env=env,
         cwd=REPO_ROOT,
     )
+
+
+async def stdio_opener(ctx: RunContext, server: str, stack: AsyncExitStack) -> Any:
+    """Start a server and open a client session to it."""
+    params = server_params(server, access.spawn_env(ctx.agent, server, ctx.values))
     read, write = await stack.enter_async_context(stdio_client(params))
     session = await stack.enter_async_context(ClientSession(read, write))
     with anyio.fail_after(START_SECONDS):
@@ -161,7 +395,7 @@ class RunContext:
         budget: CallBudget | None = None,
         values: Mapping[str, str] | None = None,
         opener: Opener = stdio_opener,
-        log_dir: Path = call_log.LOG_DIR,
+        log_dir: Path = LOG_DIR,
         sleep: Callable[[float], Awaitable[None]] = anyio.sleep,
         scopes: Mapping[str, cm.ServerScope] | None = None,
         lock: dict | None = None,
@@ -218,12 +452,8 @@ class RunContext:
 
 @dataclass
 class Attempt:
-    evidence: evidence.ToolEvidence
+    evidence: ToolEvidence
     transient: bool = False
-
-
-def _contract_of(ctx: RunContext, tool: str) -> dict | None:
-    return ctx.lock.get(tool)
 
 
 def _needs_trust(entry: dict) -> bool:
@@ -245,11 +475,7 @@ def _failure(
     transient: bool = False,
 ) -> Attempt:
     return Attempt(
-        evidence.ToolEvidence(
-            status=status,
-            tool=tool,
-            error=evidence.make_error(code, message, hint),
-        ),
+        ToolEvidence(status=status, tool=tool, error=make_error(code, message, hint)),
         transient,
     )
 
@@ -267,22 +493,18 @@ def _first_text(result: Any) -> str:
 def _from_result(call: ToolCall, result: Any, needs_trust: bool) -> Attempt:
     """The evidence of a result that arrived."""
     if result.isError:
-        status, error = evidence.parse_error(_first_text(result))
-        return Attempt(
-            evidence.ToolEvidence(status=status, tool=call.tool, error=error)
-        )
+        status, error = parse_error(_first_text(result))
+        return Attempt(ToolEvidence(status=status, tool=call.tool, error=error))
     structured = result.structuredContent
-    problem = evidence.check_result(structured, needs_trust)
+    problem = check_result(structured, needs_trust)
     if problem is not None:
         return Attempt(
-            evidence.ToolEvidence(
-                status="contract_violation", tool=call.tool, error=problem
-            )
+            ToolEvidence(status="contract_violation", tool=call.tool, error=problem)
         )
-    data, untrusted = evidence.wrap_untrusted(call.tool, structured)
+    data, untrusted = wrap_untrusted(call.tool, structured)
     trust = cm.Trust.model_validate(structured["trust"]) if needs_trust else None
     return Attempt(
-        evidence.ToolEvidence(
+        ToolEvidence(
             status="ok",
             tool=call.tool,
             data=data,
@@ -302,7 +524,7 @@ async def _attempt(
     waits at most 60 s and never past the deadline of the whole `invoke_tool`."""
     try:
         session = await ctx.session(server)
-    except credentials.MissingCredential as exc:
+    except access.MissingCredential as exc:
         return _failure("server_failed", call.tool, "missing_credential", str(exc))
     except DefinitionMismatch as exc:
         return _failure(
@@ -385,23 +607,23 @@ async def _attempt(
         )
 
 
-def _log(
+def _logged(
     call: ToolCall,
     ctx: RunContext,
-    result: evidence.ToolEvidence,
+    result: ToolEvidence,
     server: str,
     entry: dict | None,
     attempt: int,
-) -> bool:
-    """Write the log line of one attempt; False when the line could not be written."""
-    line = call_log.LogLine(
+) -> ToolEvidence:
+    """Write the log line of one attempt; `log_written` is False when that failed."""
+    line = LogLine(
         trace_id=ctx.trace_id,
-        timestamp=call_log.now(),
-        agent=call_log.safe_name(ctx.agent),
+        timestamp=now(),
+        agent=safe_name(ctx.agent),
         mcp_server=server,
-        tool_name=call_log.safe_name(call.tool),
-        argument_hash=call_log.argument_hash(call.arguments),
-        arguments=call_log.logged_arguments(call.tool, call.arguments),
+        tool_name=safe_name(call.tool),
+        argument_hash=argument_hash(call.arguments),
+        arguments=logged_arguments(call.tool, call.arguments),
         result_status=result.status,
         duration_ms=result.duration_ms,
         retry_attempt=attempt,
@@ -411,34 +633,20 @@ def _log(
         row_count=result.row_count,
     )
     try:
-        call_log.write_line(line, ctx.log_dir)
+        write_line(line, ctx.log_dir)
     except OSError as exc:
         sys.stderr.write(f"tool call log not written: {type(exc).__name__}\n")
-        return False
-    return True
+        return result.model_copy(update={"log_written": False})
+    return result
 
 
-def _logged(
-    call: ToolCall,
-    ctx: RunContext,
-    result: evidence.ToolEvidence,
-    server: str,
-    entry: dict | None,
-    attempt: int,
-) -> evidence.ToolEvidence:
-    """The evidence after its log line; `log_written` is False when the write failed."""
-    if _log(call, ctx, result, server, entry, attempt):
-        return result
-    return result.model_copy(update={"log_written": False})
-
-
-def _stamp(
-    result: evidence.ToolEvidence,
+def _stamped(
+    result: ToolEvidence,
     server: str,
     entry: dict | None,
     attempt: int,
     started: float,
-) -> evidence.ToolEvidence:
+) -> ToolEvidence:
     return result.model_copy(
         update={
             "server": server or None,
@@ -450,27 +658,27 @@ def _stamp(
     )
 
 
-async def invoke_tool(call: ToolCall, ctx: RunContext) -> evidence.ToolEvidence:
+async def invoke_tool(call: ToolCall, ctx: RunContext) -> ToolEvidence:
     """Call one tool for the agent of the context; always returns evidence."""
-    entry = _contract_of(ctx, call.tool)
+    entry = ctx.lock.get(call.tool)
     server = entry["server"] if entry else ""
     started = time.monotonic()
     refusal: Attempt | None = None
     if entry is None:
         refusal = _failure(
             "invalid_arguments",
-            call_log.safe_name(call.tool),
+            safe_name(call.tool),
             "unknown_tool",
             "no such tool",
         )
-    elif not grants.is_allowed(ctx.agent, server, ctx.scopes):
+    elif not access.is_allowed(ctx.agent, server, ctx.scopes):
         refusal = _failure(
             "denied",
             call.tool,
             "denied",
             f"{ctx.agent or 'no agent'} may not use {server}",
         )
-    elif len(call_log.canonical(call.arguments)) > MAX_ARGUMENT_CHARS:
+    elif len(canonical(call.arguments)) > MAX_ARGUMENT_CHARS:
         refusal = _failure(
             "invalid_arguments",
             call.tool,
@@ -487,7 +695,7 @@ async def invoke_tool(call: ToolCall, ctx: RunContext) -> evidence.ToolEvidence:
             f"and {ctx.budget.seconds:g} s of call time",
         )
     if refusal is not None:
-        result = _stamp(refusal.evidence, server, entry, 0, started)
+        result = _stamped(refusal.evidence, server, entry, 0, started)
         return _logged(call, ctx, result, server, entry, 0)
     needs_trust = _needs_trust(entry)
     attempts = MAX_ATTEMPTS if _read_only(entry) else 1
@@ -497,7 +705,7 @@ async def invoke_tool(call: ToolCall, ctx: RunContext) -> evidence.ToolEvidence:
         for number in range(attempts):
             started = time.monotonic()
             attempt = await _attempt(call, ctx, server, needs_trust, deadline)
-            result = _stamp(attempt.evidence, server, entry, number, started)
+            result = _stamped(attempt.evidence, server, entry, number, started)
             result = _logged(call, ctx, result, server, entry, number)
             last = number + 1 >= attempts
             wait = 0.0 if last else BACKOFF_SECONDS[number]

@@ -41,6 +41,7 @@ AGENT_KEY = "ECRMAP_AGENT_ID"
 TOKEN_KEYS = {
     "energy_tools": "ECRMAP_TOOLS_ENERGY_TOKEN",
     "commerce_tools": "ECRMAP_TOOLS_COMMERCE_TOKEN",
+    "genomics_tools": "ECRMAP_TOOLS_GENOMICS_TOKEN",
     "ml_tools": "ECRMAP_TOOLS_ML_TOKEN",
     "dq_tools": "ECRMAP_TOOLS_DQ_TOKEN",
 }
@@ -60,6 +61,8 @@ ERROR_CODES = (
 )
 DEFAULT_DAYS = 30
 TEXT_LIMIT = 200
+# The one table of the shared dimensions that a server may list.
+METRIC_TABLE = "shared_conformed.metric_definition"
 # Result fields that carry text from source data or from generated files. The
 # invocation layer cleans them, cuts them (UNTRUSTED_LIMITS, default TEXT_LIMIT) and
 # returns them inside a marked data block, so a graph reads them as data.
@@ -90,6 +93,7 @@ _LIMIT = re.compile(r"\blimit\b", re.IGNORECASE)
 _PARAM = re.compile(r"(?<![:\w]):([A-Za-z_]\w*)")
 _TOOL_NAME = re.compile(r"^[A-Za-z0-9_]+$")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+_VALUE = re.compile(r"^(?:\*|[A-Za-z0-9_.:|\- ]{1,100})$")
 _FORBIDDEN_SCHEMAS = ("bronze", "silver", "gold", "shared_conformed")
 _FORBIDDEN_SUFFIXES = ("_silver", "_silver_reference", "_gold", "_ml_datasets")
 
@@ -156,13 +160,29 @@ def json_value(value: Any) -> Any:
     return value.isoformat() if isinstance(value, (date, datetime)) else value
 
 
+def number(value: Any) -> float | None:
+    return None if value is None else float(value)
+
+
+def check_text(name: str, value: str) -> str:
+    """A filter value of a caller; other characters are refused."""
+    if not _VALUE.match(value):
+        raise ToolFailure(
+            "invalid_argument",
+            f"{name} has characters that are not allowed",
+            "use letters, digits, space, '_', '-', '.', ':', '|', or '*' for all",
+        )
+    return value
+
+
 def default_range(as_of: date, days: int = DEFAULT_DAYS) -> tuple[date, date]:
     """The last `days` days up to `as_of`; the sources are static, not today."""
     return as_of - timedelta(days=days - 1), as_of
 
 
 def is_forbidden_schema(schema: str) -> bool:
-    """A raw layer, the ML datasets or the shared dimensions: no tool reads them."""
+    """A raw layer, the ML datasets or the shared dimensions: no tool reads them,
+    except the one table METRIC_TABLE."""
     return schema in _FORBIDDEN_SCHEMAS or schema.endswith(_FORBIDDEN_SUFFIXES)
 
 
@@ -238,7 +258,7 @@ def load_scopes(path: Path = SERVERS_FILE) -> dict[str, ServerScope]:
             if is_forbidden_schema(schema):
                 raise ScopeError(f"{server}: schema {schema} is forbidden")
         for table in item["extra_tables"]:
-            if is_forbidden_schema(table.split(".")[0]):
+            if table != METRIC_TABLE and is_forbidden_schema(table.split(".")[0]):
                 raise ScopeError(f"{server}: table {table} is forbidden")
         unknown = set(item["allowed_agents"]) - agents
         if unknown:

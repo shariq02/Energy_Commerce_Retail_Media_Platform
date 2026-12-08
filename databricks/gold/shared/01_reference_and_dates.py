@@ -15,7 +15,7 @@
 # MAGIC **Purpose:** the `shared_conformed` tables: the carrier map and carriers,
 # MAGIC the reference code list, the date dimension (widened to the oldest Gold date),
 # MAGIC the places, the weather series coverage and `metric_definition` (one row per
-# MAGIC energy and commerce metric, read from `analytics_rules.yml`).
+# MAGIC metric of an ecosystem, read from `analytics_rules.yml`).
 
 # COMMAND ----------
 
