@@ -69,6 +69,7 @@ extend-ignore = ["E402", "BLE001"]
 # fully lint-clean.
 "databricks/eda/*_eda.py" = ["F821"]
 "databricks/knowledge.py" = ["F821"]
+"databricks/inference.py" = ["F821"]
 # Silver source notebooks pull `%run ../../_silver_common` (a Databricks
 # runtime magic). databricks/silver/_silver_common.py is NOT exempted.
 "databricks/silver/[0-9]*_*.py" = ["F821"]

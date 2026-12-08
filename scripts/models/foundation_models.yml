@@ -131,3 +131,15 @@ models:
   include:
   - src/*
   - pyproject.toml
+- key: smollm3_3b
+  repo_id: HuggingFaceTB/SmolLM3-3B
+  ref: main
+  licence: hub
+  licence_restriction: read the model card
+  pretraining_data: public web, code and math data named on the model card
+  include:
+  - '*.json'
+  - '*.safetensors'
+  - '*.jinja'
+  fetch: databricks
+  revision: a07cc9a04f16550a088caea529712d1d335b0ac1

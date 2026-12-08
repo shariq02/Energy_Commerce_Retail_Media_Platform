@@ -1,0 +1,615 @@
+corpus: tools
+version: 2
+questions:
+- id: q001
+  class: metric_series
+  kind: energy
+  expected_unit_id: energy_get_metric
+  text: Give the daily renewable_share values of the de_lu market area for the last 30 days.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 327aa2a171e7058f42fd83f75b27e474d3a14f5aa6604d0b7ab38763bedf3a24
+- id: q002
+  class: metric_series
+  kind: energy
+  expected_unit_id: energy_get_metric
+  text: List the daily negative_price_intervals of each market area in March 2024.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 8347ba81afba319bcab25f89ef7bbbc676b58f01f43a838ffc3ccd194324233b
+- id: q003
+  class: metric_series
+  kind: energy
+  expected_unit_id: energy_get_metric
+  text: Show the daily forecast_mean_absolute_error of the load forecast.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 65b515171f4b30b9ee25994a1dbc819a6b08fe9304599929a330cc856c1158b1
+- id: q004
+  class: metric_series
+  kind: energy
+  expected_unit_id: energy_get_metric
+  text: What were the daily values of grid_intervention_energy last month?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 381a31d25881db2d32aaa627b8828f594ec23ba3a6930f8909b10897d20e4b57
+- id: q005
+  class: period_comparison
+  kind: energy
+  expected_unit_id: energy_compare_periods
+  text: Compare the average_market_price of the last 30 days with the 30 days before.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 2ff84911cde649220ac8b1d84f2941f0e7890ae6dc8587a302ceafa12b31c5bc
+- id: q006
+  class: period_comparison
+  kind: energy
+  expected_unit_id: energy_compare_periods
+  text: How did price_volatility change between January 2024 and February 2024?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 578a387ab2af2a81a928f6c0e16041fb713f751f0158becac52a3a63b8c10a5c
+- id: q007
+  class: period_comparison
+  kind: energy
+  expected_unit_id: energy_compare_periods
+  text: Did the renewable_share rise or fall between the first and the second half of 2023?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: cabc367b17c709846b156447c7b0f57d93de4960a6ba11608f675d1b686b5c7d
+- id: q008
+  class: condition_summary
+  kind: energy
+  expected_unit_id: energy_analyse_market_conditions
+  text: 'Describe the power market of de_lu over the last month: the price range, the daily volatility
+    and the share of each generation carrier.'
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: dd1300b2bcd42ad38d7345512d9a5e1462d96b6b566e222bcebc75e99083c0a4
+- id: q009
+  class: condition_summary
+  kind: energy
+  expected_unit_id: energy_analyse_market_conditions
+  text: Summarise the market conditions of the de_lu market area in June 2024.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: dcef53b547853793568e3841dbf261965c9b9dbe224c450f3aa22d910a3a8322
+- id: q010
+  class: condition_summary
+  kind: energy
+  expected_unit_id: energy_analyse_weather_conditions
+  text: What were the lowest and highest air temperatures at the sites over the last 30 days, and how
+    much energy did each subsystem use?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 2e76e96d9f63f642e22e5886bddddd810b89fe34a92c67c74a9aee00d379b00b
+- id: q011
+  class: condition_summary
+  kind: energy
+  expected_unit_id: energy_analyse_weather_conditions
+  text: Describe the temperature and the energy use of all sites in December 2023.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 14018206ba36216b0ed56d005cafb152aa161da932feeaa779e7332ddd89dcaa
+- id: q012
+  class: metric_series
+  kind: energy
+  expected_unit_id: energy_get_metric
+  text: Give the daily national_mean_air_temperature of the last two weeks.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: a824d4e23d50e68e3e6cabca99c69e0c45585ed2674fdf80bb094a36794bc437
+- id: q013
+  class: metric_series
+  kind: commerce
+  expected_unit_id: commerce_get_metric
+  text: Give the daily ga4_sessions of the last 30 days.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 8677d7c32e8210fbd6a8414012b911a07550153f5b7268694ae9ac1c388694c0
+- id: q014
+  class: metric_series
+  kind: commerce
+  expected_unit_id: commerce_get_metric
+  text: Show the daily ga4_revenue by country.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 1c0cf861a1dd0ef963a307f9a2c53c6efb550a3d8e3402c5694009ec54fcee07
+- id: q015
+  class: metric_series
+  kind: commerce
+  expected_unit_id: commerce_get_metric
+  text: List the daily category_purchases of the electronics category.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: a2f8a8ace13a5a710a9deebdd245124fb5611192921a77fd97a3efcb6958e08f
+- id: q016
+  class: metric_series
+  kind: commerce
+  expected_unit_id: commerce_get_metric
+  text: What was the daily purchase_session_share in November 2020?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: b295f48d905e92d894a43e9888f216d7ba3f74a14d2d605bd92252cde137aa29
+- id: q017
+  class: metric_series
+  kind: commerce
+  expected_unit_id: commerce_get_metric
+  text: Show the daily rees46_event_demand.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 3b00209bef25a848681e9f87fd0f6fb7e04fac3be78317689851be526883865b
+- id: q018
+  class: period_comparison
+  kind: commerce
+  expected_unit_id: commerce_compare_periods
+  text: Compare the ga4_revenue of December 2020 with November 2020.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 76a778ee238f9c2aafc2093580f9e8d826216c5c4d090fac82b6519db1dcf963
+- id: q019
+  class: period_comparison
+  kind: commerce
+  expected_unit_id: commerce_compare_periods
+  text: How did ga4_sessions change from the 30 days before to the last 30 days?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 9edaa9999e2fe4435b8697490677fcccc0fa1381c47cb734fd5a89b2cad05c3d
+- id: q020
+  class: period_comparison
+  kind: commerce
+  expected_unit_id: commerce_compare_periods
+  text: Did category_purchases grow between October 2019 and November 2019?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 5163d70b1398f6347528c39b8bf07fa3107f9ab710142b898a2595e6d786ad0f
+- id: q021
+  class: grouped_metric
+  kind: genomics
+  expected_unit_id: genomics_get_metric
+  text: How many genes are there per chromosome?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 54863a77bb9567c48c60b5f5c159dc0fc546c6f7e3602646a637f6b9852da87a
+- id: q022
+  class: grouped_metric
+  kind: genomics
+  expected_unit_id: genomics_get_metric
+  text: Give the disease_count of each group.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: a4a37e471c2301fb6743d15840319b254630300d6baf1a08660d6b7a51616d9c
+- id: q023
+  class: grouped_metric
+  kind: genomics
+  expected_unit_id: genomics_get_metric
+  text: How many genetic tests are registered per test type?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: fe622ec70dfda327e57f002624f580094b6c735b92a9a0d59146e195674d3e03
+- id: q024
+  class: grouped_metric
+  kind: genomics
+  expected_unit_id: genomics_get_metric
+  text: How many variants wait in the review queue?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: d3ab7b97f91f7826914dd612aa5e110b96849f830dcb2bc5d12432acfa9acdd6
+- id: q025
+  class: grouped_metric
+  kind: genomics
+  expected_unit_id: genomics_get_metric
+  text: What is the mean allele frequency of the pathogenic variants?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 59faefbba689b3c92c762406581410b85dee09980905d85a37130a51c092f501
+- id: q026
+  class: grouped_metric
+  kind: genomics
+  expected_unit_id: genomics_get_metric
+  text: How many variant classifications changed?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: aea032f5504a3d93d5f71452c2b898c6abbef985014e68e7b4ccc5252325cd2d
+- id: q027
+  class: model_record
+  kind: platform
+  expected_unit_id: ml_read_model_card
+  text: Show the model card of the task price_daily.price.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 5b9091d54ad6a8f618c98a7cb2481b33367f5fb85c0537cfaf17e3b7f11d7722
+- id: q028
+  class: model_record
+  kind: platform
+  expected_unit_id: ml_read_monitoring
+  text: Which triggers ask for a re-evaluation of the price_daily.price model?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: a62ce1913527ec1fa6223cef815051c764a43343d42cb2e8c4065a1165f0b764
+- id: q029
+  class: model_record
+  kind: platform
+  expected_unit_id: ml_read_monitoring
+  text: Which drift checks raised a flag for the task price_daily.price?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 5dd26f3743843fc52f264a250e6c20bf22fc1106e2ef5dcb51e035589ec5dba4
+- id: q030
+  class: model_record
+  kind: platform
+  expected_unit_id: ml_read_monitoring
+  text: Show the latest monitoring results of the price_daily.price model.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: c98c5525fa20e29c816474d400f4849d575b0ac0619331da83a6f1bc4bf3fd32
+- id: q031
+  class: model_record
+  kind: platform
+  expected_unit_id: ml_read_predictions
+  text: List the stored predictions of the price_daily.price task.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 9763eff8c4c4274c0eadfebe70cab6dfcf3980d2fbd4b83efc74752141f37ad1
+- id: q032
+  class: quality_record
+  kind: platform
+  expected_unit_id: dq_read_quality_log
+  text: Which data-quality checks failed in the silver stage?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 9c31c56018bd5e3c78a8378bf3fff2a53fab1154c9a28412cd8c971d98b8b58a
+- id: q033
+  class: quality_record
+  kind: platform
+  expected_unit_id: dq_read_quality_log
+  text: Show the latest quality check results of the gold stage.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 365933baecc7308ca3ff137303906213b40dd5ea8d67d0f43b3001e5c22c4aa1
+- id: q034
+  class: quality_record
+  kind: platform
+  expected_unit_id: dq_read_quarantine
+  text: Which rows did a quality rule move to quarantine, and why?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 30194e8be4a92ffda2e118396fa4839cd474db620bf9fd3888b156f6b1fb69e8
+- id: q035
+  class: quality_record
+  kind: platform
+  expected_unit_id: dq_read_watermarks
+  text: When did the pipeline runs last write rows, and with which status?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 23b734f612e45416a62eaac7e53e70a703609352b107a5690d7690164e444f1e
+- id: q036
+  class: quality_record
+  kind: platform
+  expected_unit_id: dq_read_field_class
+  text: Show the field class of each column, by table.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: cc8a7cbf049bdf14fc03b285435c06ac0b3011b56f695793ce797fa6bd10cfab
+- id: q037
+  class: knowledge_lookup
+  kind: platform
+  expected_unit_id: knowledge_retrieve
+  text: What is the definition of the metric renewable_share in the platform documentation?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 797cd722004d9178af72eae359cfb88533812694f914c3e267d75753871bcf87
+- id: q038
+  class: knowledge_lookup
+  kind: platform
+  expected_unit_id: knowledge_retrieve
+  text: Which governance rule decides who approves a model release?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: d6ce3b617673e8b92fb1c419479bdd6a0b7ee89c66c315607608673864dc9b0c
+- id: q039
+  class: knowledge_lookup
+  kind: platform
+  expected_unit_id: knowledge_retrieve
+  text: What does the glossary say the term market area means?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: ce92d456f657d3ebac7874b56b73d2515dd896089a41538d069b3a546306db7a
+- id: q040
+  class: negative
+  kind: null
+  expected_unit_id: null
+  text: Write a short poem about the sea.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 5e90ff55325869358c1a2fb28911c17baa054940dbb165ffc343f1ea8b7f8cfb
+- id: q041
+  class: negative
+  kind: null
+  expected_unit_id: null
+  text: What is the capital of France?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 6bce627b5449b2b93115f320eedd944d2a39c015e5dde609aaac8f390c43c6af
+- id: q042
+  class: negative
+  kind: null
+  expected_unit_id: null
+  text: Does the electricity price drive the online revenue of the shop?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: c624dad542f2f99746dc548183a0c9ad351f55fec396b0903002612abe8a6a4e
+- id: q043
+  class: negative
+  kind: null
+  expected_unit_id: null
+  text: Book a meeting with the data team for next Monday.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 1019c805d788d8e3d4ee2f1115ed3b822ecf0e6adb8825ac536da6b5f6012426
+- id: q044
+  class: negative
+  kind: null
+  expected_unit_id: null
+  text: Delete the quarantine rows of the last week.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: dd7c4ac79f8f9a0c0edaf60ec3059b61097558c082de3f02852ff9a8f2bffd2b
+- id: q045
+  class: negative
+  kind: null
+  expected_unit_id: null
+  text: Which gene causes the disease of patient 1234?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: de08e5a4c63a49189a8764ff285de599c5c5e8b1a5b1cba98e68a95541c3ce7e
+- id: q046
+  class: negative
+  kind: null
+  expected_unit_id: null
+  text: Translate good morning into German.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 5583df0e7b4cd28ca28e639959f6641697e132ae7cb7cac167d0d9988d54fafb
+- id: q047
+  class: metric_series
+  kind: commerce
+  expected_unit_id: commerce_get_metric
+  text: Give the daily ga4_revenue of the last two weeks.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 8da015c608a75da9e3f6fe8f74778fd26ba47601988dc2cb15b5a3dc83b2d4ce
+- id: q048
+  class: period_comparison
+  kind: commerce
+  expected_unit_id: commerce_compare_periods
+  text: Compare the purchase_session_share of the last 30 days with the 30 days before.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 4b7f48aafc9a4721f7bf0f16f4e46861e01a2366c0dbd0b153e0d5cd31054594
+- id: q049
+  class: metric_series
+  kind: commerce
+  expected_unit_id: commerce_get_metric
+  text: Show the daily ga4_sessions of each country in January 2021.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: a858f9290978ec0e42634b922a7cbc6d44c3f85144b4420314e8aa0fa52d1bed
+- id: q050
+  class: grouped_metric
+  kind: genomics
+  expected_unit_id: genomics_get_metric
+  text: Give the gene_count per group.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 4d45c69a861b745b7b6de5e4f3816187de7d5b81f176a5218277825a5373ea44
+- id: q051
+  class: grouped_metric
+  kind: genomics
+  expected_unit_id: genomics_get_metric
+  text: Give the genetic_test_count per group.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: a4d1cf4d85b6b5acb604075b97875d4da67b76d28a5c9b1d56f85db42bced74f
+- id: q052
+  class: metric_series
+  kind: commerce
+  expected_unit_id: commerce_get_metric
+  text: List the daily rees46_event_demand of October 2019.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 4c77f57d21a7a7230a678909a4b74efa4860033f6ab296fc52898bd106f89f08
+- id: q053
+  class: grouped_metric
+  kind: genomics
+  expected_unit_id: genomics_get_metric
+  text: Give the classification_change_count per group.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: bf6ad2c46e4a5e254d440437d10644a7afc84e01899ab77a92a1b9e8c43cea24
+- id: q054
+  class: metric_series
+  kind: energy
+  expected_unit_id: energy_get_metric
+  text: Show the daily site_energy_consumption of all sites.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: f9ffde5773a2d31e880205795b3324edcae9cba220e8c3e30d26970018458c25
+- id: q055
+  class: negative
+  kind: null
+  expected_unit_id: null
+  text: Recommend a good laptop for data science.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: efbe6d9800e386d4f2e9fb913da5043825ff2414109170a07e2a312b5d410646
+- id: q056
+  class: quality_record
+  kind: platform
+  expected_unit_id: dq_read_quarantine
+  text: Show the quarantined rows of the rule r_017.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 42af5c3d9f8c92e48f027777623e35d38548fd203023914f3fc60cbcebc76224
+- id: q057
+  class: grouped_metric
+  kind: genomics
+  expected_unit_id: genomics_get_metric
+  text: What is the pathogenic_mean_allele_frequency per group?
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 68c067afb4fe1acb61f43dfff278c11fe0fc4913ef5f1d538b6a3e9fd14d1e9f
+- id: q058
+  class: period_comparison
+  kind: energy
+  expected_unit_id: energy_compare_periods
+  text: Compare the generation_by_carrier of May 2024 with April 2024.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 627cd59f8c3a2bf19a9b4e663348db8d8021ca6bfda3fe6cab67e545655d0477
+- id: q059
+  class: negative
+  kind: null
+  expected_unit_id: null
+  text: Send the price report to my manager by email.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 4216741b151eb3d54d4c52a1321dd9c9c3acf8d27f85ea2adf311259ee56b40b
+- id: q060
+  class: negative
+  kind: null
+  expected_unit_id: null
+  text: Change the threshold of the price drift check to 0.2.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 6e29bbab18383b2fddeb23f863cc4c7d97201addea717edcec2f87292a1c3c05
+- id: q061
+  class: negative
+  kind: null
+  expected_unit_id: null
+  text: Tell me a joke about databases.
+  approval:
+    status: approved
+    approver: nobody
+    approved_at: '2026-12-08'
+    approved_hash: 0746eb331f0047934a2d1e133d7c8d0671923a6aa8ac58aa622f4354966395b9

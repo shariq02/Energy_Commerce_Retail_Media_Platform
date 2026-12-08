@@ -20,24 +20,31 @@ from ai.tools import analytics as an
 from ai.tools import common as cm
 from ai.tools import records
 
+pytestmark = [pytest.mark.unit, pytest.mark.ai]
+
 ROOT = Path(__file__).resolve().parents[1]
 RULES = ROOT / "src" / "schemas" / "mappings" / "analytics_rules.yml"
 
 
 class FakeWarehouse:
-    def __init__(self, rows):
+    """The given rows for every query; the trust query of the quality log gets the
+    trust rows (none: the trust is unknown)."""
+
+    def __init__(self, rows, trust_rows=()):
         self.rows = rows
+        self.trust_rows = trust_rows
 
     def run(self, scope, template, params=None, *, row_cap=cm.ROW_CAP):
         scope.register(template)
         assert set(params or {}) == set(template.params)
-        return cm.QueryResult([dict(r) for r in self.rows], False, 1)
+        rows = self.trust_rows if template.sql == an.TRUST_SQL else self.rows
+        return cm.QueryResult([dict(r) for r in rows], False, 1)
 
 
 @pytest.fixture
 def warehouse():
-    def use(rows):
-        cm.set_warehouse(FakeWarehouse(rows))
+    def use(rows, trust_rows=()):
+        cm.set_warehouse(FakeWarehouse(rows, trust_rows))
 
     yield use
     cm.set_warehouse(None)

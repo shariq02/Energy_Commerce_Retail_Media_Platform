@@ -398,11 +398,18 @@ def definitions(values: dict[str, str]) -> list[str]:
     problems: list[str] = []
     for ecosystem, domain in an.DOMAINS.items():
         key = cm.TOKEN_KEYS[f"{ecosystem}_tools"]
+        warehouse = None
         try:
-            cm.set_warehouse(cm.warehouse_from_env(values, key))
+            warehouse = cm.warehouse_from_env(values, key)
+            cm.set_warehouse(warehouse)
             problems += [f"{ecosystem} {p}" for p in domain.verify_bindings()]
         except Exception as exc:
             problems.append(f"{ecosystem}: the check failed ({type(exc).__name__})")
+        finally:
+            # an open connection fails when Python shuts down
+            cm.set_warehouse(None)
+            if warehouse is not None:
+                warehouse.close()
     return problems
 
 

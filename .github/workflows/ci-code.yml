@@ -107,6 +107,9 @@ jobs:
               ),
           ]
           DOC_REF_ALLOW = {"1d", "2d", "3d", "4d", "13a", "13b", "13c", "13d"}
+          # Tokens allowed in one file only (same map as lint.py).
+          #   ai/inference.yml: model sizes in hosted endpoint names
+          DOC_REF_ALLOW_BY_FILE = {Path("ai/inference.yml"): {"8b", "12b", "20b"}}
           # This workflow file's own pattern definitions below contain the
           # literal substrings they match (DATA_MODEL, P1) -- exclude it from
           # its own scan, same as lint.py excludes itself.
@@ -127,6 +130,7 @@ jobs:
               if path.relative_to(REPO_ROOT) == SELF_PATH:
                   continue
               rel = path.relative_to(REPO_ROOT)
+              allowed = DOC_REF_ALLOW | DOC_REF_ALLOW_BY_FILE.get(rel, set())
               try:
                   lines = path.read_text(encoding="utf-8").splitlines()
               except UnicodeDecodeError:
@@ -134,7 +138,7 @@ jobs:
               for lineno, line in enumerate(lines, start=1):
                   for pattern, label in DOC_REF_PATTERNS:
                       for match in pattern.finditer(line):
-                          if match.group(0).lower() in DOC_REF_ALLOW:
+                          if match.group(0).lower() in allowed:
                               continue
                           hits.append(f"  {rel}:{lineno}: {label} -> {match.group(0)!r}")
 

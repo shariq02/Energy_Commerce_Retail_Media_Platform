@@ -1,0 +1,110 @@
+# Language models: backends, roles, fallback order, router and limits.
+# ECRMAP -- Ecosystem-Centric Real-World Multi-Domain Analytics Platform
+# Author: Sharique Mohammad
+# Date: December 2026
+#
+# Purpose: the single source for every language model call of ai/inference.py. A
+# hosted backend is a Databricks serving endpoint (the free hosted models); a local
+# backend is a server that the inference notebook installs and starts on the CPU of
+# the cluster (vLLM, SGLang) with an open-weight model of foundation_models.yml. A
+# role names one model; `call` tries the roles of `fallback_order` from the asked
+# role on. The router picks a role by its rule until `learned_after` checked examples
+# exist. The inference notebook evaluates every candidate and reports its choice of
+# the main and the fallback model; the roles below change only by hand.
+
+backends:
+  hosted:
+    kind: databricks_serving
+  vllm:
+    kind: openai_server
+    port: 8000
+    # the pip arguments of the server, installed into its own environment
+    pip: [vllm]
+    env:
+      VLLM_TARGET_DEVICE: cpu
+      VLLM_CPU_KVCACHE_SPACE: "4"
+    serve:
+      - -m
+      - vllm.entrypoints.openai.api_server
+      - --model
+      - "{model}"
+      - --served-model-name
+      - "{name}"
+      - --port
+      - "{port}"
+      - --dtype
+      - bfloat16
+      - --max-model-len
+      - "8192"
+      - --enable-auto-tool-choice
+      - --tool-call-parser
+      - hermes
+  sglang:
+    kind: openai_server
+    port: 30000
+    pip: ["sglang[all_cpu]"]
+    env:
+      SGLANG_USE_CPU_ENGINE: "1"
+    serve:
+      - -m
+      - sglang.launch_server
+      - --model-path
+      - "{model}"
+      - --served-model-name
+      - "{name}"
+      - --port
+      - "{port}"
+      - --device
+      - cpu
+      - --context-length
+      - "8192"
+      - --tool-call-parser
+      - qwen25
+
+roles:
+  main: {backend: hosted, name: databricks-qwen35-122b-a10b}
+  fallback: {backend: hosted, name: databricks-gpt-oss-120b}
+  tests: {backend: hosted, name: databricks-gpt-oss-20b}
+
+fallback_order: [main, fallback]
+
+# the hosted endpoints the notebook checks and evaluates
+candidates:
+  - databricks-qwen35-122b-a10b
+  - databricks-gpt-oss-120b
+  - databricks-gpt-oss-20b
+  - databricks-qwen3-next-80b-a3b-instruct
+  - databricks-llama-4-maverick
+  - databricks-meta-llama-3-3-70b-instruct
+  - databricks-meta-llama-3-1-8b-instruct
+  - databricks-gemma-3-12b
+
+# the open-weight model of the local backends (a key of foundation_models.yml)
+local_model: smollm3_3b
+
+router:
+  default: main
+  rules:
+    tool_choice: main
+    answer: main
+    test: tests
+  learned_after: 200
+
+limits:
+  max_tokens: 1024
+  temperature: 0.0
+  connect_seconds: 10
+  read_seconds: 120
+  attempts: 2
+  backoff_seconds: 3
+  # the evaluation of one hosted model stops after this time
+  evaluation_seconds: 900
+  # a local backend: install, start, and its evaluation (holdout questions only)
+  install_seconds: 1800
+  start_seconds: 900
+  local_evaluation_seconds: 1800
+
+tool_prompt: >-
+  You answer questions about the data of an analytics platform. When a tool
+  answers the question, call that one tool with the arguments it needs. When no
+  tool answers it, say so in text and call no tool.

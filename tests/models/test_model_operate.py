@@ -723,3 +723,60 @@ def test_a_model_without_a_revision_gets_the_latest_of_its_ref():
 
 def test_a_file_is_sent_to_the_folder_of_its_model_and_revision():
     assert up.remote_dir("chronos2", "abc").endswith("/foundation_models/chronos2/abc")
+
+
+FETCHED_MODEL = {
+    "key": "m",
+    "repo_id": "o/m",
+    "ref": "main",
+    "licence": "mit",
+    "include": ["*.json", "*.safetensors"],
+    "fetch": "databricks",
+    "revision": "r1",
+}
+
+
+def test_a_model_is_fetched_into_the_volume_folder_and_recorded(tmp_path, monkeypatch):
+    tree = [
+        {"type": "file", "path": "config.json", "size": 2},
+        {"type": "file", "path": "model.safetensors", "size": 3},
+    ]
+    monkeypatch.setattr(up, "list_tree", lambda *args, **kwargs: tree)
+
+    def fake_download(session, repo, revision, file, folder, source="hub"):
+        target = folder / file["path"]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"x" * file["size"])
+        return target
+
+    monkeypatch.setattr(up, "download", fake_download)
+    folder = up.fetch_into_volume(FETCHED_MODEL, root=tmp_path, session=object())
+    assert folder == str(tmp_path / "m" / "r1")
+    entry = json.loads((tmp_path / up.MANIFEST_NAME).read_text())["models"]["m"]
+    assert entry["revision"] == "r1"
+    assert sorted(entry["files"]) == ["config.json", "model.safetensors"]
+
+
+def test_an_unpinned_model_is_not_fetched(tmp_path):
+    with pytest.raises(ValueError, match="no pinned revision"):
+        up.fetch_into_volume({**FETCHED_MODEL, "revision": None}, root=tmp_path)
+
+
+def test_the_fetch_place_must_be_laptop_or_databricks(tmp_path):
+    path = tmp_path / "models.yml"
+    path.write_text(
+        "models:\n- {key: a, repo_id: o/a, ref: main, licence: mit, "
+        "include: ['*.json'], fetch: cloud}\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="fetch must be"):
+        up.load_config(path)
+
+
+def test_the_upload_command_leaves_a_databricks_fetched_model_to_the_notebook(capsys):
+    assert up.model_config("smollm3_3b")["fetch"] == up.FETCH_DATABRICKS
+    code = up.main(
+        ["--dry-run", "--model", "smollm3_3b"], session=object(), api=object()
+    )
+    assert code == 0
+    assert "Fetched by the Databricks notebook: smollm3_3b" in capsys.readouterr().out

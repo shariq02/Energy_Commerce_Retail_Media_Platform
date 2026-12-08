@@ -445,6 +445,34 @@ def test_a_model_upload_sends_the_files_and_their_hashes(tmp_path):
     assert api.sent == [ix.MODEL_FILE, ix.TOKENIZER_FILE, ix.HASHES_FILE]
 
 
+class Response:
+    status_code = 200
+
+    def raise_for_status(self):
+        pass
+
+
+class UploadSession:
+    def __init__(self):
+        self.headers = {}
+        self.sent = []
+
+    def put(self, url, params=None, data=None, timeout=None):
+        self.sent.append((len(data), data.read() if hasattr(data, "read") else data))
+        return Response()
+
+
+def test_a_file_upload_sends_its_length_and_prints_its_progress(tmp_path, capsys):
+    path = tmp_path / "model.safetensors"
+    path.write_bytes(b"weights")
+    session = UploadSession()
+    api = tr.FilesApi({"host": "h", "token": "t"}, session=session)
+    with path.open("rb") as handle:
+        api.upload("/Volumes/a/model.safetensors", handle)
+    assert session.sent == [(7, b"weights")]
+    assert "[model.safetensors]" in capsys.readouterr().out
+
+
 class Row(dict):
     def asDict(self):
         return dict(self)

@@ -147,10 +147,19 @@ class QuestionSet:
         return self._hash(self.approved())
 
 
-def load_questions(path: Path, unit_ids: set[str] | None = None) -> QuestionSet:
+def load_questions(
+    path: Path,
+    unit_ids: set[str] | None = None,
+    *,
+    classes: tuple[str, ...] = CLASSES,
+    kinds=None,
+) -> QuestionSet:
+    """The question set of a file. `classes` and `kinds` default to the ones of the
+    knowledge corpus; another question file (tool choice) passes its own."""
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     cohort = data.get("holdout_cohort")
-    kinds = kc.KIND_DIRS if data["corpus"] == kc.CURATED_ID else (kc.ARTICLE_KIND,)
+    if kinds is None:
+        kinds = kc.KIND_DIRS if data["corpus"] == kc.CURATED_ID else (kc.ARTICLE_KIND,)
     questions, seen = [], set()
     for row in data.get("questions", []):
         question = Question(
@@ -172,7 +181,7 @@ def load_questions(path: Path, unit_ids: set[str] | None = None) -> QuestionSet:
         if question.cls == NEGATIVE:
             if question.kind or question.expected_unit_id:
                 raise ValueError(f"{where}: a negative question names no unit or kind")
-        elif question.cls not in CLASSES:
+        elif question.cls not in classes:
             raise ValueError(f"{where}: unknown class {question.cls!r}")
         elif question.kind not in kinds or not question.expected_unit_id:
             raise ValueError(f"{where}: a positive question needs a kind and a unit")
@@ -661,15 +670,13 @@ NEGATIVE_RATE = 4 / 5
 MAX_EXTRA_MISSES = 1
 
 
-def misses(run: dict) -> set[str]:
+def misses(run: dict, mode: str = HYBRID_GRAPH) -> set[str]:
     """Positive questions whose unit is not in the top 5 of the served list."""
     return {
         o["question_id"]
         for o in run["outcomes"]
         if o["expected_unit_id"]
-        and not (
-            o["ranks"][HYBRID_GRAPH] is not None and o["ranks"][HYBRID_GRAPH] <= TOP
-        )
+        and not (o["ranks"][mode] is not None and o["ranks"][mode] <= TOP)
     }
 
 
@@ -679,15 +686,16 @@ def decide(
     integrity_problems: list[str],
     base_run: dict | None = None,
     baseline_runs: tuple = (),
+    mode: str = HYBRID_GRAPH,
 ) -> list[dict]:
-    """The checks of the gate, judged on the holdout run for hybrid with graph. A
-    check with `passed` None does not apply."""
+    """The checks of the gate, judged on the holdout run for one type (hybrid with
+    graph unless `mode` names another). A check with `passed` None does not apply."""
     checks = []
 
     def add(name: str, passed: bool | None, detail: str) -> None:
         checks.append({"check": name, "passed": passed, "detail": detail})
 
-    total = run["metrics"]["all"][HYBRID_GRAPH]
+    total = run["metrics"]["all"][mode]
     # Rounded first, so 0.92 x 25 is 23.
     need = math.ceil(round(POSITIVE_RATE * total["positive"], 9))
     add(
@@ -706,7 +714,7 @@ def decide(
         if before is None:
             add(name, None, f"not applicable: {why}")
             return
-        extra = sorted(misses(current) - before)
+        extra = sorted(misses(current, mode) - before)
         add(
             name,
             len(extra) <= MAX_EXTRA_MISSES,
@@ -721,14 +729,18 @@ def decide(
     added(
         "additional misses against the previous build",
         run,
-        misses(previous_run) if same else None,
+        misses(previous_run, mode) if same else None,
         "first designation or a changed question set",
     )
     if base_run is not None:
         added(
             "old questions: additional misses against the designated build",
             base_run,
-            set().union(*(misses(r) for r in baseline_runs)) if baseline_runs else None,
+            (
+                set().union(*(misses(r, mode) for r in baseline_runs))
+                if baseline_runs
+                else None
+            ),
             "no designated build to compare with",
         )
     add(
