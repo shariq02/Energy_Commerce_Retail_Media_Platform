@@ -322,8 +322,32 @@ def test_a_stopped_server_is_not_ready():
 
 
 def test_the_serve_arguments_name_the_model_and_the_port():
-    arguments = inf.serve_arguments(CONFIG["backends"]["sglang"], "/m", "small")
-    assert "/m" in arguments and "small" in arguments and "30000" in arguments
+    arguments = inf.serve_arguments(CONFIG["backends"]["vllm"], "/m", "small")
+    assert "/m" in arguments and "small" in arguments and "8000" in arguments
+
+
+def test_the_backend_is_installed_by_the_pip_of_the_notebook(tmp_path):
+    calls = []
+    python = inf.install_backend(
+        "vllm",
+        CONFIG["backends"]["vllm"],
+        tmp_path,
+        5,
+        run=lambda arguments, **_: calls.append(arguments),
+    )
+    assert calls[0][1:4] == ["-m", "venv", "--without-pip"]
+    assert calls[1][1:5] == ["-m", "pip", "--python", str(python)]
+    assert any("+cpu" in argument for argument in calls[1])
+
+
+def test_a_failed_install_keeps_the_last_error_lines(tmp_path, monkeypatch):
+    def fail(*_):
+        raise inf.subprocess.CalledProcessError(1, "pip", "one\nERROR: no wheel")
+
+    monkeypatch.setattr(inf, "install_backend", fail)
+    row, found = inf.evaluate_local(CONFIG, "vllm", "/m", [], [], tmp_path)
+    assert found is None and row["step"] == "install"
+    assert "ERROR: no wheel" in row["detail"]
 
 
 def test_the_findings_hold_every_section():

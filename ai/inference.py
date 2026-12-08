@@ -5,9 +5,9 @@ Author: Sharique Mohammad
 Date: December 2026
 
 Every backend takes the chat format of the OpenAI API. A hosted backend is a
-Databricks serving endpoint (<host>/serving-endpoints/<name>/invocations); vLLM and
-SGLang serve /v1/chat/completions on the local host of the cluster, on the CPU, each
-from its own environment. `chat` never raises: it returns a `Reply` with a status,
+Databricks serving endpoint (<host>/serving-endpoints/<name>/invocations); a local
+backend (vLLM) serves /v1/chat/completions on the local host of the cluster, on the
+CPU, from its own environment. `chat` never raises: it returns a `Reply` with a status,
 and its error text passes the redaction of the tool library. `call` tries a role,
 then the next roles of the fallback order; a transient failure (a timeout, no
 connection, HTTP 408, 429 or 5xx) is tried again first. The router picks a role by
@@ -648,16 +648,26 @@ def install_backend(
     run: Callable[..., Any] = subprocess.run,
 ) -> Path:
     """The Python of an environment of its own for one backend, with its pip
-    arguments installed; the packages of the notebook are not touched."""
+    arguments installed; the packages of the notebook are not touched. The
+    environment has no pip (serverless Python has no ensurepip): the pip of the
+    notebook installs into it."""
     folder = root / name
     python = folder / "bin" / "python"
+    output = {"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT, "text": True}
     if not python.exists():
-        run([sys.executable, "-m", "venv", str(folder)], check=True, timeout=300)
+        run(
+            [sys.executable, "-m", "venv", "--without-pip", str(folder)],
+            check=True,
+            timeout=300,
+            **output,
+        )
+    pip = [sys.executable, "-m", "pip", "--python", str(python)]
     run(
-        [str(python), "-m", "pip", "install", "--quiet", *backend["pip"]],
+        [*pip, "install", "--quiet", *backend["pip"]],
         check=True,
         timeout=seconds,
         env=backend_env(backend),
+        **output,
     )
     return python
 
@@ -720,11 +730,14 @@ def stop_server(process: Any) -> None:
         process.kill()
 
 
-def log_tail(path: Path, lines: int = 15) -> str:
+def output_tail(text: str, lines: int = 15) -> str:
+    return cm.redact("\n".join(text.splitlines()[-lines:]))[-2000:]
+
+
+def log_tail(path: Path) -> str:
     if not path.is_file():
         return ""
-    text = path.read_text(encoding="utf-8", errors="replace").splitlines()[-lines:]
-    return cm.redact("\n".join(text))[-2000:]
+    return output_tail(path.read_text(encoding="utf-8", errors="replace"))
 
 
 def evaluate_local(
@@ -772,7 +785,9 @@ def evaluate_local(
         row["status"] = OK
         return row, found
     except subprocess.CalledProcessError as exc:
-        row["detail"] = safe_error(f"exit code {exc.returncode}")
+        output = output_tail(exc.output or "")
+        kc.show(output)
+        row["detail"] = safe_error(f"exit code {exc.returncode}: {output[-250:]}")
     except subprocess.TimeoutExpired:
         row["detail"] = "the step took too long"
     except Exception as exc:
@@ -896,7 +911,7 @@ def render_findings(record: dict) -> str:
             r.get("step", ""),
             r.get("install_seconds", "n/a"),
             r.get("start_seconds", "n/a"),
-            r.get("detail", ""),
+            " ".join(str(r.get("detail", "")).replace("|", "/").split()),
         ]
         for r in record["local"]
     ]

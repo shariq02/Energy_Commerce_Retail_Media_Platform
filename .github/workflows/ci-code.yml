@@ -108,8 +108,12 @@ jobs:
           ]
           DOC_REF_ALLOW = {"1d", "2d", "3d", "4d", "13a", "13b", "13c", "13d"}
           # Tokens allowed in one file only (same map as lint.py).
-          #   ai/inference.yml: model sizes in hosted endpoint names
-          DOC_REF_ALLOW_BY_FILE = {Path("ai/inference.yml"): {"8b", "12b", "20b"}}
+          #   model sizes in hosted endpoint names: the inference config and findings
+          model_sizes = {"8b", "12b", "20b"}
+          DOC_REF_ALLOW_BY_FILE = {
+              Path("ai/inference.yml"): model_sizes,
+              Path("src/findings/inference_findings/inference.md"): model_sizes,
+          }
           # This workflow file's own pattern definitions below contain the
           # literal substrings they match (DATA_MODEL, P1) -- exclude it from
           # its own scan, same as lint.py excludes itself.

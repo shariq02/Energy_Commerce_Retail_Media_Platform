@@ -17,10 +17,10 @@
 # MAGIC `ai/inference.yml`. `tool choice` asks every question of
 # MAGIC `ai/inference_quality/questions.yml` to each endpoint that answered, with the
 # MAGIC tools of the contract lock, and judges the holdout questions with the gate of
-# MAGIC the knowledge search. `vllm` and `sglang` install their server into an
-# MAGIC environment of their own, serve the open-weight model of the
-# MAGIC `foundation_models` volume on the CPU and answer the holdout questions. A
-# MAGIC backend that fails gets the status `failed` and the run goes on. The choice of
+# MAGIC the knowledge search. `vllm` installs its server into an environment of its
+# MAGIC own, serves the open-weight model of the `foundation_models` volume on the
+# MAGIC CPU and answers the holdout questions. A backend that fails gets the status
+# MAGIC `failed` and the run goes on. The choice of
 # MAGIC the main and the fallback model goes to `ai/inference_quality/choice.json`;
 # MAGIC it is provisional while a question waits for approval. The open-weight model
 # MAGIC is downloaded from the Hub into the volume here (`fetch: databricks`); its
@@ -171,8 +171,8 @@ print(f"local model: {MODEL_PATH or MODEL_PROBLEM}")
 
 # COMMAND ----------
 
-# DBTITLE 1,Local backends -- vLLM, then SGLang on the CPU (install, serve, holdout, stop)
-for name in ("vllm", "sglang"):
+# DBTITLE 1,Local backends -- each on the CPU (install, serve, holdout, stop)
+for name in [n for n, b in CONFIG["backends"].items() if b["kind"] == inf.LOCAL]:
     if MODEL_PATH is None:
         row, found = (
             {"backend": name, "status": inf.FAILED, "detail": MODEL_PROBLEM},
