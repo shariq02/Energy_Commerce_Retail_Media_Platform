@@ -345,7 +345,7 @@ def model_fqn(table: str, ecosystem: str) -> str:
 
 
 def model_run_id() -> str:
-    return _dt.datetime.now(_dt.UTC).strftime("model-%Y%m%dT%H%M%SZ")
+    return stage_run_id("model")
 
 
 def read_model(table: str, *, ecosystem: str) -> DataFrame:
@@ -934,12 +934,8 @@ def _repo_relative(path):
 
 
 def markdown_table(headers, rows) -> str:
-    lines = [
-        "| " + " | ".join(headers) + " |",
-        "|" + "|".join("---" for _ in headers) + "|",
-    ]
-    lines += ["| " + " | ".join(_cell(c) for c in row) + " |" for row in rows]
-    return "\n".join(lines)
+    """The shared table text with a cell cut to 160 characters."""
+    return table_text(headers, rows, width=160)
 
 
 def _context_by_task(context, smoke: bool) -> dict:
@@ -2197,23 +2193,7 @@ FINDINGS_GROUPED: dict = {}
 
 
 def _findings_dir() -> str:
-    path = _os.path.abspath(_os.getcwd())
-    for _ in range(12):
-        if _os.path.isdir(_os.path.join(path, "src", "schemas")) and _os.path.isdir(
-            _os.path.join(path, "databricks")
-        ):
-            return _os.path.join(path, NOTEBOOK_FINDINGS_SUBDIR)
-        if _os.path.dirname(path) == path:
-            break
-        path = _os.path.dirname(path)
-    notebook = (
-        dbutils.notebook.entry_point.getDbutils().notebook().getContext().notebookPath()
-    ).get()
-    cut = notebook.rfind("/databricks/")
-    for root in (notebook[:cut], "/Workspace" + notebook[:cut]):
-        if cut > 0 and _os.path.isdir(_os.path.join(root, "src", "schemas")):
-            return _os.path.join(root, NOTEBOOK_FINDINGS_SUBDIR)
-    raise RuntimeError("repo root not found -- run from the Databricks Git folder")
+    return _os.path.join(find_repo_root(), NOTEBOOK_FINDINGS_SUBDIR)
 
 
 def findings_file_name(stem: str, smoke: bool) -> str:

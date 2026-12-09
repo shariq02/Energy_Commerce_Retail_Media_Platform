@@ -350,6 +350,15 @@ def test_a_failed_install_keeps_the_last_error_lines(tmp_path, monkeypatch):
     assert "ERROR: no wheel" in row["detail"]
 
 
+def test_a_server_log_keeps_the_first_error_lines_and_the_last_lines(tmp_path):
+    log = tmp_path / "server.log"
+    lines = ["start", "ERROR root cause", *[f"trace {n}" for n in range(30)], "end"]
+    log.write_text("\n".join(lines), encoding="utf-8")
+    text = inf.log_tail(log)
+    assert "ERROR root cause" in text and "end" in text and "trace 5" not in text
+    assert inf.log_tail(tmp_path / "missing.log") == ""
+
+
 def test_the_findings_hold_every_section():
     run = evaluated({"q001": ["energy_get_metric"], "q002": []})
     holdout = inf.of_split(run, ql.HOLDOUT)

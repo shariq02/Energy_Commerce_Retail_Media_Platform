@@ -22,7 +22,7 @@
 
 # COMMAND ----------
 
-# MAGIC %run ./_eda_common
+# MAGIC %run ../_common
 
 # COMMAND ----------
 

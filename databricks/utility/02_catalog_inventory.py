@@ -298,8 +298,8 @@ print(
 
 # COMMAND ----------
 
-# DBTITLE 1,Utility library
-# MAGIC %run ./_utility_common
+# DBTITLE 1,Common library
+# MAGIC %run ../_common
 
 # COMMAND ----------
 

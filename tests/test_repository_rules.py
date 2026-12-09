@@ -430,7 +430,7 @@ def test_a_failed_check_inside_a_batch_is_still_stored(ml, appends):
     with pytest.raises(RuntimeError, match="ML GATE FAILED"), ml["batched_logs"]():
         ml["check"]("c", "s", "bad", False, detail="x", rid="r")
     ((table, rows),) = appends.appends
-    assert table == ml["AUDIT_TABLE"] and rows[0][7] == "FAIL"
+    assert table == ml["AUDIT_TABLE"] and rows[0][8] == "FAIL"
 
 
 def test_a_long_batch_is_flushed_by_size_and_stopped_at_the_end(ml, appends):
@@ -998,7 +998,7 @@ def test_ecosystem_for_strict_accepts_a_mapped_source(silver):
 
 
 def test_ecosystem_for_unknown_source_falls_back_to_the_documented_default(silver):
-    # _DEFAULT_ECOSYSTEM in _silver_common.py -- asserted by value, not by
+    # _DEFAULT_ECOSYSTEM in _common.py -- asserted by value, not by
     # re-reading the constant, so this catches an accidental default change.
     assert silver["ecosystem_for"]("a_source_that_does_not_exist") == "energy"
 
@@ -2979,7 +2979,7 @@ def test_no_forbidden_silver_boundary_tokens(nb) -> None:
 
 
 def test_shared_library_has_no_forbidden_tokens() -> None:
-    code = _code_lines(_read(_SILVER / "_silver_common.py"))
+    code = _code_lines(_read(_SILVER.parent / "_common.py"))
     for token in _FORBIDDEN:
         assert token not in code
 

@@ -734,10 +734,17 @@ def output_tail(text: str, lines: int = 15) -> str:
     return cm.redact("\n".join(text.splitlines()[-lines:]))[-2000:]
 
 
+ERROR_WORDS = ("error", "exception", "killed", "memory", "illegal", "unsupported")
+
+
 def log_tail(path: Path) -> str:
+    """The first lines that name an error (the root cause) and the last lines."""
     if not path.is_file():
         return ""
-    return output_tail(path.read_text(encoding="utf-8", errors="replace"))
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    first = [ln for ln in lines if any(w in ln.lower() for w in ERROR_WORDS)][:6]
+    tail = [ln for ln in lines[-4:] if ln not in first]
+    return cm.redact("\n".join([*first, *tail]))[-2000:]
 
 
 def evaluate_local(

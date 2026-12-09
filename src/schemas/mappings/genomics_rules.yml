@@ -3,7 +3,7 @@
 # Author: Sharique Mohammad
 # Date: November 2026
 #
-# Read by databricks/silver/_genomics_common.py. Precedence entries are
+# Read by databricks/_common.py. Precedence entries are
 # "<source>.<dataset>.<column>"; the first wins, later ones only fill nulls.
 
 version: 7

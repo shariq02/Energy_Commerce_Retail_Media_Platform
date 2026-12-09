@@ -1,5 +1,5 @@
 corpus: curated
-version: 9
+version: 10
 questions:
 - id: q001
   class: definitional_wording
@@ -375,8 +375,8 @@ questions:
     approved_hash: a73a31cc015d4f80a55a1c3e6d2a312dfcc8bd39de0d331db6ee98df3a1798a2
 - id: q038
   class: identifier_lookup
-  kind: rule
-  expected_unit_id: rule.smard.key_unique
+  kind: contract
+  expected_unit_id: contract.smard
   text: What does the rule rule.smard.key_unique require?
   approval:
     status: approved
@@ -385,8 +385,8 @@ questions:
     approved_hash: 8883555fdfbdfb2f4e58f680f6b2d79514b412dcde34e3f7617169c38105d713
 - id: q039
   class: identifier_lookup
-  kind: rule
-  expected_unit_id: rule.rees46.session_grain
+  kind: contract
+  expected_unit_id: contract.rees46
   text: Explain rule.rees46.session_grain.
   approval:
     status: approved
@@ -395,8 +395,8 @@ questions:
     approved_hash: 429f7c6058d8164f1edd8e4e9604ebb2e481c23b6a664f8002dbb1977184b676
 - id: q040
   class: identifier_lookup
-  kind: rule
-  expected_unit_id: rule.dwd.sentinels_to_null
+  kind: contract
+  expected_unit_id: contract.dwd
   text: What does the rule rule.dwd.sentinels_to_null say?
   approval:
     status: approved
@@ -405,8 +405,8 @@ questions:
     approved_hash: c766dd9424111fdc9d366e612c8cf26fdfca3b0ab8ec84b12249e3becbaab98d
 - id: q041
   class: identifier_lookup
-  kind: rule
-  expected_unit_id: rule.mastr.unit_key_unique
+  kind: contract
+  expected_unit_id: contract.mastr
   text: What does rule.mastr.unit_key_unique state?
   approval:
     status: approved
@@ -415,8 +415,8 @@ questions:
     approved_hash: 0b1005dbce4bb78f1527729937c68bf3702109c5784aae07c75a650400d5a4bf
 - id: q042
   class: identifier_lookup
-  kind: rule
-  expected_unit_id: rule.honda_iot.key_unique
+  kind: contract
+  expected_unit_id: contract.honda_iot
   text: What does the rule rule.honda_iot.key_unique check?
   approval:
     status: approved
@@ -425,8 +425,8 @@ questions:
     approved_hash: 02c4747032d4ff43e34e7a03ad32579361bf5cfdb5aeb6852e55141e69eab45a
 - id: q043
   class: identifier_lookup
-  kind: rule
-  expected_unit_id: rule.redispatch.start_before_end
+  kind: contract
+  expected_unit_id: contract.redispatch
   text: What does rule.redispatch.start_before_end require?
   approval:
     status: approved
@@ -435,8 +435,8 @@ questions:
     approved_hash: e7f743842cb324beee70afd1cbd4d6ba3356a970465b915f527b9bc0ff8870b7
 - id: q044
   class: identifier_lookup
-  kind: rule
-  expected_unit_id: rule.power_plant_list.german_comma_decimal
+  kind: contract
+  expected_unit_id: contract.power_plant_list
   text: What does rule.power_plant_list.german_comma_decimal say about numeric columns?
   approval:
     status: approved
@@ -445,8 +445,8 @@ questions:
     approved_hash: da9e0fea829263ebeab782878954999cd839ef63f295ca1de1a48c441a709fc3
 - id: q045
   class: identifier_lookup
-  kind: rule
-  expected_unit_id: rule.smard.generation_non_negative
+  kind: contract
+  expected_unit_id: contract.smard
   text: What does rule.smard.generation_non_negative enforce?
   approval:
     status: approved
@@ -455,8 +455,8 @@ questions:
     approved_hash: 21666d9cdb91ff4cff2f84808de28e12c8dc65037053818384ce349181952ce8
 - id: q046
   class: identifier_lookup
-  kind: rule
-  expected_unit_id: rule.dwd.station_set
+  kind: contract
+  expected_unit_id: contract.dwd
   text: What does rule.dwd.station_set define?
   approval:
     status: approved
@@ -465,8 +465,8 @@ questions:
     approved_hash: 09aa2ae9a671ec271888d0d45374d86113cacfcc6a3824beeb085f1f319f5913
 - id: q047
   class: identifier_lookup
-  kind: rule
-  expected_unit_id: rule.rees46.event_type_domain
+  kind: contract
+  expected_unit_id: contract.rees46
   text: What does rule.rees46.event_type_domain allow?
   approval:
     status: approved
@@ -475,8 +475,8 @@ questions:
     approved_hash: d77cafa15fa17b1f569c6e2503d5b4d3e7ef55bd0f0a0d9919b55eff5a72b77e
 - id: q048
   class: identifier_lookup
-  kind: rule
-  expected_unit_id: rule.honda_iot.frequency_domain
+  kind: contract
+  expected_unit_id: contract.honda_iot
   text: What does rule.honda_iot.frequency_domain allow?
   approval:
     status: approved
@@ -485,8 +485,8 @@ questions:
     approved_hash: f9539c6ae79221604b894800fb4e1132e8faa423aab59d3a8eac1823748e75f5
 - id: q049
   class: identifier_lookup
-  kind: rule
-  expected_unit_id: rule.mastr.no_full_row_duplicates
+  kind: contract
+  expected_unit_id: contract.mastr
   text: What does rule.mastr.no_full_row_duplicates assert?
   approval:
     status: approved
@@ -495,8 +495,8 @@ questions:
     approved_hash: 27b1fb6a98926d24f966dde6a3de1f3ce109633fed949d7a741a1b1cca465f7b
 - id: q050
   class: identifier_lookup
-  kind: rule
-  expected_unit_id: rule.smard.value_null_rate
+  kind: contract
+  expected_unit_id: contract.smard
   text: What does rule.smard.value_null_rate limit?
   approval:
     status: approved
@@ -505,8 +505,8 @@ questions:
     approved_hash: c3174a39690ddd42d121f493c2d4cc51b475afc119e4717e94f5e894a50d7842
 - id: q051
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.dwd.mess_datum_double_suffix
+  kind: contract
+  expected_unit_id: contract.dwd
   text: What should be done with a trailing .0 on the DWD measurement timestamp?
   approval:
     status: approved
@@ -515,8 +515,8 @@ questions:
     approved_hash: 6ea37bd003b7147fc4eea0004c5942d41019aa785ebb04cd8edb3d02df919a7a
 - id: q052
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.dwd.cloud_type_qn_defect
+  kind: contract
+  expected_unit_id: contract.dwd
   text: Why are rows with the quality flag -999 in the cloud type table quarantined?
   approval:
     status: approved
@@ -525,8 +525,8 @@ questions:
     approved_hash: 16d8d916e7d69ef43ff4f9c0c5ba9bd0b905659b0182cf3b96679596eb78cf08
 - id: q053
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.dwd.solar_is_ten_minute
+  kind: contract
+  expected_unit_id: contract.dwd
   text: May the DWD solar data be resampled to hourly values?
   approval:
     status: approved
@@ -535,8 +535,8 @@ questions:
     approved_hash: adcc15f71d34ce029424b576fa2dc872e085e538fa81530c9247b8742ef873e0
 - id: q054
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.dwd.station_geography_time_varying
+  kind: contract
+  expected_unit_id: contract.dwd
   text: How should measurements be joined to stations that moved?
   approval:
     status: approved
@@ -545,8 +545,8 @@ questions:
     approved_hash: fac099f35fc08968a61515159d1fdb42e924855b31159cf397b0a4aed0f92c2a
 - id: q055
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.dwd.qn_regime_dependent
+  kind: contract
+  expected_unit_id: contract.dwd
   text: May the quality level be used as a physical feature?
   approval:
     status: approved
@@ -555,8 +555,8 @@ questions:
     approved_hash: 4d087900df9a7fc5bdd8483ca979225b2e5c8927e3750762a4b7183cf9b38411
 - id: q056
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.dwd.hourly_grid_not_dense
+  kind: contract
+  expected_unit_id: contract.dwd
   text: May a complete hourly grid be assumed for every station?
   approval:
     status: approved
@@ -565,8 +565,8 @@ questions:
     approved_hash: b24e189be280bc3f573029878bdc201c5a13e62c7e55a54a034200db4b8fc7de
 - id: q057
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.mastr.netz_fanout_risk
+  kind: contract
+  expected_unit_id: contract.mastr
   text: Why is a naive join from grid connection points to grid operators dangerous?
   approval:
     status: approved
@@ -575,8 +575,8 @@ questions:
     approved_hash: 0f5ad49b0e48aef5bba0f246b6684bb17b3fc97494708c364ac38d1f5e0ea5d3
 - id: q058
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.mastr.marktakteure_natural_persons
+  kind: contract
+  expected_unit_id: contract.mastr
   text: Why are names and addresses empty for most market actors?
   approval:
     status: approved
@@ -585,8 +585,8 @@ questions:
     approved_hash: 5fe89e7609b461f6064216716cc9eee97a63cd62f463cd61394a558b0f5cda58
 - id: q059
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.mastr.capacity_unit_kw
+  kind: contract
+  expected_unit_id: contract.mastr
   text: In which unit are the capacity columns of the register interpreted?
   approval:
     status: approved
@@ -595,8 +595,8 @@ questions:
     approved_hash: be24f109c5a819267e1a256c289c624a6df5a8792b88422bf7559d1807094fac
 - id: q060
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.mastr.deletion_logs_are_disjoint
+  kind: contract
+  expected_unit_id: contract.mastr
   text: Do the logs of deleted units overlap with the live unit tables?
   approval:
     status: approved
@@ -605,8 +605,8 @@ questions:
     approved_hash: afc9df0c56bd56aea7876bb0c0f2dcc479c43bb9afa48fe210461e6ffd6db060
 - id: q061
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.mastr.dates_europe_berlin
+  kind: contract
+  expected_unit_id: contract.mastr
   text: How are the date columns of the register converted to UTC?
   approval:
     status: approved
@@ -615,8 +615,8 @@ questions:
     approved_hash: 7c3922483de351f0fe5d320f697fb3320aa40e878e8317fc846c0aeae2541079
 - id: q062
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.redispatch.no_source_key_dedupe
+  kind: contract
+  expected_unit_id: contract.redispatch
   text: How many exact duplicate rows exist in the redispatch data, and what is done about them?
   approval:
     status: approved
@@ -625,8 +625,8 @@ questions:
     approved_hash: 9486aee4dbd567cff94303d0e018ef8ad53313bbd735b21444bc7a25cbf6455e
 - id: q063
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.redispatch.pre_redispatch_2_0_only
+  kind: contract
+  expected_unit_id: contract.redispatch
   text: Why must a model on redispatch data carry a regime indicator?
   approval:
     status: approved
@@ -635,8 +635,8 @@ questions:
     approved_hash: 53d81adb70566e8f7c4eaa53e444fe3ecf9e660c9fc9b15c429e5d36a0b4dd0b
 - id: q064
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.redispatch.post_event_columns
+  kind: contract
+  expected_unit_id: contract.redispatch
   text: Which redispatch columns must not be used to predict whether a measure starts?
   approval:
     status: approved
@@ -645,8 +645,8 @@ questions:
     approved_hash: d67537fc773d47b14a115775e2c0ddaa9b0aeddc28a4fe33998661ac445c2821
 - id: q065
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.redispatch.affected_plant_is_free_text
+  kind: contract
+  expected_unit_id: contract.redispatch
   text: How should the affected plant name be linked to the plant registers?
   approval:
     status: approved
@@ -655,8 +655,8 @@ questions:
     approved_hash: 3beac3de74d889e214cc5ecd1921ec57d01712e788542e7fb136347569acf99c
 - id: q066
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.rees46.funnel_not_ordered
+  kind: contract
+  expected_unit_id: contract.rees46
   text: May a purchase be assumed to follow a cart event within a session?
   approval:
     status: approved
@@ -665,8 +665,8 @@ questions:
     approved_hash: 5a34e362e4bbb8ba869a8586d55163a407924770dcb948aea1534e5091992136
 - id: q067
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.rees46.bot_bursts
+  kind: contract
+  expected_unit_id: contract.rees46
   text: What was found about sessions with many events at one instant?
   approval:
     status: approved
@@ -675,8 +675,8 @@ questions:
     approved_hash: 17d2652b79a9c407d586ab9ef642bf6baafbafc38231aa864e5b63dd5bdfc764
 - id: q068
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.smard.forecast_pv_sign_mirror
+  kind: contract
+  expected_unit_id: contract.smard
   text: Why does the photovoltaic forecast metric look like a mirror of the wind and photovoltaic forecast?
   approval:
     status: approved
@@ -685,8 +685,8 @@ questions:
     approved_hash: 05f33d1735a33ea190777ac85ac11f35de62ef354ef6e20e5ecbd5391fc33b7c
 - id: q069
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.smard.price_may_be_negative
+  kind: contract
+  expected_unit_id: contract.smard
   text: Are negative day-ahead prices valid values?
   approval:
     status: approved
@@ -695,8 +695,8 @@ questions:
     approved_hash: d4b82d221a711a33d9e1d4f2d6c28f845fd42c2797f50facccb8bbb3fa5e78dc
 - id: q070
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.smard.no_regional_total_pooling
+  kind: contract
+  expected_unit_id: contract.smard
   text: May regional rows be summed with the national total?
   approval:
     status: approved
@@ -705,8 +705,8 @@ questions:
     approved_hash: 83f1a4244018ef399e236a13985898d893c3deff6d4fb61eab4f5ff7b623039d
 - id: q071
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.power_plant_list.year_not_date
+  kind: contract
+  expected_unit_id: contract.power_plant_list
   text: Should commissioning years be cast to timestamps?
   approval:
     status: approved
@@ -715,8 +715,8 @@ questions:
     approved_hash: d1b164f31a19ee89b71d4cd4d95711d814868f47cc724152c4b70ad4676ee6f3
 - id: q072
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.power_plant_list.capacity_additions_is_projection
+  kind: contract
+  expected_unit_id: contract.power_plant_list
   text: How should the capacity additions table be modelled?
   approval:
     status: approved
@@ -725,8 +725,8 @@ questions:
     approved_hash: 184f07a633f5a4ebc19ce38a076335765e26f8279d6c94d28728d406d3d19a1b
 - id: q073
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.honda_iot.weather_plausible_range
+  kind: contract
+  expected_unit_id: contract.honda_iot
   text: Which temperature and irradiance ranges are plausible for the on-site weather?
   approval:
     status: approved
@@ -966,7 +966,7 @@ questions:
 - id: q097
   class: identifier_lookup
   kind: model_card
-  expected_unit_id: model_card.ccpp.output
+  expected_unit_id: model_card.energy
   text: Show the model card of the task ccpp.output.
   approval:
     status: approved
@@ -977,7 +977,7 @@ questions:
 - id: q098
   class: definitional_wording
   kind: model_card
-  expected_unit_id: model_card.price_daily.price
+  expected_unit_id: model_card.energy
   text: Which model card covers the forecast of the daily day-ahead electricity price?
   approval:
     status: approved
@@ -988,7 +988,7 @@ questions:
 - id: q099
   class: definitional_wording
   kind: model_card
-  expected_unit_id: model_card.price_quarter_hour.price
+  expected_unit_id: model_card.energy
   text: Which model card covers the quarter-hour electricity price forecast?
   approval:
     status: approved
@@ -999,7 +999,7 @@ questions:
 - id: q100
   class: definitional_wording
   kind: model_card
-  expected_unit_id: model_card.price_quarter_hour.negative_price
+  expected_unit_id: model_card.energy
   text: Which model card covers predicting whether a quarter-hour price will be negative?
   approval:
     status: approved
@@ -1010,7 +1010,7 @@ questions:
 - id: q101
   class: definitional_wording
   kind: model_card
-  expected_unit_id: model_card.load.load
+  expected_unit_id: model_card.energy
   text: Which model card covers the forecast of the electricity load?
   approval:
     status: approved
@@ -1021,7 +1021,7 @@ questions:
 - id: q102
   class: definitional_wording
   kind: model_card
-  expected_unit_id: model_card.bias.bias
+  expected_unit_id: model_card.energy
   text: Which model card covers the bias of the grid operator forecasts?
   approval:
     status: approved
@@ -1032,7 +1032,7 @@ questions:
 - id: q103
   class: definitional_wording
   kind: model_card
-  expected_unit_id: model_card.zone_generation.generation
+  expected_unit_id: model_card.energy
   text: Which model card covers the generation of a control zone by energy carrier?
   approval:
     status: approved
@@ -1043,7 +1043,7 @@ questions:
 - id: q104
   class: definitional_wording
   kind: model_card
-  expected_unit_id: model_card.honda_forecast.increment
+  expected_unit_id: model_card.energy
   text: Which model card covers the forecast of the energy increment at the Honda site?
   approval:
     status: approved
@@ -1054,7 +1054,7 @@ questions:
 - id: q105
   class: definitional_wording
   kind: model_card
-  expected_unit_id: model_card.honda_anomaly.anomaly
+  expected_unit_id: model_card.energy
   text: Which model card covers anomaly detection on the Honda site energy data?
   approval:
     status: approved
@@ -1065,7 +1065,7 @@ questions:
 - id: q106
   class: definitional_wording
   kind: model_card
-  expected_unit_id: model_card.capacity_additions.additions
+  expected_unit_id: model_card.energy
   text: Which model card covers the capacity added per carrier and month?
   approval:
     status: approved
@@ -1076,7 +1076,7 @@ questions:
 - id: q107
   class: definitional_wording
   kind: model_card
-  expected_unit_id: model_card.redispatch.any_event
+  expected_unit_id: model_card.energy
   text: Which model card covers whether any redispatch event happens on a day?
   approval:
     status: approved
@@ -1087,7 +1087,7 @@ questions:
 - id: q108
   class: definitional_wording
   kind: model_card
-  expected_unit_id: model_card.redispatch.event_energy
+  expected_unit_id: model_card.energy
   text: Which model card covers the energy volume of redispatch events?
   approval:
     status: approved
@@ -1098,7 +1098,7 @@ questions:
 - id: q109
   class: definitional_wording
   kind: model_card
-  expected_unit_id: model_card.survival.unit_lifetime
+  expected_unit_id: model_card.energy
   text: Which model card covers how long a generation unit stays in operation?
   approval:
     status: approved
@@ -1109,7 +1109,7 @@ questions:
 - id: q110
   class: definitional_wording
   kind: model_card
-  expected_unit_id: model_card.weather_imputation.reconstruction
+  expected_unit_id: model_card.energy
   text: Which model card covers filling missing weather measurements?
   approval:
     status: approved
@@ -1120,7 +1120,7 @@ questions:
 - id: q112
   class: definitional_wording
   kind: model_card
-  expected_unit_id: model_card.rl_pumped_storage.policy
+  expected_unit_id: model_card.energy
   text: Which model card covers the pumped storage dispatch policy?
   approval:
     status: approved
@@ -1131,7 +1131,7 @@ questions:
 - id: q113
   class: definitional_wording
   kind: model_card
-  expected_unit_id: model_card.rl_redispatch.policy
+  expected_unit_id: model_card.energy
   text: Which model card covers the offline policy for redispatch decisions?
   approval:
     status: approved
@@ -1142,7 +1142,7 @@ questions:
 - id: q114
   class: definitional_wording
   kind: model_card
-  expected_unit_id: model_card.session_purchase_ga4.purchase
+  expected_unit_id: model_card.commerce
   text: Which model card covers predicting a purchase in a GA4 web session?
   approval:
     status: approved
@@ -1153,7 +1153,7 @@ questions:
 - id: q115
   class: definitional_wording
   kind: model_card
-  expected_unit_id: model_card.session_purchase_rees46.purchase
+  expected_unit_id: model_card.commerce
   text: Which model card covers predicting a purchase in a REES46 shop session?
   approval:
     status: approved
@@ -1164,7 +1164,7 @@ questions:
 - id: q116
   class: definitional_wording
   kind: model_card
-  expected_unit_id: model_card.lapse_ga4.return
+  expected_unit_id: model_card.commerce
   text: Which model card covers whether a GA4 visitor returns?
   approval:
     status: approved
@@ -1175,7 +1175,7 @@ questions:
 - id: q117
   class: definitional_wording
   kind: model_card
-  expected_unit_id: model_card.lapse_rees46.return
+  expected_unit_id: model_card.commerce
   text: Which model card covers whether a REES46 customer returns?
   approval:
     status: approved
@@ -1186,7 +1186,7 @@ questions:
 - id: q118
   class: definitional_wording
   kind: model_card
-  expected_unit_id: model_card.next_item_ga4.next_item
+  expected_unit_id: model_card.commerce
   text: Which model card covers the next item a GA4 visitor looks at?
   approval:
     status: approved
@@ -1197,7 +1197,7 @@ questions:
 - id: q119
   class: definitional_wording
   kind: model_card
-  expected_unit_id: model_card.next_item_rees46.next_item
+  expected_unit_id: model_card.commerce
   text: Which model card covers the next product in a REES46 session?
   approval:
     status: approved
@@ -1208,7 +1208,7 @@ questions:
 - id: q120
   class: definitional_wording
   kind: model_card
-  expected_unit_id: model_card.rl_session_sequences.policy
+  expected_unit_id: model_card.commerce
   text: Which model card covers the policy learned from session sequences?
   approval:
     status: approved
@@ -1219,7 +1219,7 @@ questions:
 - id: q121
   class: definitional_wording
   kind: approval_rule
-  expected_unit_id: approval_rule.r01
+  expected_unit_id: approval_rule.all_rules
   text: How is the approved model of a task chosen and what stays as fallback?
   approval:
     status: approved
@@ -1230,7 +1230,7 @@ questions:
 - id: q122
   class: definitional_wording
   kind: approval_rule
-  expected_unit_id: approval_rule.r02
+  expected_unit_id: approval_rule.all_rules
   text: What happens to a model when its skill interval includes zero?
   approval:
     status: approved
@@ -1241,7 +1241,7 @@ questions:
 - id: q123
   class: identifier_lookup
   kind: approval_rule
-  expected_unit_id: approval_rule.r03
+  expected_unit_id: approval_rule.all_rules
   text: Which approval rule blocks a model whose skill interval is wholly below zero?
   approval:
     status: approved
@@ -1252,7 +1252,7 @@ questions:
 - id: q124
   class: definitional_wording
   kind: approval_rule
-  expected_unit_id: approval_rule.r04
+  expected_unit_id: approval_rule.all_rules
   text: What is the limit for the degradation from validation to the evaluated error?
   approval:
     status: approved
@@ -1263,7 +1263,7 @@ questions:
 - id: q125
   class: definitional_wording
   kind: approval_rule
-  expected_unit_id: approval_rule.r05
+  expected_unit_id: approval_rule.all_rules
   text: What is the evidence floor of an approval, in rows and in blocks?
   approval:
     status: approved
@@ -1274,7 +1274,7 @@ questions:
 - id: q126
   class: identifier_lookup
   kind: approval_rule
-  expected_unit_id: approval_rule.r06
+  expected_unit_id: approval_rule.all_rules
   text: Which approval rule allows only diagnostic use when no ground truth exists?
   approval:
     status: approved
@@ -1285,7 +1285,7 @@ questions:
 - id: q127
   class: definitional_wording
   kind: approval_rule
-  expected_unit_id: approval_rule.r07
+  expected_unit_id: approval_rule.all_rules
   text: What happens to a segment that has negative skill?
   approval:
     status: approved
@@ -1296,7 +1296,7 @@ questions:
 - id: q128
   class: definitional_wording
   kind: approval_rule
-  expected_unit_id: approval_rule.r08
+  expected_unit_id: approval_rule.all_rules
   text: What interval coverage target and tolerance does the approval check?
   approval:
     status: approved
@@ -1307,7 +1307,7 @@ questions:
 - id: q129
   class: identifier_lookup
   kind: approval_rule
-  expected_unit_id: approval_rule.r09
+  expected_unit_id: approval_rule.all_rules
   text: Which approval rule restricts a model that has offline evidence only?
   approval:
     status: approved
@@ -1318,7 +1318,7 @@ questions:
 - id: q130
   class: definitional_wording
   kind: approval_rule
-  expected_unit_id: approval_rule.r10
+  expected_unit_id: approval_rule.all_rules
   text: Which approval rule is a disclosure that the held-out partition was read more than once?
   approval:
     status: approved
@@ -1329,7 +1329,7 @@ questions:
 - id: q131
   class: definitional_wording
   kind: approval_rule
-  expected_unit_id: approval_rule.r11
+  expected_unit_id: approval_rule.all_rules
   text: What does the approval say about a segment with positive skill but no uncertainty interval?
   approval:
     status: approved
@@ -1340,7 +1340,7 @@ questions:
 - id: q132
   class: cross_reference
   kind: approval_rule
-  expected_unit_id: approval_rule.r12
+  expected_unit_id: approval_rule.all_rules
   text: Which approval rule holds the limits that are specific to survival tasks?
   approval:
     status: approved
@@ -1559,8 +1559,8 @@ questions:
   cohort: extension
 - id: q154
   class: cross_reference
-  kind: rule
-  expected_unit_id: rule.dwd.coordinate_quarantine
+  kind: contract
+  expected_unit_id: contract.dwd
   text: Which quality rule moves DWD stations with bad coordinates to quarantine?
   approval:
     status: approved
@@ -1570,8 +1570,8 @@ questions:
   cohort: extension
 - id: q155
   class: cross_reference
-  kind: rule
-  expected_unit_id: rule.dwd.conflicting_dup_keys
+  kind: contract
+  expected_unit_id: contract.dwd
   text: Which quality rule handles DWD rows with the same key and different values?
   approval:
     status: approved
@@ -1581,8 +1581,8 @@ questions:
   cohort: extension
 - id: q156
   class: cross_reference
-  kind: rule
-  expected_unit_id: rule.dwd.cloud_type_qn_defect
+  kind: contract
+  expected_unit_id: contract.dwd
   text: Which quality rule covers the quality level of the DWD cloud type?
   approval:
     status: approved
@@ -1757,8 +1757,8 @@ questions:
   cohort: extension
 - id: q176
   class: identifier_lookup
-  kind: rule
-  expected_unit_id: rule.dwd.measurement_key_not_unique
+  kind: contract
+  expected_unit_id: contract.dwd
   text: Is the pair STATIONS_ID and MESS_DATUM unique in the weather measurement tables?
   approval:
     status: approved
@@ -1768,8 +1768,8 @@ questions:
   cohort: holdout2
 - id: q177
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.dwd.missing_periods_format
+  kind: contract
+  expected_unit_id: contract.dwd
   text: In which format are the start and end dates of the missing value periods written?
   approval:
     status: approved
@@ -1790,8 +1790,8 @@ questions:
   cohort: holdout2
 - id: q184
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.mastr.catalog_vintage_pinned
+  kind: contract
+  expected_unit_id: contract.mastr
   text: Why must the release of the market master data catalogue be pinned before codes are decoded?
   approval:
     status: approved
@@ -1801,8 +1801,8 @@ questions:
   cohort: holdout2
 - id: q185
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.mastr.change_logs_append_only
+  kind: contract
+  expected_unit_id: contract.mastr
   text: How must the logs of deleted and deactivated units be modelled in Silver?
   approval:
     status: approved
@@ -1823,8 +1823,8 @@ questions:
   cohort: holdout2
 - id: q193
   class: cross_reference
-  kind: rule
-  expected_unit_id: rule.power_plant_list.mastr_link_is_subset
+  kind: contract
+  expected_unit_id: contract.power_plant_list
   text: May the power plant list be joined to the unit register by the register number as an identity
     join?
   approval:
@@ -1846,8 +1846,8 @@ questions:
   cohort: holdout2
 - id: q195
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.rees46.negative_price_carts
+  kind: contract
+  expected_unit_id: contract.rees46
   text: How many cart and view rows of the shop events carry a price of zero or less?
   approval:
     status: approved
@@ -1858,7 +1858,7 @@ questions:
 - id: q200
   class: definitional_wording
   kind: model_card
-  expected_unit_id: model_card.survival.unit_lifetime
+  expected_unit_id: model_card.energy
   text: Which model card gives the probability that a generation unit is still in operation after one,
     three and five years?
   approval:
@@ -1881,7 +1881,7 @@ questions:
 - id: q205
   class: definitional_wording
   kind: model_card
-  expected_unit_id: model_card.rl_pumped_storage.policy
+  expected_unit_id: model_card.energy
   text: Which model card is restricted to offline use and proposes the net energy action of a pumped storage
     plant?
   approval:
@@ -1904,7 +1904,7 @@ questions:
 - id: q209
   class: definitional_wording
   kind: approval_rule
-  expected_unit_id: approval_rule.r08
+  expected_unit_id: approval_rule.all_rules
   text: Which approval rule checks how often the 80 percent prediction interval covers the outcome?
   approval:
     status: approved
@@ -1915,7 +1915,7 @@ questions:
 - id: q210
   class: definitional_wording
   kind: approval_rule
-  expected_unit_id: approval_rule.r04
+  expected_unit_id: approval_rule.all_rules
   text: By how much may the error rise from validation to the evaluated data before a model becomes conditional?
   approval:
     status: approved
@@ -1980,8 +1980,8 @@ questions:
   cohort: holdout2
 - id: q221
   class: identifier_lookup
-  kind: rule
-  expected_unit_id: rule.dwd.metadata_trailer_and_header_rows
+  kind: contract
+  expected_unit_id: contract.dwd
   text: Which DWD reference tables contain trailer rows from the parser, and which one has a Legende row?
   approval:
     status: approved
@@ -2002,8 +2002,8 @@ questions:
   cohort: holdout3
 - id: q225
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.honda_iot.p_w_1to1
+  kind: contract
+  expected_unit_id: contract.honda_iot
   text: On which keys do the power table and the energy table of one Honda metric join one to one?
   approval:
     status: approved
@@ -2013,8 +2013,8 @@ questions:
   cohort: holdout3
 - id: q226
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.mastr.bundesland_codes_1400_1416
+  kind: contract
+  expected_unit_id: contract.mastr
   text: How should the federal state codes 1400 to 1416 in the unit tables be treated?
   approval:
     status: approved
@@ -2035,8 +2035,8 @@ questions:
   cohort: holdout3
 - id: q232
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.mastr.milestone_vs_registration_ordering
+  kind: contract
+  expected_unit_id: contract.mastr
   text: May the commissioning date of a registered unit be earlier than its registration date?
   approval:
     status: approved
@@ -2057,8 +2057,8 @@ questions:
   cohort: holdout3
 - id: q237
   class: cross_reference
-  kind: rule
-  expected_unit_id: rule.mastr.unit_to_support_cardinality
+  kind: contract
+  expected_unit_id: contract.mastr
   text: How many support records can one unit have in the EEG, KWK, approval and upgrade tables, and how
     must they be joined?
   approval:
@@ -2069,8 +2069,8 @@ questions:
   cohort: holdout3
 - id: q238
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.power_plant_list.commissioning_before_decommissioning
+  kind: contract
+  expected_unit_id: contract.power_plant_list
   text: What is checked about the year of commissioning and the year of decommissioning in the power plant
     list?
   approval:
@@ -2092,8 +2092,8 @@ questions:
   cohort: holdout3
 - id: q240
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.redispatch.time_columns_text
+  kind: contract
+  expected_unit_id: contract.redispatch
   text: What type are the begin and end time of day columns of the redispatch data, and how are they converted?
   approval:
     status: approved
@@ -2114,8 +2114,8 @@ questions:
   cohort: holdout3
 - id: q244
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.redispatch.requesting_tso_combinations
+  kind: contract
+  expected_unit_id: contract.redispatch
   text: How are requesting grid operator values that are joined with an ampersand handled?
   approval:
     status: approved
@@ -2125,8 +2125,8 @@ questions:
   cohort: holdout3
 - id: q246
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.rees46.product_attribute_drift
+  kind: contract
+  expected_unit_id: contract.rees46
   text: How many products of the shop events have more than one category or more than one brand?
   approval:
     status: approved
@@ -2147,8 +2147,8 @@ questions:
   cohort: holdout3
 - id: q253
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.smard.residual_load_may_be_negative
+  kind: contract
+  expected_unit_id: contract.smard
   text: Can the residual load of the market data be negative?
   approval:
     status: approved
@@ -2170,7 +2170,7 @@ questions:
 - id: q257
   class: definitional_wording
   kind: model_card
-  expected_unit_id: model_card.lapse_ga4.return
+  expected_unit_id: model_card.commerce
   text: Which model card gives the probability that a web analytics user comes back?
   approval:
     status: approved
@@ -2181,7 +2181,7 @@ questions:
 - id: q258
   class: definitional_wording
   kind: model_card
-  expected_unit_id: model_card.redispatch.event_energy
+  expected_unit_id: model_card.energy
   text: Which model card estimates the logarithm of the energy of a redispatch event in MWh?
   approval:
     status: approved
@@ -2203,7 +2203,7 @@ questions:
 - id: q260
   class: definitional_wording
   kind: approval_rule
-  expected_unit_id: approval_rule.r10
+  expected_unit_id: approval_rule.all_rules
   text: Which approval rule makes a model card state the minimum number of runs that read the held-out
     data?
   approval:
@@ -2226,7 +2226,7 @@ questions:
 - id: q262
   class: definitional_wording
   kind: approval_rule
-  expected_unit_id: approval_rule.r12
+  expected_unit_id: approval_rule.all_rules
   text: Which approval rule limits survival models by their calibration gap and by revalidation?
   approval:
     status: approved
@@ -2313,8 +2313,8 @@ questions:
   cohort: holdout3
 - id: q284
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.dwd.missing_periods_reconciliation
+  kind: contract
+  expected_unit_id: contract.dwd
   text: Should rows be deleted where the reported missing periods and the observed missing values do not
     line up?
   approval:
@@ -2336,8 +2336,8 @@ questions:
   cohort: holdout4
 - id: q286
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.honda_iot.energy_5sigma_spikes
+  kind: contract
+  expected_unit_id: contract.honda_iot
   text: What is done with the five sigma spikes found on the Honda total columns?
   approval:
     status: approved
@@ -2347,8 +2347,8 @@ questions:
   cohort: holdout4
 - id: q288
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.mastr.catalog_reconciliation
+  kind: contract
+  expected_unit_id: contract.mastr
   text: What happens to a coded value that is not found in the MaStR value catalogue?
   approval:
     status: approved
@@ -2369,8 +2369,8 @@ questions:
   cohort: holdout4
 - id: q311
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.mastr.einheiten_verbrennung_bruttoleistung_thousandths
+  kind: contract
+  expected_unit_id: contract.mastr
   text: Is a gross capacity of 0.001 kW in the combustion units a decimal error?
   approval:
     status: approved
@@ -2391,8 +2391,8 @@ questions:
   cohort: holdout4
 - id: q314
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.mastr.genehmigung_orphans
+  kind: contract
+  expected_unit_id: contract.mastr
   text: What share of the approval keys resolves to no live unit, and how must they be joined?
   approval:
     status: approved
@@ -2402,8 +2402,8 @@ questions:
   cohort: holdout4
 - id: q316
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.mastr.lokationen_link_arrays
+  kind: contract
+  expected_unit_id: contract.mastr
   text: How must the linked unit number lists of the locations table be prepared before a join?
   approval:
     status: approved
@@ -2424,8 +2424,8 @@ questions:
   cohort: holdout4
 - id: q329
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.mastr.partial_scope_orphans_expected
+  kind: contract
+  expected_unit_id: contract.mastr
   text: Why are the high orphan rates of the upgrade table and the operator change table not key mismatches?
   approval:
     status: approved
@@ -2446,8 +2446,8 @@ questions:
   cohort: holdout4
 - id: q338
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.power_plant_list.capacity_additions_footnote_rows
+  kind: contract
+  expected_unit_id: contract.power_plant_list
   text: Which rows of the capacity additions table are not real carrier values?
   approval:
     status: approved
@@ -2457,8 +2457,8 @@ questions:
   cohort: holdout4
 - id: q341
   class: identifier_lookup
-  kind: rule
-  expected_unit_id: rule.power_plant_list.bundesland_out_of_set
+  kind: contract
+  expected_unit_id: contract.power_plant_list
   text: Which values outside the sixteen German states occur in the Bundesland column of the power plant
     list?
   approval:
@@ -2480,8 +2480,8 @@ questions:
   cohort: holdout4
 - id: q347
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.redispatch.collinear_measures
+  kind: contract
+  expected_unit_id: contract.redispatch
   text: Why should mean power, maximum power and total energy not all be used as independent features?
   approval:
     status: approved
@@ -2502,8 +2502,8 @@ questions:
   cohort: holdout4
 - id: q353
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.redispatch.mean_le_max_power
+  kind: contract
+  expected_unit_id: contract.redispatch
   text: What must hold for the mean power and the maximum power of a redispatch measure?
   approval:
     status: approved
@@ -2513,8 +2513,8 @@ questions:
   cohort: holdout4
 - id: q360
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.rees46.conflicting_dup_keys
+  kind: contract
+  expected_unit_id: contract.rees46
   text: How many candidate key groups of the shop events have conflicting values?
   approval:
     status: approved
@@ -2535,8 +2535,8 @@ questions:
   cohort: holdout4
 - id: q368
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.smard.forecast_metrics_are_forecasts
+  kind: contract
+  expected_unit_id: contract.smard
   text: Why must a forecast be paired with its realised value by the availability time of its own series?
   approval:
     status: approved
@@ -2557,8 +2557,8 @@ questions:
   cohort: holdout4
 - id: q375
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.smard.additive_identity_not_clean
+  kind: contract
+  expected_unit_id: contract.smard
   text: Can the residual load be rebuilt from the other published generation and load series?
   approval:
     status: approved
@@ -2569,7 +2569,7 @@ questions:
 - id: q377
   class: definitional_wording
   kind: model_card
-  expected_unit_id: model_card.price_quarter_hour.negative_price
+  expected_unit_id: model_card.energy
   text: Which model card estimates the probability of a negative price in a quarter hour?
   approval:
     status: approved
@@ -2634,8 +2634,8 @@ questions:
   cohort: holdout4
 - id: q391
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.mastr.forward_dated_commissioning_ok
+  kind: contract
+  expected_unit_id: contract.mastr
   text: Are commissioning dates in the future an error in the MaStR unit data?
   approval:
     status: approved
@@ -2656,8 +2656,8 @@ questions:
   cohort: holdout5
 - id: q396
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.mastr.no_validity_windows_in_dimensions
+  kind: contract
+  expected_unit_id: contract.mastr
   text: Where must a point-in-time operator assignment of a unit come from, if the market actor and network
     tables have no validity windows?
   approval:
@@ -2668,8 +2668,8 @@ questions:
   cohort: holdout5
 - id: q397
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.redispatch.drop_constants
+  kind: contract
+  expected_unit_id: contract.redispatch
   text: Which constant columns of the redispatch data are dropped at Silver?
   approval:
     status: approved
@@ -2690,8 +2690,8 @@ questions:
   cohort: holdout5
 - id: q403
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.redispatch.german_date_and_decimal
+  kind: contract
+  expected_unit_id: contract.redispatch
   text: How are the German date format and the comma decimals of the redispatch data parsed, and what
     happens to failures?
   approval:
@@ -2713,8 +2713,8 @@ questions:
   cohort: holdout5
 - id: q406
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.redispatch.work_identity_unverifiable
+  kind: contract
+  expected_unit_id: contract.redispatch
   text: Could the total work of a redispatch measure be checked against mean power times duration?
   approval:
     status: approved
@@ -2724,8 +2724,8 @@ questions:
   cohort: holdout5
 - id: q407
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.rees46.category_taxonomy_not_1to1
+  kind: contract
+  expected_unit_id: contract.rees46
   text: Is the category identifier of the shop events matched one to one with the category code?
   approval:
     status: approved
@@ -2746,8 +2746,8 @@ questions:
   cohort: holdout5
 - id: q413
   class: definitional_wording
-  kind: rule
-  expected_unit_id: rule.smard.metric_filter_id_consistent
+  kind: contract
+  expected_unit_id: contract.smard
   text: How is each SMARD metric related to its filter identifier?
   approval:
     status: approved
@@ -2769,7 +2769,7 @@ questions:
 - id: q417
   class: definitional_wording
   kind: model_card
-  expected_unit_id: model_card.honda_anomaly.anomaly
+  expected_unit_id: model_card.energy
   text: Which model card scores Honda site energy readings for anomalies?
   approval:
     status: approved
@@ -2780,7 +2780,7 @@ questions:
 - id: q418
   class: definitional_wording
   kind: model_card
-  expected_unit_id: model_card.load.load
+  expected_unit_id: model_card.energy
   text: Which model card gives the expected electricity load in MWh and uses a seasonal mean as fallback?
   approval:
     status: approved
@@ -2802,7 +2802,7 @@ questions:
 - id: q422
   class: definitional_wording
   kind: model_card
-  expected_unit_id: model_card.zone_generation.generation
+  expected_unit_id: model_card.energy
   text: Which model card estimates the generation in MWh of a control zone and uses the capacity factor
     as fallback?
   approval:
@@ -2913,7 +2913,7 @@ questions:
 - id: q451
   class: definitional_wording
   kind: approval_rule
-  expected_unit_id: approval_rule.r03
+  expected_unit_id: approval_rule.all_rules
   text: 'A model has a skill interval that lies completely under zero: what does the approval do?'
   approval:
     status: approved
@@ -2935,7 +2935,7 @@ questions:
 - id: q471
   class: definitional_wording
   kind: approval_rule
-  expected_unit_id: approval_rule.r06
+  expected_unit_id: approval_rule.all_rules
   text: What use is allowed for a model that has no ground truth?
   approval:
     status: approved
@@ -3002,7 +3002,7 @@ questions:
 - id: q479
   class: identifier_lookup
   kind: model_card
-  expected_unit_id: model_card.gene_pharmacogene.pharmacogene
+  expected_unit_id: model_card.genomics
   text: Show the model card of gene_pharmacogene.pharmacogene.
   approval:
     status: approved
@@ -3167,7 +3167,7 @@ questions:
 - id: q495
   class: identifier_lookup
   kind: model_card
-  expected_unit_id: model_card.price_quarter_hour.negative_price
+  expected_unit_id: model_card.energy
   text: Show the model card for price_quarter_hour.negative_price.
   approval:
     status: approved
@@ -3178,7 +3178,7 @@ questions:
 - id: q496
   class: identifier_lookup
   kind: model_card
-  expected_unit_id: model_card.survival.unit_lifetime
+  expected_unit_id: model_card.energy
   text: What are the known limits in the model card survival.unit_lifetime?
   approval:
     status: approved
@@ -3266,7 +3266,7 @@ questions:
 - id: q504
   class: definitional_wording
   kind: model_card
-  expected_unit_id: model_card.gene_cancer_role.cancer_role
+  expected_unit_id: model_card.genomics
   text: When must the model that assigns a cancer role to a gene be checked again?
   approval:
     status: approved

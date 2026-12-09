@@ -317,8 +317,8 @@ def process_query(
 
 # --- retrievers ---------------------------------------------------------------
 
-# Lower comes first; a rule belongs to its contract before it shares a source.
-TYPE_ORDER = {"rule_of": 0, "link": 0, "same_grain": 1, "same_source": 2}
+# Lower comes first; a link comes before a shared grain, then a shared source.
+TYPE_ORDER = {"link": 0, "same_grain": 1, "same_source": 2}
 
 
 class Graph:

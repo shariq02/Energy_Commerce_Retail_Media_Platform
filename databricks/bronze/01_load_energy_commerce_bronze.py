@@ -18,8 +18,8 @@
 
 # COMMAND ----------
 
-# DBTITLE 1,Shared library
-# MAGIC %run ./_bronze_common
+# DBTITLE 1,Common library
+# MAGIC %run ../_common
 
 # COMMAND ----------
 

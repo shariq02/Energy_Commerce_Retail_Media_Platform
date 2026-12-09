@@ -231,8 +231,27 @@ def test_the_derived_units_come_from_the_current_sources():
     kinds = {unit["kind"] for unit in units}
     assert kinds == set(kc.DERIVED_KINDS)
     ids = {unit["unit_id"] for unit in units}
-    assert "approval_rule.r01" in ids and "approval_rule.r13" not in ids
+    assert "approval_rule.all_rules" in ids and "model_card.energy" in ids
+    assert not any(unit_id.startswith("rule.") for unit_id in ids)
+    body = {unit["unit_id"]: unit["body"] for unit in units}
+    assert "Approval rule R01" in body["approval_rule.all_rules"]
+    assert "Approval rule R13" not in body["approval_rule.all_rules"]
     assert any(unit["ecosystem"] == "genomics" for unit in units)
+
+
+def test_a_contract_unit_holds_its_rules_and_a_card_unit_labels_its_tasks():
+    units = {unit["unit_id"]: unit for unit in kc.derived_units()}
+    assert "\n\nRule key_unique (smard): " in units["contract.smard"]["body"]
+    cards = units["model_card.energy"]["body"].split("\n\n")
+    assert all(part.startswith("[") for part in cards)
+    assert len(units["model_card.energy"]["sources"]) > 1
+
+
+def test_a_build_removes_the_files_of_a_retired_kind(tmp_path):
+    old = tmp_path / "rules" / "rule.smard.key_unique.md"
+    kc.write_text(old, "old")
+    plans = kc.plan_units(tmp_path)
+    assert any(plan.path == old and plan.action == "removed" for plan in plans)
 
 
 def test_every_question_names_a_unit_that_a_build_makes():

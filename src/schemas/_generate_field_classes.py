@@ -471,9 +471,9 @@ TABLE_COLUMN_RENAME_OVERRIDES = {
 }
 
 # Semantic Silver structures: tables and columns are declared once in
-# databricks/silver/_energy_commerce_common.py (SEMANTIC_STRUCTURES). A column is
+# databricks/_common.py (SEMANTIC_STRUCTURES). A column is
 # derived when the build computes it; otherwise it carries source values.
-SEMANTIC_COMMON = SILVER_ROOT / "_energy_commerce_common.py"
+COMMON_LIBRARY = ROOT / "databricks" / "_common.py"
 SEMANTIC_DERIVED = {
     "observation_key",
     "location_key",
@@ -579,24 +579,51 @@ SEMANTIC_DERIVED = {
 }
 
 
-def _semantic_namespace() -> dict:
-    """The notebook's module-level names; it holds only constants and function
-    definitions at module level (a fixed repo-local file, so exec is safe)."""
+def _stub_missing_modules() -> None:
+    """Spark and plotting are imports only at module level of the common library;
+    a stub stands in when the package is not installed (no Spark runs here)."""
+    import importlib
+    import sys
+    import types
+
+    for name in (
+        "pyspark",
+        "pyspark.sql",
+        "pyspark.sql.functions",
+        "pyspark.sql.window",
+        "matplotlib",
+        "matplotlib.pyplot",
+    ):
+        try:
+            importlib.import_module(name)
+        except ImportError:
+            module = types.ModuleType(name)
+            module.Column = module.DataFrame = module.Window = object
+            sys.modules[name] = module
+            parent, _, child = name.rpartition(".")
+            if parent:
+                setattr(sys.modules[parent], child, module)
+
+
+def _common_namespace() -> dict:
+    """The module-level names of the common library; it holds only constants and
+    function definitions at module level (a fixed repo-local file, so exec is
+    safe)."""
+    _stub_missing_modules()
     ns: dict = {}
-    text = SEMANTIC_COMMON.read_text(encoding="utf-8")
-    exec(compile(text, str(SEMANTIC_COMMON), "exec"), ns)  # noqa: S102
+    text = COMMON_LIBRARY.read_text(encoding="utf-8")
+    exec(compile(text, str(COMMON_LIBRARY), "exec"), ns)  # noqa: S102
     return ns
 
 
-GENOMICS_COMMON = SILVER_ROOT / "_genomics_common.py"
+def _semantic_namespace() -> dict:
+    """The energy and commerce Silver names of the common library."""
+    return _common_namespace()
 
 
 def _genomics_namespace() -> dict:
-    """The genomics library's module-level names (runs without Spark)."""
-    ns: dict = {}
-    text = GENOMICS_COMMON.read_text(encoding="utf-8")
-    exec(compile(text, str(GENOMICS_COMMON), "exec"), ns)  # noqa: S102
-    return ns
+    """The genomics Silver names of the common library (runs without Spark)."""
+    return _common_namespace()
 
 
 def _semantic_structures() -> tuple[dict, str]:
@@ -973,7 +1000,7 @@ def build_rows() -> list[dict]:
                     "semantic",
                 )
 
-    # --- genomics Silver structures (declared in _genomics_common.py) ---
+    # --- genomics Silver structures (declared in _common.py) ---
     gns = _genomics_namespace()
     genomics_tables = gns["GENOMICS_REFERENCE_TABLES"] | gns["GENOMICS_MAIN_TABLES"]
     for table in sorted(genomics_tables):

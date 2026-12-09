@@ -802,22 +802,14 @@ EDGES_FILE = "edges.jsonl"
 _GRAIN = re.compile(r"^\*\*Grain:\*\*\s*(.+?)\s*$", re.MULTILINE)
 
 
-def curated_graph(units: list[kc.Unit]) -> tuple[list[dict], list[dict], list[str]]:
-    """(nodes, edges, rules without a contract), by rule from the unit headers."""
-    ids = {unit.unit_id for unit in units}
+def curated_graph(units: list[kc.Unit]) -> tuple[list[dict], list[dict]]:
+    """(nodes, edges), by rule from the unit headers."""
     edges: set[tuple[str, str, str]] = set()
-    orphans: list[str] = []
     by_source: dict[str, list[str]] = defaultdict(list)
     by_grain: dict[str, list[str]] = defaultdict(list)
     for unit in units:
         for entry in unit.header["source"]:
             by_source[entry["path"]].append(unit.unit_id)
-        if unit.kind == "rule":
-            contract = f"contract.{unit.unit_id.split('.')[1]}"
-            if contract in ids:
-                edges.add((unit.unit_id, contract, "rule_of"))
-            else:
-                orphans.append(unit.unit_id)
         if unit.kind == "metric":
             for grain in _GRAIN.findall(unit.body):
                 by_grain[grain].append(unit.unit_id)
@@ -836,7 +828,7 @@ def curated_graph(units: list[kc.Unit]) -> tuple[list[dict], list[dict], list[st
         for unit in units
     ]
     records = [{"source": a, "target": b, "type": kind} for a, b, kind in sorted(edges)]
-    return nodes, records, sorted(orphans)
+    return nodes, records
 
 
 def write_graph(directory: Path, nodes: list[dict], edges: list[dict]) -> None:
@@ -1223,7 +1215,7 @@ def _write_build(ai_dir, corpus_dir, corpus, profile, hashes, new_id, stored) ->
     if profile.slug == MINILM.slug:
         version = write_keyword_index(folder / KEYWORD_FILE, corpus.chunks)
         if corpus.units is not None:
-            nodes, edges, _ = curated_graph(corpus.units)
+            nodes, edges = curated_graph(corpus.units)
             write_graph(folder / "graph", nodes, edges)
             # The readable copy of the curated graph is tracked.
             write_graph(ai_dir / "knowledge_graph", nodes, edges)

@@ -30,16 +30,14 @@
 
 # COMMAND ----------
 
-# DBTITLE 1,Gold and Silver shared libraries (read_gold, CATALOG, ...)
-# MAGIC %run ../gold/_gold_common
+# DBTITLE 1,Common library
+# MAGIC %run ../_common
 
 # COMMAND ----------
 
 # DBTITLE 1,Imports
-import contextlib as _contextlib
 import datetime as _dt
 import json as _json
-import os as _os
 import re as _re
 
 from pyspark.sql import DataFrame
@@ -221,7 +219,7 @@ def create_ml_registry_table(name: str, ddl: str, ecosystem: str) -> str:
 
 
 def ml_run_id() -> str:
-    return _dt.datetime.now(_dt.UTC).strftime("ml-%Y%m%dT%H%M%SZ")
+    return stage_run_id(ML_STAGE)
 
 
 # COMMAND ----------
@@ -303,12 +301,12 @@ def add_ml_provenance(
     rid: str,
     version: str = DATASET_VERSION,
 ) -> DataFrame:
-    return (
+    return add_stage_load_columns(
         df.withColumn("dataset_id", F.lit(dataset_id))
         .withColumn("dataset_version", F.lit(version))
-        .withColumn("ecosystem", F.lit(ecosystem))
-        .withColumn("_ml_loaded_at", F.current_timestamp())
-        .withColumn("_ml_run_id", F.lit(rid))
+        .withColumn("ecosystem", F.lit(ecosystem)),
+        ML_STAGE,
+        rid,
     )
 
 
@@ -321,94 +319,22 @@ def grain_key(*cols: str):
 # DBTITLE 1,Hard-fail gate
 
 
-AUDIT_DDL = (
-    "run_id string, run_date date, source string, stage string, component string, "
-    "metric_name string, metric_value double, status string, error_detail string, "
-    "recorded_at timestamp"
-)
-WATERMARK_DDL = (
-    "run_id string, source string, stage string, component string, "
-    "last_processed_ts timestamp, last_processed_row bigint, rows_written bigint, "
-    "status string, started_at timestamp, completed_at timestamp"
-)
-# Every audit row and every write mark is one Delta commit. Inside `batched_logs()`
-# the rows wait here and are appended once when the block ends.
-_LOG_BATCH = {"open": False, "audit": [], "watermark": []}
-
-
-def _log_row(kind: str, table: str, ddl: str, row: tuple) -> None:
-    if _LOG_BATCH["open"]:
-        _LOG_BATCH[kind].append(row)
-        return
-    spark.createDataFrame([row], ddl).write.format("delta").mode("append").saveAsTable(
-        table
-    )
-
-
-def start_log_batch() -> None:
-    """Hold the audit and watermark rows from now on, until `flush_log_batch` or
-    `stop_log_batch` appends them."""
-    _LOG_BATCH["open"] = True
-
-
-def flush_log_batch(min_rows: int = 0) -> None:
-    """Append the held rows (one commit per table) when at least `min_rows` rows are
-    held; the batch stays open."""
-    held = len(_LOG_BATCH["audit"]) + len(_LOG_BATCH["watermark"])
-    if held == 0 or held < min_rows:
-        return
-    for kind, table, ddl in (
-        ("audit", AUDIT_TABLE, AUDIT_DDL),
-        ("watermark", WATERMARK_TABLE, WATERMARK_DDL),
-    ):
-        rows, _LOG_BATCH[kind] = _LOG_BATCH[kind], []
-        if rows:
-            spark.createDataFrame(rows, ddl).write.format("delta").mode(
-                "append"
-            ).saveAsTable(table)
-
-
-def stop_log_batch() -> None:
-    """Append every held row and write each later row at once again."""
-    _LOG_BATCH["open"] = False
-    flush_log_batch()
-
-
-@_contextlib.contextmanager
-def batched_logs():
-    """Hold the audit and watermark rows of the block and append them once at its
-    end, also when the block fails, so a failed check is still stored."""
-    if _LOG_BATCH["open"]:
-        yield
-        return
-    start_log_batch()
-    try:
-        yield
-    finally:
-        stop_log_batch()
+# The audit and watermark rows go through the Silver buffers: one commit each, or one
+# per table inside `batched_logs()` (`start_log_batch`, `flush_log_batch`,
+# `stop_log_batch` and `batched_logs` are in the Silver library). The Silver writers
+# are kept under their own names here: the gate notebook defines its own `audit`.
+_silver_audit = audit
+_silver_watermark = watermark
 
 
 def log_watermark(
     rid: str, source: str, component: str, rows_written: int | None, started
 ) -> None:
     """One COMPLETE row for a finished write."""
-    _log_row(
-        "watermark",
-        WATERMARK_TABLE,
-        WATERMARK_DDL,
-        (
-            rid,
-            source,
-            ML_STAGE,
-            component,
-            None,
-            None,
-            None if rows_written is None else int(rows_written),
-            "COMPLETE",
-            started,
-            _dt.datetime.now(_dt.UTC),
-        ),
+    _silver_watermark(
+        component, source, rows_written, "COMPLETE", rid, started, stage=ML_STAGE
     )
+    log_now()
 
 
 def record_check(
@@ -423,23 +349,17 @@ def record_check(
 ) -> str:
     """Log a check to the audit table with stage='ml' without raising."""
     status = "PASS" if condition else "FAIL"
-    _log_row(
-        "audit",
-        AUDIT_TABLE,
-        AUDIT_DDL,
-        (
-            rid,
-            _dt.datetime.now(_dt.UTC).date(),
-            source,
-            ML_STAGE,
-            component,
-            metric_name,
-            metric_value,
-            status,
-            detail or None,
-            _dt.datetime.now(_dt.UTC),
-        ),
+    _silver_audit(
+        component,
+        source,
+        metric_name,
+        metric_value,
+        status=status,
+        error=detail or None,
+        rid=rid,
+        stage=ML_STAGE,
     )
+    log_now()
     return status
 
 
@@ -2544,83 +2464,11 @@ def write_stored_table(
 # DBTITLE 1,Findings export (src/findings/ml_findings/<source>.md)
 
 
-def _ml_findings_dir():
-    d = _os.path.join(repo_root(), "src", "findings", "ml_findings")
-    _os.makedirs(d, exist_ok=True)
-    return d
-
-
-ML_STALE_AFTER_HOURS = 24
-_ML_GEN_PAT = _re.compile(r"_Generated: (\d{4}-\d\d-\d\dT\d\d:\d\dZ)_")
-
-
-def _mark_ml_stale(block: str, now) -> str:
-    if "> STALE" in block:
-        return block
-    m = _ML_GEN_PAT.search(block)
-    if m:
-        gen = _dt.datetime.strptime(m.group(1), "%Y-%m-%dT%H:%MZ").replace(
-            tzinfo=_dt.UTC
-        )
-        if now - gen <= _dt.timedelta(hours=ML_STALE_AFTER_HOURS):
-            return block
-    head, _, rest = block.partition("\n## ")
-    title, _, tail = rest.partition("\n")
-    return (
-        f"{head}\n## {title}\n\n"
-        f"> STALE: not rewritten in the last {ML_STALE_AFTER_HOURS}h\n{tail}"
-    )
-
-
 def write_ml_findings(
     source: str, notebook_key: str, section_title: str, blocks: list
 ) -> None:
-    d = _ml_findings_dir()
-    md = _os.path.join(d, source + ".md")
-    now = _dt.datetime.now(tz=_dt.UTC)
-    lines = [
-        f"<!-- BEGIN {source}:{notebook_key} -->",
-        f"## {section_title}",
-        "",
-        f"_Generated: {now.strftime('%Y-%m-%dT%H:%MZ')}_",
-        "",
-    ]
-    for heading, body in blocks:
-        if body is None or str(body).strip() == "":
-            continue
-        lines += [f"### {heading}", "", str(body).rstrip(), ""]
-    lines.append(f"<!-- END {source}:{notebook_key} -->")
-    block = "\n".join(lines)
-    existing = ""
-    if _os.path.exists(md):
-        with open(md, encoding="utf-8") as fh:
-            existing = fh.read()
-    pat = _re.compile(
-        r"<!-- BEGIN "
-        + _re.escape(source)
-        + r":([\w.\-]+) -->.*?<!-- END "
-        + _re.escape(source)
-        + r":\1 -->",
-        _re.DOTALL,
-    )
-    kept = {
-        mm.group(1): _mark_ml_stale(mm.group(0), now) for mm in pat.finditer(existing)
-    }
-    kept[notebook_key] = block
-    intro = (
-        "_Auto-generated by the ML notebooks (`databricks/ml/`). "
-        "One `## ` section per (notebook, table); re-running a notebook "
-        "replaces its own sections, other sections are preserved and marked "
-        "STALE once older than 24h._"
-    )
-    header = f"# {source.upper()} ML FINDINGS\n\n{intro}\n\n"
-    body_out = "\n\n".join(kept[k] for k in sorted(kept))
-    out = header + body_out + "\n"
-    tmp = md + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        fh.write(out)
-    _os.replace(tmp, md)
-    print(f"findings export -> {md}  ('{notebook_key}', {len(kept)} section(s))")
+    """The ML findings file of an ecosystem: the Silver writer with the ML stage."""
+    write_silver_findings(source, notebook_key, section_title, blocks, stage=ML_STAGE)
 
 
 # COMMAND ----------
@@ -2718,38 +2566,8 @@ def inspect_ml_table(
                 f"target_n={d.get('target_n')} target_mean={d.get('target_mean')}",
             )
 
-    by_cat: dict[str, list] = {}
-    for cat, name, metric, obs, exp, status, sev, details in rows:
-        by_cat.setdefault(cat, []).append(
-            (name, metric, obs, exp, status, sev, details)
-        )
-    blocks = []
-    for cat in sorted(by_cat):
-        table_md = [
-            "| check | metric | observed | expected | status | severity | details |",
-            "|---|---|---|---|---|---|---|",
-        ]
-        for name, metric, obs, exp, status, sev, details in by_cat[cat]:
-            table_md.append(
-                f"| {name} | {metric} | {obs if obs is not None else ''} | "
-                f"{exp if exp is not None else ''} | {status} | {sev} | {details} |"
-            )
-        blocks.append((cat, "\n".join(table_md)))
     print(f"inspected {full}: {n_after} rows, {len(cols)} columns")
-    return blocks
-
-
-# COMMAND ----------
-
-# DBTITLE 1,Markdown table helper
-
-
-def markdown_table(headers: list[str], rows: list[tuple]) -> str:
-    lines = ["| " + " | ".join(headers) + " |", "|" + "---|" * len(headers)]
-    lines += [
-        "| " + " | ".join("" if v is None else str(v) for v in r) + " |" for r in rows
-    ]
-    return "\n".join(lines)
+    return check_blocks(rows)
 
 
 # COMMAND ----------

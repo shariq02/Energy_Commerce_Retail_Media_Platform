@@ -20,13 +20,8 @@
 
 # COMMAND ----------
 
-# DBTITLE 1,Semantic structures library (meter channels, weather families, grain)
-# MAGIC %run ../../silver/_energy_commerce_common
-
-# COMMAND ----------
-
-# DBTITLE 1,Gold library
-# MAGIC %run ../_gold_common
+# DBTITLE 1,Common library
+# MAGIC %run ../../_common
 
 # COMMAND ----------
 

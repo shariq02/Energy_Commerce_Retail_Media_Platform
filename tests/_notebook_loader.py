@@ -79,46 +79,21 @@ def _stub_matplotlib() -> None:
         sys.modules.setdefault("matplotlib.pyplot", pyplot)
 
 
-def load_eda_common() -> dict:
-    """`databricks/eda/_eda_common.py` alone: the pure functions only (Spark and
-    plotting imports are stubs)."""
+def load_common() -> dict:
+    """Executes `databricks/_common.py` into a fresh namespace and returns it --
+    the pure (non-Spark-API) functions of the Silver, genomics, Gold, EDA and Bronze
+    parts are callable directly out of the returned dict (Spark and plotting
+    imports are stubs)."""
     _stub_pyspark()
     _stub_matplotlib()
-    namespace: dict = {"__name__": "_eda_common_under_test"}
-    return _exec_notebook(
-        REPO_ROOT / "databricks" / "eda" / "_eda_common.py", namespace
-    )
+    namespace: dict = {"__name__": "_common_under_test"}
+    return _exec_notebook(REPO_ROOT / "databricks" / "_common.py", namespace)
 
 
-def load_silver_common() -> dict:
-    """Executes `databricks/silver/_silver_common.py` into a fresh namespace
-    and returns it -- the pure (non-Spark-API) functions defined there are
-    callable directly out of the returned dict."""
-    _stub_pyspark()
-    namespace: dict = {"__name__": "_silver_common_under_test"}
-    return _exec_notebook(
-        REPO_ROOT / "databricks" / "silver" / "_silver_common.py", namespace
-    )
-
-
-def load_genomics_common() -> dict:
-    """`_silver_common.py`, then `_genomics_common.py`: the `%run` chain of the
-    genomics Silver notebooks (pure functions only, as in `load_silver_common`)."""
-    namespace = load_silver_common()
-    return _exec_notebook(
-        REPO_ROOT / "databricks" / "silver" / "_genomics_common.py", namespace
-    )
-
-
-def load_gold_common() -> dict:
-    """Same as `load_silver_common`, then layers `_gold_common.py` on top --
-    reproducing the real notebook's own `%run ../silver/_silver_common` before
-    `%run ../../_gold_common`, so `ecosystem_for` etc. are present the same
-    way they are for the real Gold notebooks."""
-    namespace = load_silver_common()
-    return _exec_notebook(
-        REPO_ROOT / "databricks" / "gold" / "_gold_common.py", namespace
-    )
+# The layer libraries are cell groups of the one common library; the old loader
+# names stay so each test file keeps its fixture.
+load_eda_common = load_silver_common = load_genomics_common = load_common
+load_gold_common = load_common
 
 
 def load_wikipedia_library() -> dict:

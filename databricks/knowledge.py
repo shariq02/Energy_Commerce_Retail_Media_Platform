@@ -35,13 +35,12 @@
 
 # COMMAND ----------
 
-# DBTITLE 1,Gold library (check, inspection, findings writer)
-# MAGIC %run ./gold/_gold_common
+# DBTITLE 1,Common library
+# MAGIC %run ./_common
 
 # COMMAND ----------
 
 # DBTITLE 1,Imports and the chunker and embedder of the repository
-import datetime as _dt
 import os
 import re
 import sys
@@ -110,15 +109,16 @@ KNOWLEDGE_SKIP_DISTINCT = frozenset(
 
 
 def knowledge_run_id():
-    return _dt.datetime.now(_dt.UTC).strftime("knowledge-%Y%m%dT%H%M%SZ")
+    return stage_run_id(KNOWLEDGE_STAGE)
 
 
 def add_knowledge_provenance(df, source_dataset, rid):
-    return (
-        df.withColumn("source_system", F.lit(SOURCE_SYSTEM))
-        .withColumn("source_dataset", F.lit(source_dataset))
-        .withColumn("_knowledge_loaded_at", F.current_timestamp())
-        .withColumn("_knowledge_run_id", F.lit(rid))
+    return add_stage_load_columns(
+        df.withColumn("source_system", F.lit(SOURCE_SYSTEM)).withColumn(
+            "source_dataset", F.lit(source_dataset)
+        ),
+        KNOWLEDGE_STAGE,
+        rid,
     )
 
 

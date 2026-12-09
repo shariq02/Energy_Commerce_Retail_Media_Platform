@@ -22,8 +22,8 @@
 
 # COMMAND ----------
 
-# DBTITLE 1,Semantic structures library
-# MAGIC %run ../_energy_commerce_common
+# DBTITLE 1,Common library
+# MAGIC %run ../../_common
 
 # COMMAND ----------
 
