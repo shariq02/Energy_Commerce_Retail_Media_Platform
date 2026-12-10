@@ -730,21 +730,31 @@ def stop_server(process: Any) -> None:
         process.kill()
 
 
-def output_tail(text: str, lines: int = 15) -> str:
-    return cm.redact("\n".join(text.splitlines()[-lines:]))[-2000:]
+def output_tail(text: str, lines: int = 15, chars: int = 2000) -> str:
+    return cm.redact("\n".join(text.splitlines()[-lines:]))[-chars:]
 
 
 ERROR_WORDS = ("error", "exception", "killed", "memory", "illegal", "unsupported")
+EXCEPTION_LINE = re.compile(r"\b\w+(?:Error|Exception)(?::|$)")
+COLOUR_CODE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def log_text(path: Path) -> str:
+    if not path.is_file():
+        return ""
+    return COLOUR_CODE.sub("", path.read_text(encoding="utf-8", errors="replace"))
 
 
 def log_tail(path: Path) -> str:
-    """The first lines that name an error (the root cause) and the last lines."""
-    if not path.is_file():
-        return ""
-    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-    first = [ln for ln in lines if any(w in ln.lower() for w in ERROR_WORDS)][:6]
+    """The first lines that name an exception (the root cause) and the last lines.
+    Warning lines are skipped; a log without an exception gives its error words."""
+    lines = [ln for ln in log_text(path).splitlines() if "Warning:" not in ln]
+    first = [ln for ln in lines if EXCEPTION_LINE.search(ln)] or [
+        ln for ln in lines if any(w in ln.lower() for w in ERROR_WORDS)
+    ]
+    first = first[:6]
     tail = [ln for ln in lines[-4:] if ln not in first]
-    return cm.redact("\n".join([*first, *tail]))[-2000:]
+    return cm.redact("\n".join(ln[:300] for ln in [*first, *tail]))[:2000]
 
 
 def evaluate_local(
@@ -773,6 +783,7 @@ def evaluate_local(
         served = config["local_model"]
         process = start_server(python, backend, model_path, served, log_path)
         if not wait_ready(backend, process, limits["start_seconds"]):
+            kc.show(output_tail(log_text(log_path), lines=60, chars=20000))
             row["detail"] = "the server did not start; " + log_tail(log_path)
             return row, None
         row["start_seconds"] = int(time.monotonic() - started)

@@ -359,6 +359,21 @@ def test_a_server_log_keeps_the_first_error_lines_and_the_last_lines(tmp_path):
     assert inf.log_tail(tmp_path / "missing.log") == ""
 
 
+def test_a_server_log_puts_the_exception_before_warnings_and_error_words(tmp_path):
+    log = tmp_path / "server.log"
+    lines = [
+        "api_server.py:24: DeprecationWarning: unsupported in a future version",
+        *[f"\x1b[31mERROR\x1b[0m [core.py:1] frame {n}" for n in range(10)],
+        "\x1b[31mERROR\x1b[0m [core.py:1] ValueError: root cause",
+        *[f"trace {n}" for n in range(30)],
+        "RuntimeError: Engine core initialization failed.",
+    ]
+    log.write_text("\n".join(lines), encoding="utf-8")
+    text = inf.log_tail(log)
+    assert text.startswith("ERROR [core.py:1] ValueError: root cause")
+    assert "RuntimeError" in text and "Warning" not in text and "frame 0" not in text
+
+
 def test_the_findings_hold_every_section():
     run = evaluated({"q001": ["energy_get_metric"], "q002": []})
     holdout = inf.of_split(run, ql.HOLDOUT)
