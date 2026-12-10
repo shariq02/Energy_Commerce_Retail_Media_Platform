@@ -9,6 +9,22 @@
 # unique across all servers and the tools of a server are sorted by name. The one
 # table of shared_conformed that a server may list is metric_definition.
 #
+# A server of one ecosystem (its ecosystem has metrics in ai/tools/metrics.yml) gets
+# its standard tools from those metrics: <ecosystem>_get_metric and
+# <ecosystem>_compare_periods for marts with dates, a grouped <ecosystem>_get_metric
+# for marts without dates (<ecosystem>_get_grouped_metric when it has both). Other
+# tools are written in ai/mcp_servers/server.py. A server with schemas reads
+# Databricks with its own token, ECRMAP_TOOLS_<SERVER>_TOKEN of .env.
+#
+# Per server, besides the scope:
+#   open_data    true: the source values of the ecosystem may be shown (quarantine
+#                values, stored predictions)
+#   tool_note    a sentence that the description of the grouped metric tool adds
+#   route_terms  words of a question that send it to the agent of the server
+#   check        python -m ai.mcp_servers.check: tables that must be readable
+#                (allowed) or refused besides the ones it derives, and the test calls
+#                (a made tool without a call gets one from its first metric)
+#
 # Per tool (the contract, checked by python -m ai.mcp_servers.contracts):
 #   version      counts compatible revisions; a breaking change is a new tool name
 #   status       active | deprecated (a deprecated tool names replaced_by)
@@ -35,6 +51,16 @@ servers:
     # the quality log is for the trust annotation, the metric table for the check
     extra_tables: [quality.quality_audit_log, shared_conformed.metric_definition]
     allowed_agents: [energy_specialist]
+    open_data: true
+    route_terms: [energy, electricity, power, market price, price, prices, generation, carrier, renewable, wind, solar, grid, forecast error, site, consumption, temperature, weather, mwh, kwh]
+    check:
+      refused: [energy_silver.energy_component, energy_gold.capacity_plan]
+      calls:
+        - {tool: energy_analyse_market_conditions, arguments: {market_area_code: de_lu}}
+        - {tool: energy_analyse_weather_conditions, arguments: {location_key: "*"}}
+        - {tool: energy_compare_periods, arguments: {metric_key: average_market_price}}
+        - {tool: energy_get_metric, arguments: {metric_key: average_market_price, filters: {market_area_code: de_lu}, limit: 10}}
+        - {tool: energy_get_metric, arguments: {metric_key: site_energy_consumption, limit: 10}}
     tools:
       energy_analyse_market_conditions:
         version: 1
@@ -51,62 +77,89 @@ servers:
         changes:
           - {date: "2026-10-28", version: 1, kind: new, note: first version}
       energy_compare_periods:
-        version: 1
-        status: active
-        replaced_by: null
-        errors: [unknown_metric, wrong_ecosystem, invalid_argument, range_outside_data, internal_error]
-        changes:
-          - {date: "2026-10-28", version: 1, kind: new, note: first version}
-      energy_get_metric:
         version: 2
         status: active
         replaced_by: null
         errors: [unknown_metric, wrong_ecosystem, invalid_argument, range_outside_data, internal_error]
         changes:
           - {date: "2026-10-28", version: 1, kind: new, note: first version}
+          - {date: "2026-12-10", version: 2, kind: description, note: made from metrics.yml; the same words on one line}
+      energy_get_metric:
+        version: 3
+        status: active
+        replaced_by: null
+        errors: [unknown_metric, wrong_ecosystem, invalid_argument, range_outside_data, internal_error]
+        changes:
+          - {date: "2026-10-28", version: 1, kind: new, note: first version}
           - {date: "2026-12-08", version: 2, kind: description, note: the metric names of the rebuilt marts}
+          - {date: "2026-12-10", version: 3, kind: description, note: made from metrics.yml; the same words on one line}
 
   commerce_tools:
     ecosystem: commerce
     schemas: [commerce_analytics]
     extra_tables: [quality.quality_audit_log, shared_conformed.metric_definition]
     allowed_agents: [commerce_specialist]
+    open_data: true
+    route_terms: [commerce, retail, shop, sales, revenue, session, sessions, purchase, purchases, cart, product, products, category, customer, customers, demand, ga4, rees46]
+    check:
+      refused: [commerce_silver.commerce_event, commerce_gold.commerce_event]
+      calls:
+        - {tool: commerce_compare_periods, arguments: {metric_key: ga4_sessions}}
+        - {tool: commerce_get_metric, arguments: {metric_key: rees46_event_demand, limit: 10}}
     tools:
       commerce_compare_periods:
-        version: 1
-        status: active
-        replaced_by: null
-        errors: [unknown_metric, wrong_ecosystem, invalid_argument, range_outside_data, internal_error]
-        changes:
-          - {date: "2026-10-28", version: 1, kind: new, note: first version}
-      commerce_get_metric:
         version: 2
         status: active
         replaced_by: null
         errors: [unknown_metric, wrong_ecosystem, invalid_argument, range_outside_data, internal_error]
         changes:
           - {date: "2026-10-28", version: 1, kind: new, note: first version}
+          - {date: "2026-12-10", version: 2, kind: description, note: made from metrics.yml; the same words on one line}
+      commerce_get_metric:
+        version: 3
+        status: active
+        replaced_by: null
+        errors: [unknown_metric, wrong_ecosystem, invalid_argument, range_outside_data, internal_error]
+        changes:
+          - {date: "2026-10-28", version: 1, kind: new, note: first version}
           - {date: "2026-12-08", version: 2, kind: description, note: the metric names of the rebuilt marts}
+          - {date: "2026-12-10", version: 3, kind: description, note: made from metrics.yml; the same words on one line}
 
   genomics_tools:
     ecosystem: genomics
     schemas: [genomics_analytics]
     extra_tables: [quality.quality_audit_log, shared_conformed.metric_definition]
     allowed_agents: [genomics_specialist]
+    tool_note: counts and averages only, no gene or variant rows
+    route_terms: [genomics, gene, genes, variant, variants, disease, diseases, genetic, allele, pathogenic, pharmacogene, clinical significance, classification, population]
+    check:
+      refused: [genomics_gold.gene_profile]
+      calls:
+        - {tool: genomics_get_metric, arguments: {metric_key: review_queue_variant_count}}
     tools:
       genomics_get_metric:
-        version: 1
+        version: 2
         status: active
         replaced_by: null
         errors: [unknown_metric, wrong_ecosystem, invalid_argument, internal_error]
         changes:
           - {date: "2026-12-08", version: 1, kind: new, note: first version}
+          - {date: "2026-12-10", version: 2, kind: description, note: made from metrics.yml; the same words on one line}
 
   ml_tools:
     ecosystem: both
     schemas: [ml_models]
     extra_tables: []
     allowed_agents: [ml_forecasting]
+    route_terms: [model, models, model card, forecast model, prediction, predictions, predicted, drift, monitoring, retrain]
+    check:
+      allowed: [ml_models.model_registry, ml_models.monitoring_results, ml_models.model_predictions, ml_models.flags]
+      refused: [quality.quality_audit_log, energy_gold.capacity_plan, energy_ml_datasets.dataset_unit]
+      calls:
+        - {tool: ml_read_model_card, arguments: {task_id: price_daily.price}}
+        - {tool: ml_read_monitoring, arguments: {task_id: lapse_ga4.return, limit: 5}}
+        - {tool: ml_read_monitoring, arguments: {task_id: lapse_ga4.return, kind: flags, limit: 5}}
+        - {tool: ml_read_predictions, arguments: {task_id: session_purchase_rees46.purchase, limit: 5}}
     tools:
       ml_read_model_card:
         version: 1
@@ -136,6 +189,15 @@ servers:
     schemas: [quality]
     extra_tables: []
     allowed_agents: [dq_trust, guardrail_check]
+    route_terms: [data quality, quality, quality check, quarantine, quarantined, pipeline, pipelines, watermark, freshness, field class, failed check, failed checks]
+    check:
+      allowed: [quality.quality_audit_log, quality.quarantine, quality.pipeline_watermarks, quality.field_class_registry]
+      refused: [ml_models.model_registry, energy_gold.capacity_plan]
+      calls:
+        - {tool: dq_read_field_class, arguments: {limit: 5}}
+        - {tool: dq_read_quality_log, arguments: {source: smard, limit: 5}}
+        - {tool: dq_read_quarantine, arguments: {source_system: dwd, limit: 3}}
+        - {tool: dq_read_watermarks, arguments: {source: smard, limit: 5}}
     tools:
       dq_read_field_class:
         version: 1
@@ -185,6 +247,9 @@ servers:
       - genomics_specialist
       - ml_forecasting
       - dq_trust
+    check:
+      calls:
+        - {tool: knowledge_retrieve, arguments: {query: what is the grain of the average market price metric, k: 3}}
     tools:
       knowledge_retrieve:
         version: 1

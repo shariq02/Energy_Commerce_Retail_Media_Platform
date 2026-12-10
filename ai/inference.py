@@ -43,7 +43,7 @@ import subprocess
 import sys
 import tarfile
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -84,7 +84,8 @@ TOOL_CLASSES = (
     "quality_record",
     "knowledge_lookup",
 )
-TOOL_KINDS = ("energy", "commerce", "genomics", "platform")
+# the ecosystems of servers.yml, and the platform (models, quality, knowledge)
+TOOL_KINDS = (*cm.domain_ecosystems(cm.load_scopes()), "platform")
 TRANSIENT_HTTP = frozenset({408, 429, 500, 502, 503, 504})
 OK = "ok"
 FAILED = "failed"
@@ -112,6 +113,20 @@ class Settings:
 
     host: str = ""
     headers: Callable[[], dict[str, str]] = dict
+
+
+def hosted_settings(values: Mapping[str, str]) -> Settings:
+    """The settings of the hosted endpoints outside Databricks, from the values of
+    `.env`: the workspace host and the token of the serving endpoints."""
+    needed = ("DATABRICKS_HOST", cm.SERVING_TOKEN_KEY)
+    missing = [key for key in needed if not values.get(key)]
+    if missing:
+        raise RuntimeError(f".env has no {', '.join(missing)}")
+    token = values[cm.SERVING_TOKEN_KEY]
+    return Settings(
+        host=values["DATABRICKS_HOST"],
+        headers=lambda: {"Authorization": f"Bearer {token}"},
+    )
 
 
 def load_config(path: Path = CONFIG) -> dict:
@@ -172,6 +187,8 @@ class Reply:
     transient: bool = False
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
+    # "length" when the reply stopped at max_tokens
+    finish_reason: str | None = None
 
 
 def request_body(
@@ -270,7 +287,9 @@ def chat(
         else:
             try:
                 body = response.json()
-                message = body["choices"][0]["message"]
+                choice = body["choices"][0]
+                message = choice["message"]
+                reply.finish_reason = choice.get("finish_reason")
                 reply.text = message_text(message.get("content"))
                 reply.tool_calls = parse_tool_calls(message.get("tool_calls"))
                 usage = body.get("usage") or {}

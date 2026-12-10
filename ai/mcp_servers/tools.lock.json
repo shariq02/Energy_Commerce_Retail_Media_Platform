@@ -7,7 +7,7 @@
           "openWorldHint": false,
           "readOnlyHint": true
         },
-        "description": "Compare one commerce metric between period a and period b: the value of each\n    period, the change and the relative change. Give all four dates or none; with\n    none, b is the last 30 days of the data and a the 30 days before. filters maps a\n    dimension of the metric to a value; '*' means all values.",
+        "description": "Compare one commerce metric between period a and period b: the value of each period, the change and the relative change. Give all four dates or none; with none, b is the last 30 days of the data and a the 30 days before. filters maps a dimension of the metric to a value; '*' means all values.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {
@@ -273,13 +273,13 @@
           "type": "object"
         }
       },
-      "definition_hash": "02dda422a09292a71b41760426b007bc35588c72b75504ebc491c79be726b208",
+      "definition_hash": "7c934eba52018e9814d434f637a87f212ae0c99ea641d763f54f2ab261113c90",
       "evaluated_version": {
         "commerce_specialist": null
       },
       "server": "commerce_tools",
       "status": "active",
-      "version": 1
+      "version": 2
     },
     "commerce_get_metric": {
       "definition": {
@@ -287,7 +287,7 @@
           "openWorldHint": false,
           "readOnlyHint": true
         },
-        "description": "Daily values of one commerce metric (ga4_sessions, ga4_revenue,\n    rees46_event_demand, category_purchases, purchase_session_share) with the unit.\n    filters maps a dimension of the metric to a value; '*' means all values. Without\n    dates it uses the last 30 days of the data.",
+        "description": "Daily values of one commerce metric (ga4_sessions, ga4_revenue, rees46_event_demand, category_purchases, purchase_session_share) with the unit. filters maps a dimension of the metric to a value; '*' means all values. Without dates it uses the last 30 days of the data.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {
@@ -502,13 +502,13 @@
           "type": "object"
         }
       },
-      "definition_hash": "f9dc94d9dbdf252fcc5600f7ac9c87fcbb381c8f8098e1cc278a313fead9f684",
+      "definition_hash": "bb234f1ba66d022747783a162b1cfb8687b39e005338c18bc89c5d8d946d756c",
       "evaluated_version": {
         "commerce_specialist": null
       },
       "server": "commerce_tools",
       "status": "active",
-      "version": 2
+      "version": 3
     },
     "dq_read_field_class": {
       "definition": {
@@ -1481,7 +1481,7 @@
           "openWorldHint": false,
           "readOnlyHint": true
         },
-        "description": "Compare one energy metric between period a and period b: the value of each\n    period, the change and the relative change. Give all four dates or none; with\n    none, b is the last 30 days of the data and a the 30 days before. filters maps a\n    dimension of the metric to a value; '*' means all values.",
+        "description": "Compare one energy metric between period a and period b: the value of each period, the change and the relative change. Give all four dates or none; with none, b is the last 30 days of the data and a the 30 days before. filters maps a dimension of the metric to a value; '*' means all values.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {
@@ -1747,13 +1747,13 @@
           "type": "object"
         }
       },
-      "definition_hash": "4ea615618fb501cc8b2159ee1535ce175e72c672d31af617f1a034b0570cb7ff",
+      "definition_hash": "2828e048e22daa8bf88fd7598b11b39c05e62de069ca1ada86f88c11c65a93aa",
       "evaluated_version": {
         "energy_specialist": null
       },
       "server": "energy_tools",
       "status": "active",
-      "version": 1
+      "version": 2
     },
     "energy_get_metric": {
       "definition": {
@@ -1761,7 +1761,7 @@
           "openWorldHint": false,
           "readOnlyHint": true
         },
-        "description": "Daily values of one energy metric (generation_by_carrier, average_market_price,\n    price_volatility, negative_price_intervals, renewable_share,\n    forecast_mean_absolute_error, grid_intervention_energy, site_energy_consumption,\n    site_energy_weather_context, national_mean_air_temperature) with the unit.\n    filters maps a dimension of the metric to a value; '*' means all values. Without\n    dates it uses the last 30 days of the data.",
+        "description": "Daily values of one energy metric (generation_by_carrier, average_market_price, price_volatility, negative_price_intervals, renewable_share, forecast_mean_absolute_error, grid_intervention_energy, site_energy_consumption, site_energy_weather_context, national_mean_air_temperature) with the unit. filters maps a dimension of the metric to a value; '*' means all values. Without dates it uses the last 30 days of the data.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {
@@ -1976,13 +1976,13 @@
           "type": "object"
         }
       },
-      "definition_hash": "c3d8976d3c61947f08e808e6454be5350518fdcda9d888324f21dadfa3a4450f",
+      "definition_hash": "2ac2e2735548641b724245a9c6dfd11a1632504f142b41d05afbde72499db6cd",
       "evaluated_version": {
         "energy_specialist": null
       },
       "server": "energy_tools",
       "status": "active",
-      "version": 2
+      "version": 3
     },
     "genomics_get_metric": {
       "definition": {
@@ -1990,7 +1990,7 @@
           "openWorldHint": false,
           "readOnlyHint": true
         },
-        "description": "One value per group of a genomics metric (gene_count, disease_count,\n    genetic_test_count, review_queue_variant_count, pathogenic_mean_allele_frequency,\n    classification_change_count): counts and averages only, no gene or variant rows.\n    filters maps a dimension of the metric to a value; '*' means all values.",
+        "description": "One value per group of a genomics metric (gene_count, disease_count, genetic_test_count, review_queue_variant_count, pathogenic_mean_allele_frequency, classification_change_count): counts and averages only, no gene or variant rows. filters maps a dimension of the metric to a value; '*' means all values.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {
@@ -2171,13 +2171,13 @@
           "type": "object"
         }
       },
-      "definition_hash": "4134f91f4ec1e3fcbacd6d0ffead29a0ea8ae9b312607b454e4d85063c05c694",
+      "definition_hash": "47ed29c8e4fe8a277ffd3ea72b86bf7478e849eb9acab15d164ae72690097c22",
       "evaluated_version": {
         "genomics_specialist": null
       },
       "server": "genomics_tools",
       "status": "active",
-      "version": 1
+      "version": 2
     },
     "knowledge_retrieve": {
       "definition": {

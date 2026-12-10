@@ -7,11 +7,12 @@ Date: October 2026
 Model tools: the card is a file of `src/model_cards/`; its path comes from the list
 of card files, never from the argument. Monitoring rows and predictions are read from
 `ml_models` for one task, newest first. The predictions of a genomics task are not
-given, because they carry source keys.
+given, because they carry source keys; only the ecosystems with `open_data` in
+`servers.yml` get their predictions.
 
 Quality tools: fixed filters on the four quality tables, newest rows first. The
 quarantine holds raw source strings (`offending_value`): they are given only for the
-sources of energy and commerce, cleaned and cut, and marked as source text.
+sources of the `open_data` ecosystems, cleaned and cut, and marked as source text.
 
 Knowledge tool: `ai.knowledge.search.retrieve()` in production mode, so it reads only
 the curated corpus at its designated build, with the config of the designation. The
@@ -40,7 +41,8 @@ DQ_SCOPE = SCOPES["dq_tools"]
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CARD_DIR = REPO_ROOT / "src" / "model_cards"
 SOURCE_MAP = REPO_ROOT / "src" / "schemas" / "reference" / "source_ecosystem_map.yml"
-OPEN_ECOSYSTEMS = ("energy", "commerce")
+# the ecosystems whose source values may be shown (`open_data` in servers.yml)
+OPEN_ECOSYSTEMS = tuple(s.ecosystem for s in SCOPES.values() if s.open_data)
 CARD_LIMIT = 20_000
 LIMIT_MAX = 200
 QUERY_MAX = 500
@@ -220,7 +222,7 @@ def read_predictions(
         raise cm.ToolFailure(
             "invalid_argument",
             f"the predictions of {task_id} are not given by this tool",
-            "predictions are given for energy and commerce tasks only",
+            f"predictions are given for {' and '.join(OPEN_ECOSYSTEMS)} tasks only",
         )
     params = {
         "task_id": task_id,
@@ -302,8 +304,8 @@ def _dq_result(
                 row[name] = cm.clean_text(row[name])
     if hidden:
         envelope["warnings"].append(
-            f"offending_value is hidden in {hidden} rows: not an energy or commerce "
-            "source"
+            f"offending_value is hidden in {hidden} rows: not a source of "
+            f"{' or '.join(OPEN_ECOSYSTEMS)}"
         )
     if rows and any(name in rows[0] for name in UNTRUSTED):
         envelope["warnings"].append(

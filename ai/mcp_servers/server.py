@@ -6,8 +6,13 @@ Date: October 2026
 
 Start: python -m ai.mcp_servers.server energy_tools (the name of servers.yml). A
 server prints nothing on stdout (the protocol uses it); logs go to stderr. The tools
-of a server are listed sorted by name. Every argument that is not listed is refused:
-the SDK builds the argument model of a tool without a rule for extra fields, so
+of a server are listed sorted by name. The standard tools of each ecosystem in
+metrics.yml are made from its metrics, so a new ecosystem needs no code here:
+`<ecosystem>_get_metric` and `<ecosystem>_compare_periods` for marts with dates, a
+grouped `<ecosystem>_get_metric` for marts without dates (`_get_grouped_metric` when
+the ecosystem has both); the description lists the metric keys. A tool with its own
+logic (the energy analyses) is written below. Every argument that is not listed is
+refused: the SDK builds the argument model of a tool without a rule for extra fields, so
 `make_strict` sets `extra = forbid` and builds the schema again. The cross-ecosystem
 server has no tool, because no method and no mart for such a question exist, and no
 identity may be invented between ecosystems. The knowledge server imports its
@@ -59,86 +64,105 @@ def energy_analyse_weather_conditions(
     return an.analyse_weather_conditions(location_key, start, end)
 
 
-def energy_compare_periods(
-    metric_key: str,
-    filters: dict[str, str] | None = None,
-    a_start: date | None = None,
-    a_end: date | None = None,
-    b_start: date | None = None,
-    b_end: date | None = None,
-) -> an.PeriodComparison:
-    """Compare one energy metric between period a and period b: the value of each
-    period, the change and the relative change. Give all four dates or none; with
-    none, b is the last 30 days of the data and a the 30 days before. filters maps a
-    dimension of the metric to a value; '*' means all values."""
-    return an.compare_periods(
-        "energy", metric_key, filters, (a_start, a_end), (b_start, b_end)
-    )
+# --- the standard tools of each ecosystem ---------------------------------------
+
+FILTERS = "filters maps a dimension of the metric to a value; '*' means all values."
+LAST_DAYS = "Without dates it uses the last 30 days of the data."
+SAMPLE_LIMIT = 10
 
 
-def energy_get_metric(
-    metric_key: str,
-    filters: dict[str, str] | None = None,
-    start: date | None = None,
-    end: date | None = None,
-    limit: int = cm.ROW_CAP,
-) -> an.MetricSeries:
-    """Daily values of one energy metric (generation_by_carrier, average_market_price,
-    price_volatility, negative_price_intervals, renewable_share,
-    forecast_mean_absolute_error, grid_intervention_energy, site_energy_consumption,
-    site_energy_weather_context, national_mean_air_temperature) with the unit.
-    filters maps a dimension of the metric to a value; '*' means all values. Without
-    dates it uses the last 30 days of the data."""
-    return an.get_metric("energy", metric_key, filters, start, end, limit)
+def _named(function: Callable, name: str, text: str) -> Callable:
+    """The function under the tool name, with the description as its docstring (the
+    SDK takes both from the function)."""
+    function.__name__ = function.__qualname__ = name
+    function.__doc__ = text
+    return function
 
 
-# --- commerce -------------------------------------------------------------------
+def metric_tools(ecosystem: str) -> list[tuple[Callable, dict]]:
+    """(tool, sample arguments) of the standard tools of one ecosystem, made from its
+    metrics in metrics.yml; the check calls each tool with its sample arguments."""
+    domain = an.DOMAINS[ecosystem]
+    dated = [key for key, metric in domain.metrics.items() if metric.dated]
+    grouped = [key for key, metric in domain.metrics.items() if not metric.dated]
+    made: list[tuple[Callable, dict]] = []
+    if dated:
+
+        def get_metric(
+            metric_key: str,
+            filters: dict[str, str] | None = None,
+            start: date | None = None,
+            end: date | None = None,
+            limit: int = cm.ROW_CAP,
+        ) -> an.MetricSeries:
+            return an.get_metric(ecosystem, metric_key, filters, start, end, limit)
+
+        def compare_periods(
+            metric_key: str,
+            filters: dict[str, str] | None = None,
+            a_start: date | None = None,
+            a_end: date | None = None,
+            b_start: date | None = None,
+            b_end: date | None = None,
+        ) -> an.PeriodComparison:
+            return an.compare_periods(
+                ecosystem, metric_key, filters, (a_start, a_end), (b_start, b_end)
+            )
+
+        series_text = (
+            f"Daily values of one {ecosystem} metric ({', '.join(dated)}) with the "
+            f"unit. {FILTERS} {LAST_DAYS}"
+        )
+        compare_text = (
+            f"Compare one {ecosystem} metric between period a and period b: the value "
+            "of each period, the change and the relative change. Give all four dates "
+            "or none; with none, b is the last 30 days of the data and a the 30 days "
+            f"before. {FILTERS}"
+        )
+        made += [
+            (
+                _named(compare_periods, f"{ecosystem}_compare_periods", compare_text),
+                {"metric_key": dated[0]},
+            ),
+            (
+                _named(get_metric, f"{ecosystem}_get_metric", series_text),
+                {"metric_key": dated[0], "limit": SAMPLE_LIMIT},
+            ),
+        ]
+    if grouped:
+
+        def get_grouped_metric(
+            metric_key: str,
+            filters: dict[str, str] | None = None,
+            limit: int = cm.ROW_CAP,
+        ) -> an.GroupedMetric:
+            return an.get_grouped_metric(ecosystem, metric_key, filters, limit)
+
+        note = f": {domain.scope.tool_note}" if domain.scope.tool_note else ""
+        group_text = (
+            f"One value per group of a {ecosystem} metric ({', '.join(grouped)})"
+            f"{note}. {FILTERS}"
+        )
+        suffix = "get_grouped_metric" if dated else "get_metric"
+        made.append(
+            (
+                _named(get_grouped_metric, f"{ecosystem}_{suffix}", group_text),
+                {"metric_key": grouped[0]},
+            )
+        )
+    return made
 
 
-def commerce_compare_periods(
-    metric_key: str,
-    filters: dict[str, str] | None = None,
-    a_start: date | None = None,
-    a_end: date | None = None,
-    b_start: date | None = None,
-    b_end: date | None = None,
-) -> an.PeriodComparison:
-    """Compare one commerce metric between period a and period b: the value of each
-    period, the change and the relative change. Give all four dates or none; with
-    none, b is the last 30 days of the data and a the 30 days before. filters maps a
-    dimension of the metric to a value; '*' means all values."""
-    return an.compare_periods(
-        "commerce", metric_key, filters, (a_start, a_end), (b_start, b_end)
-    )
-
-
-def commerce_get_metric(
-    metric_key: str,
-    filters: dict[str, str] | None = None,
-    start: date | None = None,
-    end: date | None = None,
-    limit: int = cm.ROW_CAP,
-) -> an.MetricSeries:
-    """Daily values of one commerce metric (ga4_sessions, ga4_revenue,
-    rees46_event_demand, category_purchases, purchase_session_share) with the unit.
-    filters maps a dimension of the metric to a value; '*' means all values. Without
-    dates it uses the last 30 days of the data."""
-    return an.get_metric("commerce", metric_key, filters, start, end, limit)
-
-
-# --- genomics -------------------------------------------------------------------
-
-
-def genomics_get_metric(
-    metric_key: str,
-    filters: dict[str, str] | None = None,
-    limit: int = cm.ROW_CAP,
-) -> an.GroupedMetric:
-    """One value per group of a genomics metric (gene_count, disease_count,
-    genetic_test_count, review_queue_variant_count, pathogenic_mean_allele_frequency,
-    classification_change_count): counts and averages only, no gene or variant rows.
-    filters maps a dimension of the metric to a value; '*' means all values."""
-    return an.get_grouped_metric("genomics", metric_key, filters, limit)
+MADE = {
+    domain.scope.server: metric_tools(ecosystem)
+    for ecosystem, domain in an.DOMAINS.items()
+}
+# tool name -> the arguments of its call in the check
+SAMPLE_CALLS = {
+    function.__name__: arguments
+    for tools in MADE.values()
+    for function, arguments in tools
+}
 
 
 # --- models ---------------------------------------------------------------------
@@ -223,15 +247,12 @@ def knowledge_retrieve(
 
 # --- the servers ----------------------------------------------------------------
 
-TOOLS: dict[str, tuple[Callable, ...]] = {
+# the written tools of each server; the made tools are added to them
+WRITTEN: dict[str, tuple[Callable, ...]] = {
     "energy_tools": (
         energy_analyse_market_conditions,
         energy_analyse_weather_conditions,
-        energy_compare_periods,
-        energy_get_metric,
     ),
-    "commerce_tools": (commerce_compare_periods, commerce_get_metric),
-    "genomics_tools": (genomics_get_metric,),
     "ml_tools": (ml_read_model_card, ml_read_monitoring, ml_read_predictions),
     "dq_tools": (
         dq_read_field_class,
@@ -239,8 +260,16 @@ TOOLS: dict[str, tuple[Callable, ...]] = {
         dq_read_quarantine,
         dq_read_watermarks,
     ),
-    "cross_ecosystem_tools": (),
     "knowledge_tools": (knowledge_retrieve,),
+}
+TOOLS: dict[str, tuple[Callable, ...]] = {
+    server: tuple(
+        sorted(
+            (*WRITTEN.get(server, ()), *(f for f, _ in MADE.get(server, ()))),
+            key=lambda function: function.__name__,
+        )
+    )
+    for server in cm.load_scopes()
 }
 
 

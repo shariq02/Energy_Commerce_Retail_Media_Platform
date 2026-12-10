@@ -33,8 +33,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import anyio
+import yaml
 
 from ai.mcp_servers import access, invoke
+from ai.mcp_servers import server as tool_servers
 from ai.tools import analytics as an
 from ai.tools import common as cm
 from databricks import sql
@@ -53,135 +55,77 @@ DENIED = (
 )
 
 # --- the tables of the boundary check (a test compares them with servers.yml) ---
+# Each server that reads Databricks: the tables of `check.allowed` in servers.yml,
+# its extra tables and, for a server of one ecosystem, the first mart of its
+# metrics; refused: `check.refused`, the first mart of every other ecosystem, the
+# layers below and, for a server of one ecosystem, the quarantine and the models.
 
 OTHER_LAYERS = (
     ("bronze", "dwd_measurement"),
     ("ml_datasets_shared", "dataset_manifest"),
     ("shared_conformed", "dim_date"),
 )
-_SHARED = (
-    ("shared_conformed", "metric_definition"),
-    ("quality", "quality_audit_log"),
-)
-CHECKS = {
-    "energy_tools": {
-        "allowed": (("energy_analytics", "market_price_daily"), *_SHARED),
-        "refused": (
-            ("quality", "quarantine"),
-            ("energy_silver", "energy_component"),
-            ("energy_gold", "capacity_plan"),
-            ("commerce_analytics", "ga4_demand_daily"),
-            ("ml_models", "model_registry"),
-            *OTHER_LAYERS,
-        ),
-    },
-    "commerce_tools": {
-        "allowed": (("commerce_analytics", "ga4_demand_daily"), *_SHARED),
-        "refused": (
-            ("quality", "quarantine"),
-            ("commerce_silver", "commerce_event"),
-            ("commerce_gold", "commerce_event"),
-            ("energy_analytics", "market_price_daily"),
-            ("ml_models", "model_registry"),
-            *OTHER_LAYERS,
-        ),
-    },
-    "genomics_tools": {
-        "allowed": (("genomics_analytics", "gene_prioritization"), *_SHARED),
-        "refused": (
-            ("quality", "quarantine"),
-            ("genomics_gold", "gene_profile"),
-            ("energy_analytics", "market_price_daily"),
-            ("commerce_analytics", "ga4_demand_daily"),
-            ("ml_models", "model_registry"),
-            *OTHER_LAYERS,
-        ),
-    },
-    "ml_tools": {
-        "allowed": (
-            ("ml_models", "model_registry"),
-            ("ml_models", "monitoring_results"),
-            ("ml_models", "model_predictions"),
-            ("ml_models", "flags"),
-        ),
-        "refused": (
-            ("quality", "quality_audit_log"),
-            ("energy_analytics", "market_price_daily"),
-            ("commerce_analytics", "ga4_demand_daily"),
-            ("energy_gold", "capacity_plan"),
-            ("energy_ml_datasets", "dataset_unit"),
-            *OTHER_LAYERS,
-        ),
-    },
-    "dq_tools": {
-        "allowed": (
-            ("quality", "quality_audit_log"),
-            ("quality", "quarantine"),
-            ("quality", "pipeline_watermarks"),
-            ("quality", "field_class_registry"),
-        ),
-        "refused": (
-            ("ml_models", "model_registry"),
-            ("energy_analytics", "market_price_daily"),
-            ("commerce_analytics", "ga4_demand_daily"),
-            ("energy_gold", "capacity_plan"),
-            *OTHER_LAYERS,
-        ),
-    },
-}
+DOMAIN_REFUSED = (("quality", "quarantine"), ("ml_models", "model_registry"))
+_SERVERS = yaml.safe_load(cm.SERVERS_FILE.read_text(encoding="utf-8"))["servers"]
+# server -> its `check` block of servers.yml
+SETTINGS = {name: item.get("check") or {} for name, item in _SERVERS.items()}
+
+
+def table_name(text: str) -> tuple[str, str]:
+    schema, _, table = text.partition(".")
+    return schema, table
+
+
+def boundary_checks() -> dict[str, dict[str, tuple[tuple[str, str], ...]]]:
+    scopes = cm.load_scopes()
+    marts = {
+        ecosystem: table_name(next(iter(metrics.values())).mart)
+        for ecosystem, metrics in an.BINDINGS.items()
+    }
+    checks = {}
+    for server in cm.TOKEN_KEYS:
+        scope, own = scopes[server], SETTINGS.get(server, {})
+        allowed = [table_name(t) for t in own.get("allowed", [])]
+        refused = [table_name(t) for t in own.get("refused", [])]
+        if scope.ecosystem in marts:
+            allowed.insert(0, marts[scope.ecosystem])
+            refused = [*DOMAIN_REFUSED, *refused]
+        allowed += [table_name(t) for t in sorted(scope.extra_tables)]
+        refused += [mart for eco, mart in marts.items() if eco != scope.ecosystem]
+        checks[server] = {
+            "allowed": tuple(allowed),
+            "refused": (*refused, *OTHER_LAYERS),
+        }
+    return checks
+
+
+CHECKS = boundary_checks()
 
 # --- the calls of the tool check ------------------------------------------------
 
 REPEAT_FIRST_CALL = ("knowledge_tools",)
 
-DEFAULT_CALLS: dict[str, list[tuple[str, dict]]] = {
-    "energy_tools": [
-        ("energy_analyse_market_conditions", {"market_area_code": "de_lu"}),
-        ("energy_analyse_weather_conditions", {"location_key": "*"}),
-        ("energy_compare_periods", {"metric_key": "average_market_price"}),
-        (
-            "energy_get_metric",
-            {
-                "metric_key": "average_market_price",
-                "filters": {"market_area_code": "de_lu"},
-                "limit": 10,
-            },
-        ),
-        ("energy_get_metric", {"metric_key": "site_energy_consumption", "limit": 10}),
-    ],
-    "commerce_tools": [
-        ("commerce_compare_periods", {"metric_key": "ga4_sessions"}),
-        ("commerce_get_metric", {"metric_key": "rees46_event_demand", "limit": 10}),
-    ],
-    "genomics_tools": [
-        ("genomics_get_metric", {"metric_key": "review_queue_variant_count"}),
-    ],
-    "ml_tools": [
-        ("ml_read_model_card", {"task_id": "price_daily.price"}),
-        ("ml_read_monitoring", {"task_id": "lapse_ga4.return", "limit": 5}),
-        (
-            "ml_read_monitoring",
-            {"task_id": "lapse_ga4.return", "kind": "flags", "limit": 5},
-        ),
-        (
-            "ml_read_predictions",
-            {"task_id": "session_purchase_rees46.purchase", "limit": 5},
-        ),
-    ],
-    "dq_tools": [
-        ("dq_read_field_class", {"limit": 5}),
-        ("dq_read_quality_log", {"source": "smard", "limit": 5}),
-        ("dq_read_quarantine", {"source_system": "dwd", "limit": 3}),
-        ("dq_read_watermarks", {"source": "smard", "limit": 5}),
-    ],
-    "cross_ecosystem_tools": [],
-    "knowledge_tools": [
-        (
-            "knowledge_retrieve",
-            {"query": "what is the grain of the average market price metric", "k": 3},
-        ),
-    ],
-}
+
+def default_calls() -> dict[str, list[tuple[str, dict]]]:
+    """The calls of `check.calls` in servers.yml; a made tool without one gets the
+    sample call of its first metric."""
+    calls = {}
+    for server, scope in cm.load_scopes().items():
+        listed = [
+            (item["tool"], dict(item.get("arguments") or {}))
+            for item in SETTINGS.get(server, {}).get("calls", [])
+        ]
+        named = {tool for tool, _ in listed}
+        listed += [
+            (tool, dict(tool_servers.SAMPLE_CALLS[tool]))
+            for tool in scope.tools
+            if tool not in named and tool in tool_servers.SAMPLE_CALLS
+        ]
+        calls[server] = listed
+    return calls
+
+
+DEFAULT_CALLS = default_calls()
 
 
 @dataclass

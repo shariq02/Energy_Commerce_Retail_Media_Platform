@@ -23,8 +23,11 @@ databricks-sql-connector==3.1.2
 # Knowledge base: embedding runtime (the vector and keyword indexes are local files)
 onnxruntime==1.28.0
 tokenizers==0.23.1
-# Tool servers (MCP, stdio): the 1.x line, the LangChain MCP adapter needs mcp<2
+# Tool servers (MCP, stdio): the 1.x line
 mcp==1.30.0
+# The question graph (ai/agent.py): LangGraph only; it brings langchain-core as its
+# own dependency, the LangChain API is not used
+langgraph==1.3.1
 google-cloud-bigquery==3.43.0
 google-auth==2.56.3
 pyspark==4.2.0

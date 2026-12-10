@@ -10,6 +10,7 @@ fixed rows.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -124,6 +125,47 @@ def test_a_server_gets_its_own_token_only():
     env = access.spawn_env("genomics_specialist", "genomics_tools", values)
     assert env["ECRMAP_TOOLS_GENOMICS_TOKEN"] == "one"
     assert "ECRMAP_TOOLS_ENERGY_TOKEN" not in env
+
+
+def test_the_token_keys_come_from_the_servers_that_read_databricks():
+    assert cm.TOKEN_KEYS == {
+        "energy_tools": "ECRMAP_TOOLS_ENERGY_TOKEN",
+        "commerce_tools": "ECRMAP_TOOLS_COMMERCE_TOKEN",
+        "genomics_tools": "ECRMAP_TOOLS_GENOMICS_TOKEN",
+        "ml_tools": "ECRMAP_TOOLS_ML_TOKEN",
+        "dq_tools": "ECRMAP_TOOLS_DQ_TOKEN",
+    }
+    assert records.OPEN_ECOSYSTEMS == ("energy", "commerce")
+
+
+def test_each_ecosystem_gets_its_standard_tools_from_its_metrics():
+    for ecosystem, domain in an.DOMAINS.items():
+        made = {f.__name__: f for f, _args in server.MADE[domain.scope.server]}
+        dated = [k for k, m in domain.metrics.items() if m.dated]
+        grouped = [k for k, m in domain.metrics.items() if not m.dated]
+        if dated:
+            assert ", ".join(dated) in made[f"{ecosystem}_get_metric"].__doc__
+            assert f"{ecosystem}_compare_periods" in made
+        else:
+            assert ", ".join(grouped) in made[f"{ecosystem}_get_metric"].__doc__
+    genomics = server.MADE["genomics_tools"][0][0].__doc__
+    assert "no gene or variant rows" in genomics
+
+
+def test_a_new_ecosystem_needs_no_code(monkeypatch):
+    """The commerce metrics under a new ecosystem name get their tools and a token key
+    from the configuration alone."""
+    scope = replace(cm.load_scopes()["commerce_tools"], server="retail_tools")
+    monkeypatch.setitem(an.DOMAINS, "retail", an.Domain("commerce", scope, an.BINDINGS))
+    made = server.metric_tools("retail")
+    assert [f.__name__ for f, _args in made] == [
+        "retail_compare_periods",
+        "retail_get_metric",
+    ]
+    assert made[1][0].__doc__.startswith("Daily values of one retail metric (ga4_")
+    assert cm.token_keys({"retail_tools": scope}) == {
+        "retail_tools": "ECRMAP_TOOLS_RETAIL_TOKEN"
+    }
 
 
 def test_the_built_tools_are_the_listed_tools():

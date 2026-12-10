@@ -69,6 +69,9 @@ router:
   rules:
     tool_choice: main
     answer: main
+    route: main
+    # the answer check of the agent graph uses another model than the answer
+    check: fallback
     test: tests
   learned_after: 200
 

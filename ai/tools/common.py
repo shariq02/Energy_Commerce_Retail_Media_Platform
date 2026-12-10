@@ -36,21 +36,12 @@ ROW_CAP = 200
 ROW_CAP_MAX = 1000
 QUERY_TIMEOUT_SECONDS = 30
 TOKEN_KEY = "DATABRICKS_TOKEN_SQL"
+# The token of the hosted model endpoints for a run outside Databricks.
+SERVING_TOKEN_KEY = "ECRMAP_SERVING_TOKEN"
 SERVER_KEY = "ECRMAP_SERVER"
 AGENT_KEY = "ECRMAP_AGENT_ID"
-TOKEN_KEYS = {
-    "energy_tools": "ECRMAP_TOOLS_ENERGY_TOKEN",
-    "commerce_tools": "ECRMAP_TOOLS_COMMERCE_TOKEN",
-    "genomics_tools": "ECRMAP_TOOLS_GENOMICS_TOKEN",
-    "ml_tools": "ECRMAP_TOOLS_ML_TOKEN",
-    "dq_tools": "ECRMAP_TOOLS_DQ_TOKEN",
-}
-SECRET_NAMES = (
-    *TOKEN_KEYS.values(),
-    "DATABRICKS_TOKEN",
-    "DATABRICKS_TOKEN_SQL",
-    "DATABRICKS_TOKEN_ADMIN",
-)
+# The ecosystem value of a server that serves every ecosystem (models, quality...).
+SHARED_ECOSYSTEM = "both"
 ERROR_CODES = (
     "unknown_metric",
     "wrong_ecosystem",
@@ -223,6 +214,9 @@ class ServerScope:
     extra_tables: frozenset[str]
     allowed_agents: tuple[str, ...]
     tools: tuple[str, ...]
+    open_data: bool = False
+    tool_note: str = ""
+    route_terms: tuple[str, ...] = ()
 
     def allows(self, schema: str, table: str) -> bool:
         return schema in self.schemas or f"{schema}.{table}" in self.extra_tables
@@ -270,8 +264,42 @@ def load_scopes(path: Path = SERVERS_FILE) -> dict[str, ServerScope]:
             extra_tables=frozenset(item["extra_tables"]),
             allowed_agents=tuple(item["allowed_agents"]),
             tools=tools,
+            open_data=bool(item.get("open_data", False)),
+            tool_note=str(item.get("tool_note") or ""),
+            route_terms=tuple(item.get("route_terms") or ()),
         )
     return scopes
+
+
+def token_keys(scopes: Mapping[str, ServerScope]) -> dict[str, str]:
+    """Server -> the `.env` key of its own token, for each server that reads
+    Databricks (a server with schemas)."""
+    return {
+        name: f"ECRMAP_TOOLS_{name.removesuffix('_tools').upper()}_TOKEN"
+        for name, scope in scopes.items()
+        if scope.schemas
+    }
+
+
+def domain_ecosystems(scopes: Mapping[str, ServerScope]) -> tuple[str, ...]:
+    """The ecosystems of the servers of one ecosystem, in the order of the file."""
+    return tuple(
+        dict.fromkeys(
+            scope.ecosystem
+            for scope in scopes.values()
+            if scope.ecosystem != SHARED_ECOSYSTEM
+        )
+    )
+
+
+TOKEN_KEYS = token_keys(load_scopes())
+SECRET_NAMES = (
+    *TOKEN_KEYS.values(),
+    SERVING_TOKEN_KEY,
+    "DATABRICKS_TOKEN",
+    "DATABRICKS_TOKEN_SQL",
+    "DATABRICKS_TOKEN_ADMIN",
+)
 
 
 @dataclass(frozen=True)
