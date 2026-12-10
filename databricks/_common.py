@@ -194,6 +194,31 @@ def merge_findings_file(
 
 # COMMAND ----------
 
+# DBTITLE 1,Core -- Keep the newest files of a series
+
+
+def keep_newest_files(
+    folder: str, prefix: str, keep: int = 3, protect: tuple = ()
+) -> list[str]:
+    """Delete the older `.md` files of one series, `<prefix>*.md` in `folder`: the
+    `keep` newest by name (a version `v012` or a date `20261209` sorts by time) and
+    every name in `protect` stay. The names are printed before the delete. Returns the
+    deleted names."""
+    if not _os.path.isdir(folder):
+        return []
+    names = sorted(
+        n for n in _os.listdir(folder) if n.startswith(prefix) and n.endswith(".md")
+    )
+    old = [n for n in names[: max(len(names) - keep, 0)] if n not in protect]
+    for name in old:
+        print(f"REMOVE older file of the series {prefix}: {name}")
+    for name in old:
+        _os.remove(_os.path.join(folder, name))
+    return old
+
+
+# COMMAND ----------
+
 # DBTITLE 1,Silver -- Configuration constants
 CATALOG = "energy_commerce_retail_media"
 BRONZE_SCHEMA = "bronze"

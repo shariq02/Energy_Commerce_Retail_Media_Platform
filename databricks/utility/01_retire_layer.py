@@ -341,6 +341,7 @@ findings_path = os.path.join(
 with open(findings_path, "w", encoding="utf-8") as fh:
     fh.write(findings_text)
 print(f"Written: {findings_path}")
+keep_newest_files(FINDINGS_DIR, "retirement_", keep=3)
 
 # COMMAND ----------
 

@@ -958,6 +958,30 @@ def test_repo_root_resolves_to_the_actual_repo(silver):
     assert Path(root) == REPO_ROOT
 
 
+def test_keep_newest_files_keeps_the_newest_and_the_protected(silver, tmp_path):
+    for n in range(1, 7):
+        (tmp_path / f"x_schema_v{n:03d}.md").write_text("a", encoding="utf-8")
+    (tmp_path / "other_v001.md").write_text("a", encoding="utf-8")
+    removed = silver["keep_newest_files"](
+        str(tmp_path), "x_schema_v", 3, ("x_schema_v002.md",)
+    )
+    assert removed == ["x_schema_v001.md", "x_schema_v003.md"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "other_v001.md",
+        "x_schema_v002.md",
+        "x_schema_v004.md",
+        "x_schema_v005.md",
+        "x_schema_v006.md",
+    ]
+
+
+def test_the_snapshot_a_test_reads_by_name_is_protected_from_the_clean_up():
+    text = (REPO_ROOT / "databricks/schema_registry/01_snapshot_schema.py").read_text(
+        encoding="utf-8"
+    )
+    assert f'PINNED_SNAPSHOTS = ("{_SNAPSHOT.name}",)' in text
+
+
 def test_load_yaml_reads_a_real_file(silver):
     doc = silver["load_yaml"]("src/schemas/reference/source_ecosystem_map.yml")
     assert doc["version"] == 1
