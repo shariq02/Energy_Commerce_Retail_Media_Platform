@@ -6,7 +6,7 @@
 # Purpose: the single source for every language model call of ai/inference.py. A
 # hosted backend is a Databricks serving endpoint (the free hosted models); a local
 # backend is a server that the inference notebook installs and starts on the CPU of
-# the cluster (vLLM) with an open-weight model of foundation_models.yml. A
+# the cluster (llama.cpp) with an open-weight model of foundation_models.yml. A
 # role names one model; `call` tries the roles of `fallback_order` from the asked
 # role on. The router picks a role by its rule until `learned_after` checked examples
 # exist. The inference notebook evaluates every candidate and reports its choice of
@@ -15,35 +15,33 @@
 backends:
   hosted:
     kind: databricks_serving
-  vllm:
+  llamacpp:
     kind: openai_server
     port: 8000
-    # the pip arguments of the server, installed into its own environment: the CPU
-    # wheel for ARM (the plain `vllm` package is the GPU build) with CPU torch
-    pip:
-      - https://github.com/vllm-project/vllm/releases/download/v0.34.0/vllm-0.34.0+cpu-cp38-abi3-manylinux_2_39_aarch64.whl
-      - --extra-index-url
-      - https://download.pytorch.org/whl/cpu
-    env:
-      VLLM_TARGET_DEVICE: cpu
-      VLLM_CPU_KVCACHE_SPACE: "4"
+    # the ARM Linux CPU build of one release, checked against its hash
+    archive:
+      url: https://github.com/ggml-org/llama.cpp/releases/download/b13141/llama-b13141-bin-ubuntu-arm64.tar.gz
+      sha256: ac21ecaf2fd48f2c6d9c8ea8f7732464d63867d2fa052775da0de4329918f654
+    binary: llama-b13141/llama-server
     serve:
       - -m
-      - vllm.entrypoints.openai.api_server
-      - --model
-      - "{model}"
-      - --served-model-name
+      - "{model}/SmolLM3-Q4_K_M.gguf"
+      - --alias
       - "{name}"
+      - --host
+      - 127.0.0.1
       - --port
       - "{port}"
-      - --dtype
-      - bfloat16
-      - --max-model-len
+      - --ctx-size
       - "8192"
-      - --enable-auto-tool-choice
-      - --tool-call-parser
-      - hermes
-  # no SGLang backend: its CPU engine targets x86 and the cluster CPU is ARM
+      - --parallel
+      - "1"
+      - --jinja
+      # no reasoning text before the answer: on a CPU it can pass the read limit
+      - --reasoning-budget
+      - "0"
+  # no vLLM backend: it needs more shared memory than serverless has; no SGLang
+  # backend: its CPU engine targets x86 and the cluster CPU is ARM
 
 roles:
   main: {backend: hosted, name: databricks-qwen35-122b-a10b}

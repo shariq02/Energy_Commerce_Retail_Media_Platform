@@ -132,14 +132,12 @@ models:
   - src/*
   - pyproject.toml
 - key: smollm3_3b
-  repo_id: HuggingFaceTB/SmolLM3-3B
+  repo_id: ggml-org/SmolLM3-3B-GGUF
   ref: main
-  licence: hub
-  licence_restriction: read the model card
+  licence: apache-2.0
+  licence_restriction: none
   pretraining_data: public web, code and math data named on the model card
   include:
-  - '*.json'
-  - '*.safetensors'
-  - '*.jinja'
+  - SmolLM3-Q4_K_M.gguf
   fetch: databricks
-  revision: a07cc9a04f16550a088caea529712d1d335b0ac1
+  revision: 4965cb60b150737b68a0408c36aeefb65078f894

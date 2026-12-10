@@ -17,9 +17,9 @@
 # MAGIC `ai/inference.yml`. `tool choice` asks every question of
 # MAGIC `ai/inference_quality/questions.yml` to each endpoint that answered, with the
 # MAGIC tools of the contract lock, and judges the holdout questions with the gate of
-# MAGIC the knowledge search. `vllm` installs its server into an environment of its
-# MAGIC own, serves the open-weight model of the `foundation_models` volume on the
-# MAGIC CPU and answers the holdout questions. A backend that fails gets the status
+# MAGIC the knowledge search. `llamacpp` unpacks one llama.cpp server release with a
+# MAGIC pinned hash, serves the open-weight model of the `foundation_models` volume on
+# MAGIC the CPU and answers the holdout questions. A backend that fails gets the status
 # MAGIC `failed` and the run goes on. The choice of
 # MAGIC the main and the fallback model goes to `ai/inference_quality/choice.json`;
 # MAGIC it is provisional while a question waits for approval. The open-weight model

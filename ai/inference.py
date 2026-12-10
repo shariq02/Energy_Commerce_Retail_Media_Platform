@@ -6,8 +6,9 @@ Date: December 2026
 
 Every backend takes the chat format of the OpenAI API. A hosted backend is a
 Databricks serving endpoint (<host>/serving-endpoints/<name>/invocations); a local
-backend (vLLM) serves /v1/chat/completions on the local host of the cluster, on the
-CPU, from its own environment. `chat` never raises: it returns a `Reply` with a status,
+backend (llama.cpp) serves /v1/chat/completions on the local host of the cluster, on
+the CPU, from a release archive with a pinned hash. `chat` never raises: it returns a
+`Reply` with a status,
 and its error text passes the redaction of the tool library. `call` tries a role,
 then the next roles of the fallback order; a transient failure (a timeout, no
 connection, HTTP 408, 429 or 5xx) is tried again first. The router picks a role by
@@ -32,12 +33,15 @@ Command: python -m ai.inference
 from __future__ import annotations
 
 import argparse
+import ctypes
+import hashlib
 import json
 import os
 import re
 import statistics
 import subprocess
 import sys
+import tarfile
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
@@ -119,7 +123,7 @@ def load_config(path: Path = CONFIG) -> dict:
         if backend.get("kind") not in BACKEND_KINDS:
             raise ValueError(f"backend {name}: unknown kind {backend.get('kind')!r}")
         if backend["kind"] == LOCAL:
-            for key in ("port", "pip", "serve"):
+            for key in ("port", "archive", "binary", "serve"):
                 if key not in backend:
                     raise ValueError(f"backend {name}: missing {key}")
     for role, entry in data["roles"].items():
@@ -635,8 +639,47 @@ def choose_models(summaries: list[dict], basis: str) -> dict:
 # --- local backends -------------------------------------------------------------
 
 
-def backend_env(backend: dict) -> dict[str, str]:
-    return {**os.environ, **{k: str(v) for k, v in backend.get("env", {}).items()}}
+def backend_env(backend: dict, library_dir: Path | None = None) -> dict[str, str]:
+    env = {**os.environ, **{k: str(v) for k, v in backend.get("env", {}).items()}}
+    if library_dir is not None:
+        env["LD_LIBRARY_PATH"] = str(library_dir)
+    return env
+
+
+def download_archive(
+    archive: dict, target: Path, seconds: float, get: Callable[..., Any]
+) -> None:
+    """Download the release archive and stop when its hash is not the pinned one."""
+    deadline = time.monotonic() + seconds
+    with get(archive["url"], stream=True, timeout=60) as response:
+        response.raise_for_status()
+        with target.open("wb") as handle:
+            for block in response.iter_content(1024 * 1024):
+                if time.monotonic() > deadline:
+                    raise subprocess.TimeoutExpired("download", seconds)
+                handle.write(block)
+    with target.open("rb") as handle:
+        found = hashlib.file_digest(handle, "sha256").hexdigest()
+    if found != archive["sha256"]:
+        raise ValueError(f"{target.name}: sha256 is {found}, not the pinned value")
+
+
+def add_openmp_library(
+    folder: Path, load: Callable[[str], Any] = ctypes.CDLL, roots: Iterable = ()
+) -> None:
+    """The server needs libgomp. When the system has none, link the copy that a
+    Python package of the notebook ships."""
+    try:
+        load("libgomp.so.1")
+        return
+    except OSError:
+        pass
+    target = folder / "libgomp.so.1"
+    for root in roots or sys.path:
+        found = sorted(Path(root).glob("*.libs/libgomp*.so*"))
+        if found and not target.exists():
+            target.symlink_to(found[0])
+            return
 
 
 def install_backend(
@@ -646,30 +689,30 @@ def install_backend(
     seconds: float,
     *,
     run: Callable[..., Any] = subprocess.run,
+    get: Callable[..., Any] | None = None,
 ) -> Path:
-    """The Python of an environment of its own for one backend, with its pip
-    arguments installed; the packages of the notebook are not touched. The
-    environment has no pip (serverless Python has no ensurepip): the pip of the
-    notebook installs into it."""
+    """The server program of one backend: its release archive, checked and unpacked
+    into a folder of its own, then started once with --version so that a missing
+    library fails here."""
     folder = root / name
-    python = folder / "bin" / "python"
-    output = {"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT, "text": True}
-    if not python.exists():
-        run(
-            [sys.executable, "-m", "venv", "--without-pip", str(folder)],
-            check=True,
-            timeout=300,
-            **output,
-        )
-    pip = [sys.executable, "-m", "pip", "--python", str(python)]
+    binary = folder / backend["binary"]
+    if not binary.is_file():
+        folder.mkdir(parents=True, exist_ok=True)
+        target = folder / backend["archive"]["url"].rsplit("/", 1)[-1]
+        download_archive(backend["archive"], target, seconds, get or requests.get)
+        with tarfile.open(target) as archive:
+            archive.extractall(folder, filter="data")
+    add_openmp_library(binary.parent)
     run(
-        [*pip, "install", "--quiet", *backend["pip"]],
+        [str(binary), "--version"],
         check=True,
-        timeout=seconds,
-        env=backend_env(backend),
-        **output,
+        timeout=60,
+        env=backend_env(backend, binary.parent),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
     )
-    return python
+    return binary
 
 
 def serve_arguments(backend: dict, model_path: str, served_name: str) -> list[str]:
@@ -678,7 +721,7 @@ def serve_arguments(backend: dict, model_path: str, served_name: str) -> list[st
 
 
 def start_server(
-    python: Path,
+    binary: Path,
     backend: dict,
     model_path: str,
     served_name: str,
@@ -689,10 +732,10 @@ def start_server(
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("w", encoding="utf-8") as log:
         return popen(
-            [str(python), *serve_arguments(backend, model_path, served_name)],
+            [str(binary), *serve_arguments(backend, model_path, served_name)],
             stdout=log,
             stderr=subprocess.STDOUT,
-            env=backend_env(backend),
+            env=backend_env(backend, binary.parent),
         )
 
 
@@ -775,13 +818,13 @@ def evaluate_local(
     started = time.monotonic()
     try:
         kc.show(f"  [{name}] install (at most {limits['install_seconds']} s)")
-        python = install_backend(name, backend, work_dir, limits["install_seconds"])
+        binary = install_backend(name, backend, work_dir, limits["install_seconds"])
         row["install_seconds"] = int(time.monotonic() - started)
         row["step"] = "start"
         kc.show(f"  [{name}] installed in {row['install_seconds']} s; start the server")
         started = time.monotonic()
         served = config["local_model"]
-        process = start_server(python, backend, model_path, served, log_path)
+        process = start_server(binary, backend, model_path, served, log_path)
         if not wait_ready(backend, process, limits["start_seconds"]):
             kc.show(output_tail(log_text(log_path), lines=60, chars=20000))
             row["detail"] = "the server did not start; " + log_tail(log_path)

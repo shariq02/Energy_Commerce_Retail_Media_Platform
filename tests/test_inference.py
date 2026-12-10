@@ -8,7 +8,9 @@ Date: December 2026
 
 from __future__ import annotations
 
+import hashlib
 import json
+import tarfile
 
 import pytest
 import requests
@@ -81,7 +83,7 @@ def test_a_role_with_an_unknown_backend_is_refused(tmp_path):
 
 def test_the_endpoint_of_each_backend_kind():
     hosted = inf.ModelRef("main", "hosted", "m")
-    local = inf.ModelRef("local", "vllm", "m")
+    local = inf.ModelRef("local", "llamacpp", "m")
     assert inf.endpoint_url(CONFIG, hosted, inf.Settings(host="h.net")) == (
         "https://h.net/serving-endpoints/m/invocations"
     )
@@ -289,7 +291,7 @@ def test_the_choice_prefers_the_gate_then_the_rates():
         one("a", False, 8),
         one("b", True, 7),
         one("c", True, 7, 50),
-        one("local", True, 8, 10, "vllm"),
+        one("local", True, 8, 10, "llamacpp"),
     ]
     choice = inf.choose_models(summaries, inf.PROVISIONAL)
     assert (choice["main"], choice["fallback"]) == ("c", "b")
@@ -313,7 +315,7 @@ class Process:
 
 
 def test_a_stopped_server_is_not_ready():
-    backend = CONFIG["backends"]["vllm"]
+    backend = CONFIG["backends"]["llamacpp"]
     assert not inf.wait_ready(backend, Process(1), 30, get=None, sleep=lambda _: None)
     ready = inf.wait_ready(
         backend, Process(), 30, get=lambda *a, **k: Response(200), sleep=lambda _: None
@@ -322,22 +324,71 @@ def test_a_stopped_server_is_not_ready():
 
 
 def test_the_serve_arguments_name_the_model_and_the_port():
-    arguments = inf.serve_arguments(CONFIG["backends"]["vllm"], "/m", "small")
-    assert "/m" in arguments and "small" in arguments and "8000" in arguments
+    arguments = inf.serve_arguments(CONFIG["backends"]["llamacpp"], "/m", "small")
+    assert "/m/SmolLM3-Q4_K_M.gguf" in arguments
+    assert "small" in arguments and "8000" in arguments
 
 
-def test_the_backend_is_installed_by_the_pip_of_the_notebook(tmp_path):
+class Archive:
+    def __init__(self, content):
+        self.content = content
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def raise_for_status(self):
+        pass
+
+    def iter_content(self, _):
+        yield self.content
+
+
+def release(tmp_path):
+    program = tmp_path / "llama-server"
+    program.write_bytes(b"program")
+    packed = tmp_path / "release.tar.gz"
+    with tarfile.open(packed, "w:gz") as archive:
+        archive.add(program, "release/llama-server")
+    content = packed.read_bytes()
+    return content, {
+        "binary": "release/llama-server",
+        "archive": {
+            "url": "https://host/release.tar.gz",
+            "sha256": hashlib.sha256(content).hexdigest(),
+        },
+    }
+
+
+def test_the_server_release_is_unpacked_and_started_once(tmp_path, monkeypatch):
+    content, backend = release(tmp_path)
+    monkeypatch.setattr(inf, "add_openmp_library", lambda folder: None)
     calls = []
-    python = inf.install_backend(
-        "vllm",
-        CONFIG["backends"]["vllm"],
-        tmp_path,
+    binary = inf.install_backend(
+        "llamacpp",
+        backend,
+        tmp_path / "work",
         5,
         run=lambda arguments, **_: calls.append(arguments),
+        get=lambda *a, **k: Archive(content),
     )
-    assert calls[0][1:4] == ["-m", "venv", "--without-pip"]
-    assert calls[1][1:5] == ["-m", "pip", "--python", str(python)]
-    assert any("+cpu" in argument for argument in calls[1])
+    assert binary.read_bytes() == b"program"
+    assert calls == [[str(binary), "--version"]]
+
+
+def test_a_release_with_another_hash_is_not_unpacked(tmp_path):
+    _, backend = release(tmp_path)
+    with pytest.raises(ValueError, match="sha256"):
+        inf.install_backend(
+            "llamacpp",
+            backend,
+            tmp_path / "work",
+            5,
+            get=lambda *a, **k: Archive(b"other"),
+        )
+    assert not (tmp_path / "work" / "llamacpp" / "release").exists()
 
 
 def test_a_failed_install_keeps_the_last_error_lines(tmp_path, monkeypatch):
@@ -345,7 +396,7 @@ def test_a_failed_install_keeps_the_last_error_lines(tmp_path, monkeypatch):
         raise inf.subprocess.CalledProcessError(1, "pip", "one\nERROR: no wheel")
 
     monkeypatch.setattr(inf, "install_backend", fail)
-    row, found = inf.evaluate_local(CONFIG, "vllm", "/m", [], [], tmp_path)
+    row, found = inf.evaluate_local(CONFIG, "llamacpp", "/m", [], [], tmp_path)
     assert found is None and row["step"] == "install"
     assert "ERROR: no wheel" in row["detail"]
 
@@ -396,7 +447,7 @@ def test_the_findings_hold_every_section():
         "runs": [run],
         "holdout_runs": [holdout],
         "gates": {"hosted:m": checks},
-        "local": [{"backend": "vllm", "status": inf.FAILED, "detail": "x"}],
+        "local": [{"backend": "llamacpp", "status": inf.FAILED, "detail": "x"}],
         "choice": inf.choose_models([inf.summary(holdout, checks)], inf.FINAL),
         "configured": "main=m",
     }
