@@ -427,6 +427,207 @@ def test_the_newest_config_runs_with_the_retrievers_of_today(tmp_path):
     number, config = ql.latest_config(tmp_path, kc.CURATED_ID)
     assert number is None and config.embedders == (ix.GTE_MODERNBERT.slug,)
     assert ql.latest_config(tmp_path, kc.WIKIPEDIA_ID)[1].embedders == ()
+    assert config.min_found_retrievers is None
+
+
+class Rows:
+    def rows(self, chunk_ids):
+        meta = {name: "x" for name in sr.CITATION_FIELDS} | {"version": 1, "piece": 0}
+        return {c: ("text", meta) for c in chunk_ids}
+
+
+class ServeStore:
+    collection = Rows()
+
+
+def searched(**found):
+    # `serve` reads only the found hits and the filters.
+    return sr.Searched(None, {}, found)
+
+
+def test_a_result_is_served_when_enough_retrievers_find_something():
+    assert sr.withheld(2, 3, None) and not sr.withheld(3, 3, None)
+    assert not sr.withheld(2, 3, 2) and sr.withheld(1, 3, 2)
+    assert not sr.withheld(1, 1, 2)  # at most the number that ran
+    one_empty = searched(
+        dense=(sr.OK, [("a#0", 0.5)]),
+        keyword=(sr.OK, []),
+        **{"dense:gte": (sr.OK, [("a#0", 0.7)])},
+    )
+    store, old = ServeStore(), sr.RetrievalConfig(related_max=0)
+    assert sr.serve(store, one_empty, old) == ([], [], "no_seeds")
+    new = sr.RetrievalConfig(related_max=0, min_found_retrievers=2)
+    direct, _, _ = sr.serve(store, one_empty, new)
+    assert [hit.chunk_id for hit in direct] == ["a#0"]
+    two_empty = searched(dense=(sr.OK, [("a#0", 0.5)]), keyword=(sr.OK, []))
+    two_empty.found["dense:gte"] = (sr.OK, [])
+    assert sr.serve(store, two_empty, new)[2] == "no_seeds"
+    # A retriever that did not run is not counted.
+    no_terms = searched(dense=(sr.OK, [("a#0", 0.5)]), keyword=(sr.NO_TERMS, []))
+    assert sr.serve(store, no_terms, new)[0]
+    assert sr.serve(store, no_terms, old)[0]
+
+
+def test_an_old_config_reads_the_serve_rule_as_all():
+    stored = sr.RetrievalConfig().as_dict()
+    del stored["min_found_retrievers"]
+    assert sr.RetrievalConfig.from_dict(stored).min_found_retrievers is None
+    assert ql.same_config(stored, sr.RetrievalConfig().as_dict())
+    assert not ql.same_config(stored, {**stored, "min_found_retrievers": 2})
+    with pytest.raises(ValueError, match="min_found_retrievers"):
+        sr.RetrievalConfig(min_found_retrievers=0)
+
+
+def outcome(qid, unit, dense, keyword):
+    return ql.Outcome(
+        qid,
+        "glossary_term",
+        None,
+        unit,
+        ql.TUNE,
+        ranks={ql.HYBRID_GRAPH: 1 if unit else None},
+        expected_score={sr.DENSE: dense, sr.KEYWORD: keyword},
+        top_score={sr.DENSE: dense, sr.KEYWORD: keyword},
+    )
+
+
+def test_the_threshold_search_follows_the_serve_rule():
+    positive = [outcome("q1", "u", 0.5, None), outcome("q2", "u", 0.5, 9.0)]
+    negative = [outcome("q3", None, 0.1, None)]
+    names, fixed = [sr.DENSE, sr.KEYWORD], {sr.DENSE: 0.3, sr.KEYWORD: 5.0}
+    every = ql.search_thresholds(positive, negative, names, fixed)
+    assert (every.hits, every.stopped) == (1, 1)
+    one = ql.search_thresholds(positive, negative, names, fixed, minimum=1)
+    assert (one.hits, one.stopped) == (2, 1)
+    found = ql.establish(positive + negative, fixed, minimum=1)
+    assert {item["set_by"] for item in found.values()} == {"owner"}
+    assert not any(item["conflict"] for item in found.values())
+
+
+def test_owner_settings_are_read_and_an_unchanged_config_is_not_written(tmp_path):
+    assert ql.owner_settings(tmp_path, kc.CURATED_ID) == {}
+    settings = {"min_found_retrievers": 2, "thresholds": {sr.DENSE: 0.3}}
+    kc.write_json(ql.config_dir(tmp_path, kc.CURATED_ID) / ql.OWNER_SETTINGS, settings)
+    assert ql.owner_settings(tmp_path, kc.CURATED_ID) == settings
+    assert ql.versions(tmp_path, kc.CURATED_ID) == []
+    found = ql.establish([outcome("q1", "u", 0.5, 9.0)], {sr.DENSE: 0.3})
+    base = sr.RetrievalConfig(min_found_retrievers=2)
+    first = ql.write_version(tmp_path, kc.CURATED_ID, base, found, {})
+    assert ql.write_version(tmp_path, kc.CURATED_ID, base, found, {}) == first
+    data = ql.read_version(tmp_path, kc.CURATED_ID, first)
+    assert data["config"]["min_found_retrievers"] == 2
+    other = sr.RetrievalConfig(min_found_retrievers=1)
+    assert ql.write_version(tmp_path, kc.CURATED_ID, other, found, {}) == first + 1
+
+
+def holdout_run(tmp_path, run_id, config, version):
+    ql.save_run(
+        tmp_path,
+        {
+            "run_id": run_id,
+            "corpus_id": kc.CURATED_ID,
+            "config": config.as_dict(),
+            "config_version": version,
+        },
+    )
+    ix.record_holdout_read(
+        tmp_path,
+        kc.CURATED_ID,
+        {"build_id": "b", "run_id": run_id, "holdout_hash": "h"},
+    )
+
+
+def test_the_holdout_is_read_again_only_after_a_config_change(tmp_path):
+    first, second = sr.RetrievalConfig(), sr.RetrievalConfig(min_found_retrievers=2)
+    assert ql.second_read_refused([], first) == ""
+    holdout_run(tmp_path, "curated-holdout-1", first, 2)
+    reads = ql.read_runs(tmp_path, kc.CURATED_ID, "b", "h")
+    assert reads[0]["config_version"] == 2
+    assert "this config" in ql.second_read_refused(reads, first)
+    assert ql.second_read_refused(reads, second) == ""
+    holdout_run(tmp_path, "curated-holdout-2", second, 3)
+    reads = ql.read_runs(tmp_path, kc.CURATED_ID, "b", "h")
+    assert "at most 2" in ql.second_read_refused(reads, sr.RetrievalConfig(final_k=4))
+    found = ix.holdout_reads(tmp_path, kc.CURATED_ID, "b", "h")
+    assert [r["run_id"] for r in found] == ["curated-holdout-1", "curated-holdout-2"]
+    assert ix.holdout_reads(tmp_path, kc.CURATED_ID, "b", "other") == []
+
+
+def gate_run(config, missed=()):
+    rows = ["q1", "q2"]
+    return {
+        "run_id": "r",
+        "config": config.as_dict(),
+        "config_version": 3,
+        "question_set": {"hash": "s"},
+        "metrics": {
+            "all": {
+                ql.HYBRID_GRAPH: {
+                    "recall_5": 2 - len(missed),
+                    "positive": 2,
+                    "no_match": 1,
+                    "negative": 1,
+                }
+            }
+        },
+        "outcomes": [
+            {
+                "question_id": q,
+                "expected_unit_id": "u",
+                "ranks": {ql.HYBRID_GRAPH: None if q in missed else 1},
+            }
+            for q in rows
+        ],
+    }
+
+
+def test_the_gate_checks_the_config_of_the_old_questions_and_the_reads():
+    config = sr.RetrievalConfig(min_found_retrievers=2)
+    run, old = gate_run(config), gate_run(sr.RetrievalConfig(), missed=("q1", "q2"))
+    reads = ({"run_id": "a", "config_version": 2}, {"run_id": "r", "config_version": 3})
+    checks = {c["check"]: c for c in ql.decide(run, None, [], old, (run,), reads=reads)}
+    passed = {name: c["passed"] for name, c in checks.items()}
+    assert passed["old questions: run with the config of the holdout run"] is False
+    old_misses = "old questions: additional misses against the designated build"
+    assert passed[old_misses] is False
+    assert passed["holdout reads of this build"] is True
+    assert "first read" in checks["holdout reads of this build"]["detail"]
+    checks = ql.decide(run, None, [], gate_run(config), (run,))
+    assert all(c["passed"] is not False for c in checks)
+    assert "holdout reads of this build" not in {c["check"] for c in checks}
+
+
+def test_the_findings_show_a_failed_acceptance_check(tmp_path):
+    checks = [{"check": "old questions", "passed": False, "detail": "2 misses"}]
+    ql.save_accept(tmp_path, kc.CURATED_ID, "b", "r", checks)
+    text = ql.render_findings(tmp_path, kc.CURATED_ID)
+    assert "### last acceptance check" in text
+    assert "| old questions | FAIL | 2 misses |" in text
+
+
+def test_the_holdout_is_read_again_only_when_the_config_changed(tmp_path, monkeypatch):
+    calls = []
+    hashes = {"holdout_hash": "h", "set_hash": "s", "holdout_cohort": True}
+    asked = type("Asked", (), hashes)
+    for name in ("step_check", "step_thresholds"):
+        monkeypatch.setattr(ql, name, lambda args: 0)
+    monkeypatch.setattr(ql, "step_approve_questions", lambda args: [])
+    monkeypatch.setattr(ql, "question_set", lambda args: asked)
+    monkeypatch.setattr(sr, "read_record", lambda *a: {"build_id": "b"})
+    monkeypatch.setattr(ix, "designated_event", lambda *a: None)
+    monkeypatch.setattr(ql, "step_evaluate", lambda args, split: calls.append(split))
+    monkeypatch.setattr(ql, "step_accept", lambda args: calls.append("accept") or 0)
+    config = sr.RetrievalConfig(min_found_retrievers=2)
+    monkeypatch.setattr(ql, "latest_config", lambda *a: (3, config))
+    args = type("Args", (), {"corpus_dir": tmp_path / "c", "corpus": "curated"})
+    args.dry_run = False
+    holdout_run(tmp_path, "curated-holdout-1", sr.RetrievalConfig(), 2)
+    assert ql.run_quality(args) == 0
+    assert calls == [ql.TUNE, ql.BASE, ql.HOLDOUT, "accept"]
+    calls.clear()
+    holdout_run(tmp_path, "curated-holdout-2", config, 3)
+    assert ql.run_quality(args) == 0
+    assert calls == [ql.TUNE, "accept"]
 
 
 # --- transfer and the command -------------------------------------------------

@@ -7,10 +7,12 @@ Date: December 2026
 
 A positive question names the unit that answers it; a negative question is one the
 corpus cannot answer. Only approved questions are evaluated. The score thresholds
-of all retrievers are searched together on the tuning questions. The holdout is
-read once per build and set of holdout questions. A build is designated only when
-it passes the gate and the owner approves. The retrieval values of a config version
-are in `ai/knowledge_quality/config/<corpus>/` and are never edited. The command is
+of all retrievers are searched together on the tuning questions; values of the owner
+in `owner_settings.json` are kept as they are. The holdout is read once per build,
+set of holdout questions and config; a changed config allows one more read, and the
+gate shows every read. A build is designated only when it passes the gate and the
+owner approves. The retrieval values of a config version are in
+`ai/knowledge_quality/config/<corpus>/` and are never edited. The command is
 `ai.knowledge.run`. Library only.
 """
 
@@ -385,6 +387,7 @@ NEGATIVE_TARGET = 4 / 5
 SEARCH_TARGET = 0.85
 FIELDS = {sr.DENSE: "dense_min_score", sr.KEYWORD: "keyword_min_score"}
 _VERSION_FILE = re.compile(r"^retrieval_config_v([0-9]{3})\.json$")
+OWNER_SETTINGS = "owner_settings.json"
 
 
 def _lowest(value: float) -> float:
@@ -425,12 +428,14 @@ def search_thresholds(
     fixed: dict[str, float],
     floor: float = MIN_RETENTION,
     target: float = SEARCH_TARGET,
+    minimum: int | None = None,
 ) -> Joint:
     """One threshold per retriever, so that the hybrid list keeps as many hits as
     possible while `target` of the negative questions end in `no_match`.
 
-    A hybrid list is withheld when any retriever has no candidate above its
-    threshold, so the thresholds are chosen together. Start: each at the lowest best
+    A hybrid list is withheld when fewer than `minimum` retrievers (None = all) have
+    a candidate above their threshold, the rule of `serve`, so the thresholds are
+    chosen together. Start: each at the lowest best
     score seen; then raise, one retriever at a time, the step that stops most
     negatives per hit lost, until the target is met; then lower each again while the
     target holds and a hit comes back. `fixed` holds values of the owner. `failed`
@@ -451,10 +456,15 @@ def search_thresholds(
     need = math.ceil(round(target * len(negative), 9))
 
     def lost(scores, limits):
-        # True for each question that a retriever withholds from the hybrid list.
+        # True for each question whose hybrid list is withheld.
+        rows = range(len(next(iter(scores.values()))))
         return [
-            any(s[i] is None or s[i] < limits[n] for n, s in scores.items())
-            for i in range(len(next(iter(scores.values()))))
+            sr.withheld(
+                sum(s[i] is not None and s[i] >= limits[n] for n, s in scores.items()),
+                len(scores),
+                minimum,
+            )
+            for i in rows
         ]
 
     def effect(limits):
@@ -504,11 +514,12 @@ def establish(
     outcomes: list[Outcome],
     overrides: dict | None = None,
     floor: float = MIN_RETENTION,
+    minimum: int | None = None,
 ) -> dict:
     """For each retriever: the threshold, the hits it keeps and the negatives it
-    stops. With negative questions the thresholds are searched together; the
-    retention rule is used, with a conflict, only when the search fails. A value of
-    the owner in `overrides` is used as it is."""
+    stops. With negative questions the thresholds are searched together under the
+    serve rule `minimum`; the retention rule is used, with a conflict, only when the
+    search fails. A value of the owner in `overrides` is used as it is."""
     overrides = overrides or {}
     positive = [o for o in outcomes if o.expected_unit_id]
     negative = [o for o in outcomes if not o.expected_unit_id]
@@ -518,7 +529,9 @@ def establish(
     fixed = {n: round(overrides[n], 4) for n in names if overrides.get(n) is not None}
     joint = hybrid = None
     if negative:
-        joint = search_thresholds(positive, negative, names, fixed, floor)
+        joint = search_thresholds(
+            positive, negative, names, fixed, floor, minimum=minimum
+        )
         hybrid = {
             "hits": joint.hits,
             "hits_without_thresholds": joint.base_hits,
@@ -594,8 +607,24 @@ def latest_config(
     )
 
 
+def same_config(first: dict, second: dict) -> bool:
+    """True when two stored configs give the same results (an old config without a
+    newer field reads that field at its default)."""
+    return (
+        sr.RetrievalConfig.from_dict(first).as_dict()
+        == sr.RetrievalConfig.from_dict(second).as_dict()
+    )
+
+
+def owner_settings(ai_dir: Path, corpus_id: str) -> dict:
+    """The owner's fixed values: `min_found_retrievers` and `thresholds` (retriever
+    name -> score); an empty dict when the file does not exist."""
+    return kc.read_json(config_dir(ai_dir, corpus_id) / OWNER_SETTINGS) or {}
+
+
 def write_version(ai_dir, corpus_id, base, found: dict, meta: dict) -> int:
-    """Write the next config version: `base` with the established thresholds."""
+    """Write the next config version: `base` with the established thresholds. A
+    config equal to the newest version writes nothing and returns that version."""
     values = {FIELDS[name]: found[name]["threshold"] for name in FIELDS}
     values["extra_min_scores"] = {
         name.split(":", 1)[1]: item["threshold"]
@@ -603,7 +632,12 @@ def write_version(ai_dir, corpus_id, base, found: dict, meta: dict) -> int:
         if name.startswith(f"{sr.DENSE}:") and item["threshold"] is not None
     } or None
     config = sr.RetrievalConfig.from_dict({**base.as_dict(), **values})
-    number = (versions(ai_dir, corpus_id) or [0])[-1] + 1
+    existing = versions(ai_dir, corpus_id)
+    if existing and same_config(
+        read_version(ai_dir, corpus_id, existing[-1])["config"], config.as_dict()
+    ):
+        return existing[-1]
+    number = (existing or [0])[-1] + 1
     kc.write_json(
         config_dir(ai_dir, corpus_id) / f"retrieval_config_v{number:03d}.json",
         {
@@ -622,6 +656,7 @@ def write_version(ai_dir, corpus_id, base, found: dict, meta: dict) -> int:
 # --- stored runs --------------------------------------------------------------
 
 CHECK_NAME = "latest_check.json"
+ACCEPT_NAME = "latest_accept.json"
 
 
 def runs_dir(ai_dir: Path, corpus_id: str) -> Path:
@@ -661,6 +696,45 @@ def save_check(ai_dir: Path, corpus_id: str, integrity, fresh) -> None:
     )
 
 
+def read_runs(
+    ai_dir: Path, corpus_id: str, build_id: str, holdout_hash: str
+) -> list[dict]:
+    """The recorded holdout reads of a build, oldest first, each with the config
+    and config version of its stored run (an old read did not record them)."""
+    out = []
+    for entry in ix.holdout_reads(ai_dir, corpus_id, build_id, holdout_hash):
+        run = load_run(ai_dir, corpus_id, entry["run_id"]) or {}
+        version = entry.get("config_version", run.get("config_version"))
+        out.append({**entry, "config_version": version, "config": run.get("config")})
+    return out
+
+
+def second_read_refused(reads: list[dict], config: sr.RetrievalConfig) -> str:
+    """Why the holdout may not be read again with `config`; empty when it may."""
+    if not reads:
+        return ""
+    if len(reads) >= MAX_HOLDOUT_READS:
+        return f"it was read {len(reads)} time(s), at most {MAX_HOLDOUT_READS}"
+    if any(
+        r["config"] is None or same_config(r["config"], config.as_dict()) for r in reads
+    ):
+        return "it was read with this config, or its stored run is missing"
+    return ""
+
+
+def save_accept(ai_dir: Path, corpus_id: str, build_id: str, run_id: str, checks):
+    """The checks of the last acceptance, passed or failed, for the findings."""
+    kc.write_json(
+        runs_dir(ai_dir, corpus_id) / ACCEPT_NAME,
+        {
+            "created": datetime.now(UTC).isoformat(timespec="seconds"),
+            "build_id": build_id,
+            "run_id": run_id,
+            "checks": checks,
+        },
+    )
+
+
 # --- acceptance ---------------------------------------------------------------
 
 # Provisional values, as counts on a holdout of about 25 positive and 5 negative
@@ -668,6 +742,8 @@ def save_check(ai_dir: Path, corpus_id: str, integrity, fresh) -> None:
 POSITIVE_RATE = 23 / 25
 NEGATIVE_RATE = 4 / 5
 MAX_EXTRA_MISSES = 1
+# A second read of a build's holdout is allowed only after a config change.
+MAX_HOLDOUT_READS = 2
 
 
 def misses(run: dict, mode: str = HYBRID_GRAPH) -> set[str]:
@@ -687,9 +763,11 @@ def decide(
     base_run: dict | None = None,
     baseline_runs: tuple = (),
     mode: str = HYBRID_GRAPH,
+    reads: tuple = (),
 ) -> list[dict]:
     """The checks of the gate, judged on the holdout run for one type (hybrid with
-    graph unless `mode` names another). A check with `passed` None does not apply."""
+    graph unless `mode` names another). `reads` are the recorded holdout reads of
+    the build. A check with `passed` None does not apply."""
     checks = []
 
     def add(name: str, passed: bool | None, detail: str) -> None:
@@ -733,6 +811,12 @@ def decide(
         "first designation or a changed question set",
     )
     if base_run is not None:
+        add(
+            "old questions: run with the config of the holdout run",
+            same_config(base_run["config"], run["config"]),
+            f"config version {base_run.get('config_version')} against "
+            f"{run.get('config_version')}",
+        )
         added(
             "old questions: additional misses against the designated build",
             base_run,
@@ -742,6 +826,17 @@ def decide(
                 else None
             ),
             "no designated build to compare with",
+        )
+    if reads:
+        add(
+            "holdout reads of this build",
+            len(reads) <= MAX_HOLDOUT_READS,
+            f"{len(reads)} read(s), at most {MAX_HOLDOUT_READS}: "
+            + "; ".join(
+                f"{r['run_id']} (config version {r.get('config_version')}, "
+                f"{r.get('reason', 'first read')})"
+                for r in reads
+            ),
         )
     add(
         "integrity checks",
@@ -775,6 +870,14 @@ def table(headers: list[str], rows: list[list]) -> str:
     return head + "".join(
         "| " + " | ".join(str(c) for c in row) + " |\n" for row in rows
     )
+
+
+MARKS = {True: "PASS", False: "FAIL", None: "n/a"}
+
+
+def checks_table(checks: list[dict]) -> str:
+    rows = [[c["check"], MARKS[c["passed"]], c["detail"]] for c in checks]
+    return table(["check", "result", "detail"], rows)
 
 
 def share(count: int, total: int) -> str:
@@ -910,8 +1013,10 @@ def render_findings(ai_dir: Path, corpus_id: str) -> str:
                     goals,
                 ]
             )
+        minimum = data["config"].get("min_found_retrievers")
         out += f"Config version {data['version']}, tuning run "
-        out += f"{data.get('tuning_run_id')}.\n\n"
+        out += f"{data.get('tuning_run_id')}; served when at least "
+        out += f"{minimum or 'all'} retriever(s) find something.\n\n"
         headers = [
             "retriever",
             "threshold",
@@ -926,14 +1031,22 @@ def render_findings(ai_dir: Path, corpus_id: str) -> str:
     if event is None:
         out += "No build is designated.\n\n"
     else:
-        marks = {True: "PASS", False: "FAIL", None: "n/a"}
-        rows = [[c["check"], marks[c["passed"]], c["detail"]] for c in event["checks"]]
         out += (
             f"Designated: build {event['build_id']} on {event['designated_on']}, "
             f"approved by {event['approver']}, evaluation run "
             f"{event['evaluation_run_id']}, event {event['event_hash'][:12]}.\n\n"
         )
-        out += table(["check", "result", "detail"], rows) + "\n"
+        out += checks_table(event["checks"]) + "\n"
+    last = kc.read_json(runs_dir(ai_dir, corpus_id) / ACCEPT_NAME)
+    out += "### last acceptance check\n\n"
+    if last is None:
+        out += "No acceptance check recorded.\n\n"
+    else:
+        out += (
+            f"Build {last['build_id']}, holdout run {last['run_id']}, checked "
+            f"{last['created']}.\n\n"
+        )
+        out += checks_table(last["checks"]) + "\n"
     out += (
         f"Rule: {HYBRID_GRAPH}, positive {POSITIVE_RATE:.2f}, negative "
         f"{NEGATIVE_RATE:.2f}, extra misses at most {MAX_EXTRA_MISSES}.\n"
@@ -1025,12 +1138,24 @@ def step_evaluate(args, split: str) -> int:
     number, config = latest_config(ai_dir, args.corpus)
     store = candidate(args, config)
     build_id = store.record["build_id"]
+    reason = "first read"
     if split == HOLDOUT:
         if args.dry_run:
             print("The holdout read is always recorded, so it cannot be a dry run.")
             return 1
+        reads = read_runs(ai_dir, args.corpus, build_id, asked.holdout_hash)
+        refused = second_read_refused(reads, config)
+        if refused:
+            print(f"The holdout of build {build_id} is not read again: {refused}.")
+            return 1
+        if reads:
+            before = reads[-1]["config_version"]
+            reason = f"config changed from version {before} to {number}"
         print(f"{len(chosen)} holdout question(s) will be read for build {build_id}.")
-        print("The read is recorded and cannot be repeated for this candidate.")
+        print(
+            f"The read is recorded ({reason}); a build has at most "
+            f"{MAX_HOLDOUT_READS} reads, each with a changed config."
+        )
         if not kc.writing(args):
             return 0
     outcomes = evaluate(store, chosen, config)
@@ -1050,6 +1175,8 @@ def step_evaluate(args, split: str) -> int:
                 "holdout_hash": asked.holdout_hash,
                 "read_on": kc.today(),
                 "questions": len(outcomes),
+                "config_version": number,
+                "reason": reason,
             },
         )
     elif kc.writing(args):
@@ -1069,22 +1196,33 @@ def step_thresholds(args) -> int:
         print("There is no approved tuning question.")
         return 1
     _, latest = latest_config(ai_dir, args.corpus)
+    settings = owner_settings(ai_dir, args.corpus)
+    minimum = settings.get("min_found_retrievers", latest.min_found_retrievers)
+    if minimum is not None and type(minimum) is not int:
+        print(f"Stopped: min_found_retrievers in {OWNER_SETTINGS} is not a number.")
+        return 1
     off = {
         "dense_min_score": None,
         "keyword_min_score": None,
         "extra_min_scores": None,
+        "min_found_retrievers": minimum,
     }
     base = sr.RetrievalConfig.from_dict({**latest.as_dict(), **off})
     store = candidate(args, base)
     outcomes = evaluate(store, chosen, base)
-    overrides = {
-        sr.DENSE: args.dense_min_score,
-        sr.KEYWORD: args.keyword_min_score,
-    }
+    # The owner settings file first; a flag of this run wins over it.
+    overrides = dict(settings.get("thresholds") or {})
+    flags = {sr.DENSE: args.dense_min_score, sr.KEYWORD: args.keyword_min_score}
     for item in args.extra_min_score or []:
         slug, _, value = item.partition("=")
-        overrides[sr.extra_name(slug)] = float(value)
-    found = establish(outcomes, overrides)
+        flags[sr.extra_name(slug)] = float(value)
+    overrides.update({k: v for k, v in flags.items() if v is not None})
+    print(f"Served when at least {minimum or 'all'} retriever(s) find something.")
+    found = establish(outcomes, overrides, minimum=minimum)
+    unknown = sorted(set(overrides) - set(found))
+    if unknown:
+        print(f"Stopped: no retriever named {unknown}; check {OWNER_SETTINGS}.")
+        return 1
     for name, item in found.items():
         print(
             f"{name}: threshold {item['threshold']} ({item['set_by']}), keeps "
@@ -1116,8 +1254,8 @@ def step_accept(args) -> int:
     record = sr.read_record(corpus_id, args.corpus_dir)
     build_id = record["build_id"]
     asked = question_set(args)
-    read = ix.holdout_read(ai_dir, corpus_id, build_id, asked.holdout_hash)
-    run = load_run(ai_dir, corpus_id, read["run_id"]) if read else None
+    reads = read_runs(ai_dir, corpus_id, build_id, asked.holdout_hash)
+    run = load_run(ai_dir, corpus_id, reads[-1]["run_id"]) if reads else None
     if run is None or run["question_set"]["hash"] != asked.set_hash:
         print(f"Build {build_id} has no holdout run of these questions.")
         return 1
@@ -1140,11 +1278,14 @@ def step_accept(args) -> int:
                 for split in (TUNE, HOLDOUT)
             ]
             baselines = tuple(r for r in found if r)
-    checks = decide(run, previous, problems, base_run, baselines)
+    checks = decide(run, previous, problems, base_run, baselines, reads=tuple(reads))
     print(f"Build {build_id}, holdout run {run['run_id']}")
-    marks = {True: "PASS", False: "FAIL", None: "n/a"}
     for item in checks:
-        print(f"  {marks[item['passed']]} {item['check']}: {item['detail']}")
+        print(f"  {MARKS[item['passed']]} {item['check']}: {item['detail']}")
+    if not args.dry_run:
+        # Recorded like the holdout read, so a failed check reaches the findings.
+        save_accept(ai_dir, corpus_id, build_id, run["run_id"], checks)
+        finish(args)
     if any(item["passed"] is False for item in checks):
         print("The build cannot be designated.")
         return 1
@@ -1204,14 +1345,19 @@ def run_quality(args) -> int:
     if designated:
         print(f"Build {record['build_id']} is designated. Nothing to do.")
         return 0
-    if ix.holdout_read(ai_dir, args.corpus, record["build_id"], asked.holdout_hash):
-        print("The holdout was read for this build; its run is used.")
-        return step_accept(args)
     if step_evaluate(args, TUNE) or step_thresholds(args):
         return 1
     if args.dry_run or waiting:
         print("No holdout and no acceptance: dry run, or questions wait for approval.")
         return 0
+    # The holdout run of the newest config is used when it exists; else the old
+    # questions and the holdout are read with it.
+    number, config = latest_config(ai_dir, args.corpus)
+    reads = read_runs(ai_dir, args.corpus, record["build_id"], asked.holdout_hash)
+    stored = reads[-1]["config"] if reads else None
+    if stored and same_config(stored, config.as_dict()):
+        print(f"The holdout was read with config version {number}; its run is used.")
+        return step_accept(args)
     if asked.holdout_cohort and step_evaluate(args, BASE):
         return 1
     if step_evaluate(args, HOLDOUT):

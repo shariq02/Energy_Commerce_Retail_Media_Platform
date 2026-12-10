@@ -6,22 +6,22 @@
   },
   "corpus_version": 6,
   "embedding": {
-    "build_id": "818bbc37ed4b",
-    "built_on": "2026-12-08",
-    "chunk_count": 236,
-    "collection": "curated_818bbc37ed4b",
-    "corpus_fingerprint": "d635d509c0054d423ecb325a9d4bc397ca25c0c4e7a63ac0e794c37af6841030",
+    "build_id": "5aed4e041f7a",
+    "built_on": "2026-12-10",
+    "chunk_count": 183,
+    "collection": "curated_5aed4e041f7a",
+    "corpus_fingerprint": "65047bafff74ed596da6863481d57e384bc0259549ff06caf326b38fd74fb3c5",
     "corpus_id": "curated",
-    "corpus_version": 5,
+    "corpus_version": 6,
     "graph": {
-      "edges": 783,
-      "nodes": 180,
-      "version": "73fd833334e49e13a02fe89006a95ce0e790c8e91b06f77ee60933dcd691a57f"
+      "edges": 219,
+      "nodes": 53,
+      "version": "b149a778b8eb2ebac78c7b747f8742875213abcdea631ec88e97f308cb425d79"
     },
     "keyword_index": {
-      "version": "0e606856560ea8c425c1e7796ec062b0e1bef092705e6fd3e46aaa20c92fb420"
+      "version": "6d18a6c92cd99bbc202eb836361be49356c1ecfa7178e6c468e4beeb80d9a886"
     },
-    "last_known_good": "curated_5ba0f58d3f7d",
+    "last_known_good": "curated_818bbc37ed4b",
     "mode": "production",
     "model": {
       "dimension": 384,
@@ -31,19 +31,19 @@
       "similarity": "cosine",
       "tokenizer_sha256": "da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0"
     },
-    "split_units": 51,
-    "unit_count": 180
+    "split_units": 13,
+    "unit_count": 53
   },
   "embedding_extra": {
     "gte-modernbert-base": {
-      "build_id": "60296a941c06",
-      "built_on": "2026-12-08",
-      "chunk_count": 236,
-      "collection": "curated.gte-modernbert-base_60296a941c06",
-      "corpus_fingerprint": "d635d509c0054d423ecb325a9d4bc397ca25c0c4e7a63ac0e794c37af6841030",
+      "build_id": "63cc3a84889f",
+      "built_on": "2026-12-10",
+      "chunk_count": 183,
+      "collection": "curated.gte-modernbert-base_63cc3a84889f",
+      "corpus_fingerprint": "65047bafff74ed596da6863481d57e384bc0259549ff06caf326b38fd74fb3c5",
       "corpus_id": "curated.gte-modernbert-base",
-      "corpus_version": 5,
-      "last_known_good": "curated.gte-modernbert-base_b6efed83bc47",
+      "corpus_version": 6,
+      "last_known_good": "curated.gte-modernbert-base_60296a941c06",
       "mode": "production",
       "model": {
         "dimension": 768,
@@ -53,9 +53,9 @@
         "similarity": "cosine",
         "tokenizer_sha256": "6c8aaa9a542084f2457eab775d4eeb51f92a70c0fd9de28d5edb0ddec3c08d30"
       },
-      "primary_build_id": "818bbc37ed4b",
-      "split_units": 51,
-      "unit_count": 180
+      "primary_build_id": "5aed4e041f7a",
+      "split_units": 13,
+      "unit_count": 53
     }
   },
   "fingerprint": "65047bafff74ed596da6863481d57e384bc0259549ff06caf326b38fd74fb3c5",

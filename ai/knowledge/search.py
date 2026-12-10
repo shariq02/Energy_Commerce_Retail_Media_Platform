@@ -53,6 +53,8 @@ class RetrievalConfig:
     expansion_terms_max: int = 8
     embedders: tuple = ()  # slugs of the extra dense retrievers
     extra_min_scores: dict | None = None  # slug -> score threshold
+    # Retrievers that must find something before a result is served; None = all.
+    min_found_retrievers: int | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "embedders", tuple(self.embedders))
@@ -61,6 +63,8 @@ class RetrievalConfig:
                 raise ValueError(f"{name} must be at least 1")
         if self.related_max < 0 or self.expansion_terms_max < 0:
             raise ValueError("related_max and expansion_terms_max must not be negative")
+        if self.min_found_retrievers is not None and self.min_found_retrievers < 1:
+            raise ValueError("min_found_retrievers must be at least 1")
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -642,16 +646,23 @@ def _related_hits(store: Store, direct, filters, limit: int) -> list[Hit]:
     return related
 
 
+def withheld(found: int, ran: int, minimum: int | None) -> bool:
+    """True when too few retrievers found something: all that ran when `minimum`
+    is None, else `minimum` (at most the number that ran)."""
+    return found < (ran if minimum is None else min(minimum, ran))
+
+
 def serve(
     store: Store, searched: Searched, config: RetrievalConfig
 ) -> tuple[list[Hit], list[Hit], str]:
     """The direct hits, the related hits and the graph status.
 
-    A result is served only when every retriever that ran found something; one
-    that ran and found nothing means no match. A retriever that did not run (an
-    empty query, a query over the model limit) does not count.
+    A result is served only when enough of the retrievers that ran found something
+    (`min_found_retrievers`; None = all); else no match. A retriever that did not run
+    (an empty query, a query over the model limit) does not count.
     """
-    if any(status == OK and not hits for status, hits in searched.found.values()):
+    ran = [hits for status, hits in searched.found.values() if status == OK]
+    if withheld(sum(1 for hits in ran if hits), len(ran), config.min_found_retrievers):
         return [], [], "no_seeds"
     fused = fuse(
         {name: [c for c, _ in hits] for name, (_, hits) in searched.found.items()},

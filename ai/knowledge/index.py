@@ -991,14 +991,16 @@ def keep_collections(ai_dir: Path, corpus_id: str) -> set[str]:
     return kept
 
 
-def holdout_read(
+def holdout_reads(
     ai_dir: Path, corpus_id: str, build: str, holdout_hash: str
-) -> dict | None:
-    """The recorded read of exactly these holdout questions on a build."""
-    for entry in read_state(ai_dir, corpus_id)["holdout_reads"]:
-        if entry["build_id"] == build and entry.get("holdout_hash") == holdout_hash:
-            return entry
-    return None
+) -> list[dict]:
+    """The recorded reads of exactly these holdout questions on a build, oldest
+    first."""
+    return [
+        entry
+        for entry in read_state(ai_dir, corpus_id)["holdout_reads"]
+        if entry["build_id"] == build and entry.get("holdout_hash") == holdout_hash
+    ]
 
 
 def record_holdout_read(ai_dir: Path, corpus_id: str, entry: dict) -> None:
