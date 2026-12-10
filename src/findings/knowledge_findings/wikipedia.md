@@ -442,28 +442,28 @@ _Generated: 2026-10-13T23:27Z_
 <!-- BEGIN wikipedia:knowledge__article_lead_component -->
 ## article_lead_component
 
-_Generated: 2026-12-08T11:11Z_
+_Generated: 2026-12-10T19:43Z_
 
 ### cardinality
 
 | check | metric | observed | expected | status | severity | details |
 |---|---|---|---|---|---|---|
-| distinct:component_01 | approx_distinct | 14069.0 |  | INFO | INFO |  |
-| distinct:component_02 | approx_distinct | 14026.0 |  | INFO | INFO |  |
-| distinct:component_03 | approx_distinct | 13392.0 |  | INFO | INFO |  |
-| distinct:component_04 | approx_distinct | 15774.0 |  | INFO | INFO |  |
-| distinct:component_05 | approx_distinct | 15294.0 |  | INFO | INFO |  |
-| distinct:component_06 | approx_distinct | 14686.0 |  | INFO | INFO |  |
-| distinct:component_07 | approx_distinct | 14103.0 |  | INFO | INFO |  |
-| distinct:component_08 | approx_distinct | 14392.0 |  | INFO | INFO |  |
-| distinct:component_09 | approx_distinct | 15018.0 |  | INFO | INFO |  |
-| distinct:component_10 | approx_distinct | 13874.0 |  | INFO | INFO |  |
-| distinct:component_11 | approx_distinct | 13137.0 |  | INFO | INFO |  |
-| distinct:component_12 | approx_distinct | 13923.0 |  | INFO | INFO |  |
-| distinct:component_13 | approx_distinct | 14745.0 |  | INFO | INFO |  |
-| distinct:component_14 | approx_distinct | 14615.0 |  | INFO | INFO |  |
-| distinct:component_15 | approx_distinct | 14455.0 |  | INFO | INFO |  |
-| distinct:component_16 | approx_distinct | 14324.0 |  | INFO | INFO |  |
+| distinct:component_01 | approx_distinct | 13449.0 |  | INFO | INFO |  |
+| distinct:component_02 | approx_distinct | 15069.0 |  | INFO | INFO |  |
+| distinct:component_03 | approx_distinct | 14061.0 |  | INFO | INFO |  |
+| distinct:component_04 | approx_distinct | 15771.0 |  | INFO | INFO |  |
+| distinct:component_05 | approx_distinct | 14263.0 |  | INFO | INFO |  |
+| distinct:component_06 | approx_distinct | 13289.0 |  | INFO | INFO |  |
+| distinct:component_07 | approx_distinct | 15036.0 |  | INFO | INFO |  |
+| distinct:component_08 | approx_distinct | 15026.0 |  | INFO | INFO |  |
+| distinct:component_09 | approx_distinct | 14228.0 |  | INFO | INFO |  |
+| distinct:component_10 | approx_distinct | 14736.0 |  | INFO | INFO |  |
+| distinct:component_11 | approx_distinct | 13322.0 |  | INFO | INFO |  |
+| distinct:component_12 | approx_distinct | 13597.0 |  | INFO | INFO |  |
+| distinct:component_13 | approx_distinct | 14381.0 |  | INFO | INFO |  |
+| distinct:component_14 | approx_distinct | 13723.0 |  | INFO | INFO |  |
+| distinct:component_15 | approx_distinct | 14580.0 |  | INFO | INFO |  |
+| distinct:component_16 | approx_distinct | 14216.0 |  | INFO | INFO |  |
 | distinct:source_system | approx_distinct | 1.0 |  | INFO | INFO |  |
 | distinct:source_dataset | approx_distinct | 1.0 |  | INFO | INFO |  |
 | distinct:_knowledge_loaded_at | approx_distinct | 1.0 |  | INFO | INFO |  |
@@ -510,7 +510,7 @@ _Generated: 2026-12-08T11:11Z_
 | zero_count:component_01 | count | 0.0 |  | INFO | INFO |  |
 | negative_count:component_01 | count | 5490.0 |  | INFO | INFO |  |
 | zero_count:component_02 | count | 0.0 |  | INFO | INFO |  |
-| negative_count:component_02 | count | 6360.0 |  | INFO | INFO |  |
+| negative_count:component_02 | count | 8061.0 |  | INFO | INFO |  |
 | zero_count:component_03 | count | 0.0 |  | INFO | INFO |  |
 | negative_count:component_03 | count | 6835.0 |  | INFO | INFO |  |
 | zero_count:component_04 | count | 0.0 |  | INFO | INFO |  |
@@ -554,7 +554,7 @@ _Generated: 2026-12-08T11:11Z_
 | leads_read | value | 14435.0 |  | INFO | INFO | 14435 |
 | lead_chunks_embedded | value | 14421.0 |  | INFO | INFO | 14421 |
 | sentences_left_out | value | 34.0 |  | INFO | INFO | 34 |
-| embed_seconds | value | 454.0 |  | INFO | INFO | 454 |
+| embed_seconds | value | 431.0 |  | INFO | INFO | 431 |
 | execution_provider | value |  |  | INFO | INFO | CPUExecutionProvider |
 | max_norm_error | value | 5.960464477539063e-08 |  | INFO | INFO | 5.960464477539063e-08 |
 | components | value | 16.0 |  | INFO | INFO | 16 |
@@ -573,7 +573,7 @@ _Generated: 2026-12-08T11:11Z_
 <!-- BEGIN wikipedia:knowledge__chunks -->
 ## chunks
 
-_Generated: 2026-12-08T11:03Z_
+_Generated: 2026-12-10T19:36Z_
 
 ### cardinality
 
@@ -590,8 +590,8 @@ _Generated: 2026-12-08T11:03Z_
 | distinct:tokenizer_sha256 | approx_distinct | 2.0 |  | INFO | INFO |  |
 | distinct:source_system | approx_distinct | 1.0 |  | INFO | INFO |  |
 | distinct:source_dataset | approx_distinct | 2.0 |  | INFO | INFO |  |
-| distinct:_knowledge_loaded_at | approx_distinct | 49.0 |  | INFO | INFO |  |
-| distinct:_knowledge_run_id | approx_distinct | 2.0 |  | INFO | INFO |  |
+| distinct:_knowledge_loaded_at | approx_distinct | 48.0 |  | INFO | INFO |  |
+| distinct:_knowledge_run_id | approx_distinct | 3.0 |  | INFO | INFO |  |
 
 ### completeness
 
@@ -601,14 +601,14 @@ _Generated: 2026-12-08T11:03Z_
 | null_rate:embedder | null_rate | 0.0 |  | INFO | INFO |  |
 | null_rate:source_hash | null_rate | 0.0 |  | INFO | INFO |  |
 | null_rate:chunk_id | null_rate | 0.0 |  | INFO | INFO |  |
-| null_rate:article_id | null_rate | 0.0020236926388180264 |  | INFO | INFO |  |
+| null_rate:article_id | null_rate | 0.0015699327845717643 |  | INFO | INFO |  |
 | null_rate:piece | null_rate | 0.0 |  | INFO | INFO |  |
 | null_rate:section | null_rate | 0.0 |  | INFO | INFO |  |
-| null_rate:section_index | null_rate | 0.0020236926388180264 |  | INFO | INFO |  |
+| null_rate:section_index | null_rate | 0.0015699327845717643 |  | INFO | INFO |  |
 | null_rate:text | null_rate | 0.0 |  | INFO | INFO |  |
 | null_rate:token_count | null_rate | 0.0 |  | INFO | INFO |  |
 | null_rate:text_hash | null_rate | 0.0 |  | INFO | INFO |  |
-| null_rate:article_content_hash | null_rate | 0.0020236926388180264 |  | INFO | INFO |  |
+| null_rate:article_content_hash | null_rate | 0.0015699327845717643 |  | INFO | INFO |  |
 | null_rate:model_onnx_sha256 | null_rate | 0.0 |  | INFO | INFO |  |
 | null_rate:tokenizer_sha256 | null_rate | 0.0 |  | INFO | INFO |  |
 | null_rate:vector | null_rate | 0.0 |  | INFO | INFO |  |
@@ -629,7 +629,7 @@ _Generated: 2026-12-08T11:03Z_
 |---|---|---|---|---|---|---|
 | zero_count:article_id | count | 0.0 |  | INFO | INFO |  |
 | negative_count:article_id | count | 0.0 |  | INFO | INFO |  |
-| zero_count:piece | count | 38170.0 |  | INFO | INFO |  |
+| zero_count:piece | count | 37916.0 |  | INFO | INFO |  |
 | negative_count:piece | count | 0.0 |  | INFO | INFO |  |
 | zero_count:section_index | count | 54418.0 |  | INFO | INFO |  |
 | negative_count:section_index | count | 0.0 |  | INFO | INFO |  |
@@ -653,22 +653,22 @@ _Generated: 2026-12-08T11:03Z_
 | sentences_left_out | value | 8897.0 |  | INFO | INFO | 8897 |
 | execution_provider | value |  |  | INFO | INFO | CPUExecutionProvider |
 | selection_terms_hash | value |  |  | INFO | INFO | 0d9ea411285a25ffa11429ba3bc8eb95639706a47b6bc303a135d97a7830197f |
-| curated:minilm | value |  |  | INFO | INFO | unchanged |
-| curated:gte-modernbert-base | value |  |  | INFO | INFO | unchanged |
-| wikipedia:minilm | value |  |  | INFO | INFO | rows=232765 embed_seconds=779 |
+| curated:minilm | value |  |  | INFO | INFO | rows=183 embed_seconds=18 |
+| curated:gte-modernbert-base | value |  |  | INFO | INFO | rows=183 embed_seconds=111 |
+| wikipedia:minilm | value |  |  | INFO | INFO | unchanged |
 
 ### volume
 
 | check | metric | observed | expected | status | severity | details |
 |---|---|---|---|---|---|---|
-| row_count | rows | 233237.0 |  | INFO | INFO |  |
+| row_count | rows | 233131.0 |  | INFO | INFO |  |
 
 <!-- END wikipedia:knowledge__chunks -->
 
 <!-- BEGIN wikipedia:knowledge__wikipedia_article -->
 ## wikipedia_article
 
-_Generated: 2026-12-08T10:29Z_
+_Generated: 2026-12-10T19:14Z_
 
 ### cardinality
 
@@ -748,7 +748,7 @@ _Generated: 2026-12-08T10:29Z_
 <!-- BEGIN wikipedia:knowledge__wikipedia_clickstream -->
 ## wikipedia_clickstream
 
-_Generated: 2026-12-08T10:30Z_
+_Generated: 2026-12-10T19:15Z_
 
 ### cardinality
 
@@ -832,7 +832,7 @@ _Generated: 2026-12-08T10:30Z_
 <!-- BEGIN wikipedia:knowledge__wikipedia_edges -->
 ## wikipedia_edges
 
-_Generated: 2026-12-08T10:40Z_
+_Generated: 2026-12-10T19:23Z_
 
 ### cardinality
 
@@ -905,7 +905,7 @@ _Generated: 2026-12-08T10:40Z_
 <!-- BEGIN wikipedia:knowledge__wikipedia_selected -->
 ## wikipedia_selected
 
-_Generated: 2026-12-08T10:40Z_
+_Generated: 2026-12-10T19:23Z_
 
 ### cardinality
 
