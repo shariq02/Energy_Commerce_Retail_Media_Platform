@@ -21,6 +21,8 @@
 #     take largest: the longest interval that has a value
 #     take finest: the shortest interval among the rows with count_column above 1
 #   note: a warning that every result of the metric carries
+#   complete_by: {mart, count_column, where}: the metric is read up to the last day
+#     of that mart with a full count of rows; later days are left out
 
 energy:
   generation_by_carrier:
@@ -29,17 +31,24 @@ energy:
     unit: MWh
     period: sum
     dimensions: [market_area_code, carrier_key]
+    default_filters: {market_area_code: de_lu}
+    complete_by:
+      mart: energy_analytics.generation_by_carrier_daily
+      count_column: interval_count
+      where: {market_area_code: de_lu}
     resolution:
       column: resolution_seconds
       take: largest
       one_row_per: [market_area_code, local_date, carrier_key]
     trust_source: smard
+    note: de_lu is the whole price zone and holds the control areas, so never add areas
   average_market_price:
     mart: energy_analytics.market_price_daily
     value: mean_price_eur_per_mwh
     unit: EUR/MWh
     period: mean
     dimensions: [market_area_code]
+    default_filters: {market_area_code: de_lu}
     resolution:
       column: interval_seconds
       take: largest
@@ -51,6 +60,7 @@ energy:
     unit: EUR/MWh
     period: mean
     dimensions: [market_area_code]
+    default_filters: {market_area_code: de_lu}
     resolution:
       column: interval_seconds
       take: finest
@@ -64,6 +74,7 @@ energy:
     unit: price windows
     period: sum
     dimensions: [market_area_code]
+    default_filters: {market_area_code: de_lu}
     resolution:
       column: interval_seconds
       take: finest
@@ -78,6 +89,11 @@ energy:
     period: weighted_mean
     weight: generation_mwh
     dimensions: [market_area_code]
+    default_filters: {market_area_code: de_lu}
+    complete_by:
+      mart: energy_analytics.generation_by_carrier_daily
+      count_column: interval_count
+      where: {market_area_code: de_lu}
     resolution:
       column: interval_seconds
       take: largest

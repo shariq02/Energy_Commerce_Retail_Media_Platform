@@ -77,15 +77,18 @@ servers:
         changes:
           - {date: "2026-10-28", version: 1, kind: new, note: first version}
       energy_compare_periods:
-        version: 2
+        version: 5
         status: active
         replaced_by: null
         errors: [unknown_metric, wrong_ecosystem, invalid_argument, range_outside_data, internal_error]
         changes:
           - {date: "2026-10-28", version: 1, kind: new, note: first version}
           - {date: "2026-12-10", version: 2, kind: description, note: made from metrics.yml; the same words on one line}
+          - {date: "2026-12-10", version: 3, kind: compatible, note: optional group_by gives both periods and the change for each group; without it all values form one group as before}
+          - {date: "2026-12-13", version: 4, kind: compatible, note: "optional last_days: b is the last N days of the data and a the N days before"}
+          - {date: "2026-12-13", version: 5, kind: compatible, note: "a filter value that starts with ! leaves out the values listed after it, joined by |"}
       energy_get_metric:
-        version: 3
+        version: 6
         status: active
         replaced_by: null
         errors: [unknown_metric, wrong_ecosystem, invalid_argument, range_outside_data, internal_error]
@@ -93,6 +96,9 @@ servers:
           - {date: "2026-10-28", version: 1, kind: new, note: first version}
           - {date: "2026-12-08", version: 2, kind: description, note: the metric names of the rebuilt marts}
           - {date: "2026-12-10", version: 3, kind: description, note: made from metrics.yml; the same words on one line}
+          - {date: "2026-12-10", version: 4, kind: compatible, note: "optional group_by ([] = one value per day); rows of the same day and group values are aggregated like compare_periods"}
+          - {date: "2026-12-13", version: 5, kind: compatible, note: "optional last_days (the last N days of the data instead of dates); a result without rows lists the values of the filtered dimensions"}
+          - {date: "2026-12-13", version: 6, kind: compatible, note: "a filter value that starts with ! leaves out the values listed after it, joined by |"}
 
   commerce_tools:
     ecosystem: commerce
@@ -108,15 +114,18 @@ servers:
         - {tool: commerce_get_metric, arguments: {metric_key: rees46_event_demand, limit: 10}}
     tools:
       commerce_compare_periods:
-        version: 2
+        version: 5
         status: active
         replaced_by: null
         errors: [unknown_metric, wrong_ecosystem, invalid_argument, range_outside_data, internal_error]
         changes:
           - {date: "2026-10-28", version: 1, kind: new, note: first version}
           - {date: "2026-12-10", version: 2, kind: description, note: made from metrics.yml; the same words on one line}
+          - {date: "2026-12-10", version: 3, kind: compatible, note: optional group_by gives both periods and the change for each group; without it all values form one group as before}
+          - {date: "2026-12-13", version: 4, kind: compatible, note: "optional last_days: b is the last N days of the data and a the N days before"}
+          - {date: "2026-12-13", version: 5, kind: compatible, note: "a filter value that starts with ! leaves out the values listed after it, joined by |"}
       commerce_get_metric:
-        version: 3
+        version: 6
         status: active
         replaced_by: null
         errors: [unknown_metric, wrong_ecosystem, invalid_argument, range_outside_data, internal_error]
@@ -124,6 +133,9 @@ servers:
           - {date: "2026-10-28", version: 1, kind: new, note: first version}
           - {date: "2026-12-08", version: 2, kind: description, note: the metric names of the rebuilt marts}
           - {date: "2026-12-10", version: 3, kind: description, note: made from metrics.yml; the same words on one line}
+          - {date: "2026-12-10", version: 4, kind: compatible, note: "optional group_by ([] = one value per day); rows of the same day and group values are aggregated like compare_periods"}
+          - {date: "2026-12-13", version: 5, kind: compatible, note: "optional last_days (the last N days of the data instead of dates); a result without rows lists the values of the filtered dimensions"}
+          - {date: "2026-12-13", version: 6, kind: compatible, note: "a filter value that starts with ! leaves out the values listed after it, joined by |"}
 
   genomics_tools:
     ecosystem: genomics
@@ -138,13 +150,16 @@ servers:
         - {tool: genomics_get_metric, arguments: {metric_key: review_queue_variant_count}}
     tools:
       genomics_get_metric:
-        version: 2
+        version: 5
         status: active
         replaced_by: null
         errors: [unknown_metric, wrong_ecosystem, invalid_argument, internal_error]
         changes:
           - {date: "2026-12-08", version: 1, kind: new, note: first version}
           - {date: "2026-12-10", version: 2, kind: description, note: made from metrics.yml; the same words on one line}
+          - {date: "2026-12-10", version: 3, kind: compatible, note: optional group_by; without it every dimension is a group as before}
+          - {date: "2026-12-10", version: 4, kind: description, note: an empty group_by gives one total}
+          - {date: "2026-12-13", version: 5, kind: compatible, note: "a filter value that starts with ! leaves out the values listed after it, joined by |"}
 
   ml_tools:
     ecosystem: both

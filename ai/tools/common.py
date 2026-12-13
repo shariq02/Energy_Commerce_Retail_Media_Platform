@@ -166,6 +166,14 @@ def check_text(name: str, value: str) -> str:
     return value
 
 
+def cut_note(limit: int, what: str = "rows") -> str:
+    """The warning of a result that stops at its limit."""
+    return (
+        f"only {limit} {what} are shown and more exist, so {limit} is the limit of "
+        "this result, not a total or a count; narrow the filter"
+    )
+
+
 def default_range(as_of: date, days: int = DEFAULT_DAYS) -> tuple[date, date]:
     """The last `days` days up to `as_of`; the sources are static, not today."""
     return as_of - timedelta(days=days - 1), as_of

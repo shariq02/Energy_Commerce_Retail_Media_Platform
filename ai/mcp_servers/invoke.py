@@ -421,7 +421,9 @@ class RunContext:
         return self
 
     async def __aexit__(self, *_exc: object) -> None:
-        for server in list(self._stacks):
+        # the last session opened closes first: the cancel scopes of the client
+        # tasks must close in the reverse order of their start
+        for server in reversed(list(self._stacks)):
             await self.drop(server)
 
     async def session(self, server: str) -> Any:

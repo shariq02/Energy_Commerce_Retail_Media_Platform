@@ -66,8 +66,20 @@ def energy_analyse_weather_conditions(
 
 # --- the standard tools of each ecosystem ---------------------------------------
 
-FILTERS = "filters maps a dimension of the metric to a value; '*' means all values."
-LAST_DAYS = "Without dates it uses the last 30 days of the data."
+FILTERS = (
+    "filters maps a dimension of the metric to a value; '*' means all values, and a "
+    "value that starts with ! leaves out the values listed after it, joined by |, "
+    "for example !wind_onshore|wind_offshore."
+)
+LAST_DAYS = (
+    "Without dates it uses the last 30 days of the data; last_days=N uses the last N "
+    "days of the data instead of dates (last_days=1 is the last day)."
+)
+GROUP_BY = (
+    "group_by lists the dimensions to group by; without it every dimension is a "
+    "group, a dimension left out puts all its values in one group, and an empty "
+    "list gives one value (per day for daily values)."
+)
 SAMPLE_LIMIT = 10
 
 
@@ -94,8 +106,12 @@ def metric_tools(ecosystem: str) -> list[tuple[Callable, dict]]:
             start: date | None = None,
             end: date | None = None,
             limit: int = cm.ROW_CAP,
+            group_by: list[str] | None = None,
+            last_days: int | None = None,
         ) -> an.MetricSeries:
-            return an.get_metric(ecosystem, metric_key, filters, start, end, limit)
+            return an.get_metric(
+                ecosystem, metric_key, filters, start, end, limit, group_by, last_days
+            )
 
         def compare_periods(
             metric_key: str,
@@ -104,20 +120,30 @@ def metric_tools(ecosystem: str) -> list[tuple[Callable, dict]]:
             a_end: date | None = None,
             b_start: date | None = None,
             b_end: date | None = None,
+            group_by: list[str] | None = None,
+            last_days: int | None = None,
         ) -> an.PeriodComparison:
             return an.compare_periods(
-                ecosystem, metric_key, filters, (a_start, a_end), (b_start, b_end)
+                ecosystem,
+                metric_key,
+                filters,
+                (a_start, a_end),
+                (b_start, b_end),
+                group_by,
+                last_days,
             )
 
         series_text = (
             f"Daily values of one {ecosystem} metric ({', '.join(dated)}) with the "
-            f"unit. {FILTERS} {LAST_DAYS}"
+            f"unit. {FILTERS} {GROUP_BY} {LAST_DAYS}"
         )
         compare_text = (
             f"Compare one {ecosystem} metric between period a and period b: the value "
             "of each period, the change and the relative change. Give all four dates "
             "or none; with none, b is the last 30 days of the data and a the 30 days "
-            f"before. {FILTERS}"
+            "before; last_days=N makes b the last N days and a the N days before. "
+            f"{FILTERS} group_by lists the dimensions to compare each group "
+            "of (the changes field); without it all values form one group."
         )
         made += [
             (
@@ -135,13 +161,16 @@ def metric_tools(ecosystem: str) -> list[tuple[Callable, dict]]:
             metric_key: str,
             filters: dict[str, str] | None = None,
             limit: int = cm.ROW_CAP,
+            group_by: list[str] | None = None,
         ) -> an.GroupedMetric:
-            return an.get_grouped_metric(ecosystem, metric_key, filters, limit)
+            return an.get_grouped_metric(
+                ecosystem, metric_key, filters, limit, group_by
+            )
 
         note = f": {domain.scope.tool_note}" if domain.scope.tool_note else ""
         group_text = (
             f"One value per group of a {ecosystem} metric ({', '.join(grouped)})"
-            f"{note}. {FILTERS}"
+            f"{note}. {FILTERS} {GROUP_BY}"
         )
         suffix = "get_grouped_metric" if dated else "get_metric"
         made.append(

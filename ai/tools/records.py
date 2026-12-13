@@ -73,7 +73,7 @@ def _rows(
     stamps = [str(r[c]) for r in rows for c in time_columns if r.get(c)]
     notes = []
     if result.truncated:
-        notes.append(f"the result is cut at {limit} rows; narrow the filter")
+        notes.append(cm.cut_note(limit))
     envelope = {
         "source_tables": [table],
         "as_of": max(stamps) if stamps else None,

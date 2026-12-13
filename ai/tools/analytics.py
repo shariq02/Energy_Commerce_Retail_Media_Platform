@@ -8,7 +8,8 @@ Date: October 2026
 fixed SQL and registers it with the scope of its server at import: a daily series and
 a comparison of two periods for a mart with dates, a grouped value for a mart without
 dates (genomics, which returns counts and averages only). A caller filters on the
-dimensions of the metric; '*' means all values. The first query on a dated mart reads
+dimensions of the metric; '*' means all values. A grouped value is grouped by the
+dimensions in `group_by` (every dimension without it). The first query on a dated mart reads
 its date range, which is kept for the life of the process; a call without dates uses
 the last 30 days of the mart.
 
@@ -30,7 +31,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from ai.tools import common as cm
 
@@ -40,7 +41,15 @@ GROUPED_PERIODS = ("sum", "mean", "count", "distinct_count")
 TAKE = ("largest", "finest")
 ANY = "*"
 NOT_SET = "not set"
+# the values of a dimension that the note of an empty result lists, and the most days
+# that last_days reads
+HINT_VALUES = 20
+LAST_DAYS_MAX = 1000
 _IDENT = re.compile(r"^[a-z][a-z0-9_]*$")
+# a day of the `complete_by` mart is complete with this share of the rows counted on
+# the fullest of the last COMPLETE_DAYS days (a day of a clock change holds 92 of 96)
+COMPLETE_SHARE = 0.95
+COMPLETE_DAYS = 30
 
 
 # --- trust ----------------------------------------------------------------------
@@ -133,6 +142,13 @@ class Resolution:
 
 
 @dataclass(frozen=True)
+class Completeness:
+    mart: str
+    count_column: str
+    where: dict[str, str]
+
+
+@dataclass(frozen=True)
 class Metric:
     key: str
     ecosystem: str
@@ -149,6 +165,7 @@ class Metric:
     note: str | None = None
     default_filters: dict[str, str] = field(default_factory=dict)
     total_of: dict[str, str] = field(default_factory=dict)
+    complete_by: Completeness | None = None
 
     @property
     def mart(self) -> str:
@@ -190,6 +207,15 @@ def _metric(ecosystem: str, key: str, item: dict) -> Metric:
     defaults = item.get("default_filters", {})
     if (set(defaults) | set(total_of)) - set(item["dimensions"]):
         raise cm.ScopeError(f"{key}: a filter rule is not on a dimension")
+    complete = None
+    if item.get("complete_by"):
+        rule = item["complete_by"]
+        mart_schema, _, mart_table = rule["mart"].partition(".")
+        where = {k: str(v) for k, v in rule.get("where", {}).items()}
+        named = [mart_table, rule["count_column"], *where, *where.values()]
+        if mart_schema != schema or not all(_IDENT.match(n) for n in named):
+            raise cm.ScopeError(f"{key}: complete_by is not a rule of an own mart")
+        complete = Completeness(rule["mart"], rule["count_column"], where)
     return Metric(
         key=key,
         ecosystem=ecosystem,
@@ -206,6 +232,7 @@ def _metric(ecosystem: str, key: str, item: dict) -> Metric:
         note=item.get("note"),
         default_filters=dict(defaults),
         total_of=dict(total_of),
+        complete_by=complete,
     )
 
 
@@ -254,7 +281,14 @@ def _filters(metric: Metric) -> str:
         if dim in metric.total_of:
             whole = f"CONCAT(m.{metric.total_of[dim]}, '_total')"
             match += f" OR (:f_{dim} = 'total' AND {column} = {whole})"
-        clauses.append(f"(:f_{dim} = '*' OR {match})")
+        # a value that starts with ! lists the values left out, joined by |
+        text = f"COALESCE(CAST({column} AS STRING), '{NOT_SET}')"
+        out = (
+            f"(SUBSTRING(:f_{dim}, 1, 1) = '!' AND NOT array_contains("
+            f"split(SUBSTRING(:f_{dim}, 2), '[|]'), {text}))"
+        )
+        plain = f"(SUBSTRING(:f_{dim}, 1, 1) <> '!' AND ({match}))"
+        clauses.append(f"(:f_{dim} = '*' OR {out} OR {plain})")
     return " AND ".join(clauses)
 
 
@@ -276,39 +310,61 @@ def _aggregate(metric: Metric) -> str:
     return f"SUM({value} * {weight}) / NULLIF(SUM({weight}), 0)"
 
 
+GROUPED = "yes"
+
+
+def _group_columns(metric: Metric) -> list[str]:
+    """One column per dimension: :g_<dimension> = 'yes' groups by that dimension,
+    any other value puts all its values in one group ('*'). The value is computed
+    from the mart rows, so a count, a sum and a mean stay right for any grouping."""
+    return [
+        f"CASE WHEN :g_{d} = '{GROUPED}' "
+        f"THEN COALESCE(CAST(m.{d} AS STRING), '{NOT_SET}') ELSE '{ANY}' END AS {d}"
+        for d in metric.dimensions
+    ]
+
+
+def _positions(first: int, count: int) -> str:
+    return ", ".join(str(first + i) for i in range(count))
+
+
 def series_sql(metric: Metric) -> str:
-    dims = "".join(f", m.{d} AS {d}" for d in metric.dimensions)
-    order = ", ".join(["m.local_date", *(f"m.{d}" for d in metric.dimensions)])
+    """One value per day and group."""
+    columns = ", ".join(["m.local_date AS local_date", *_group_columns(metric)])
+    by = _positions(1, len(metric.dimensions) + 1)
     return (
-        f"SELECT m.local_date AS local_date{dims}, {_value(metric)} AS value "
+        f"SELECT {columns}, {_aggregate(metric)} AS value "
         f"FROM {_source(metric)} "
         "WHERE m.local_date BETWEEN :range_start AND :range_end"
-        f"{_and_filters(metric)} ORDER BY {order}"
+        f"{_and_filters(metric)} GROUP BY {by} ORDER BY {by}"
     )
 
 
 def period_sql(metric: Metric) -> str:
+    """The value of each period and group."""
+    by = _positions(2, len(metric.dimensions))
+    group = f" GROUP BY {by}" if by else ""
+
     def one(tag: str) -> str:
+        columns = ", ".join([f"'{tag}' AS period", *_group_columns(metric)])
         return (
-            f"SELECT '{tag}' AS period, {_aggregate(metric)} AS value, "
+            f"SELECT {columns}, {_aggregate(metric)} AS value, "
             "COUNT(DISTINCT m.local_date) AS days "
             f"FROM {_source(metric)} "
             f"WHERE m.local_date BETWEEN :{tag}_start AND :{tag}_end"
-            f"{_and_filters(metric)}"
+            f"{_and_filters(metric)}{group}"
         )
 
     return f"{one('a')} UNION ALL {one('b')}"
 
 
 def group_sql(metric: Metric) -> str:
-    dims = ", ".join(
-        f"COALESCE(CAST(m.{d} AS STRING), '{NOT_SET}') AS {d}"
-        for d in metric.dimensions
-    )
-    positions = ", ".join(str(i + 1) for i in range(len(metric.dimensions)))
+    """One value per group."""
+    columns = ", ".join(_group_columns(metric))
     return (
-        f"SELECT {dims}, {_aggregate(metric)} AS value FROM {_source(metric)} "
-        f"WHERE {_filters(metric)} GROUP BY {positions} ORDER BY value DESC"
+        f"SELECT {columns}, {_aggregate(metric)} AS value FROM {_source(metric)} "
+        f"WHERE {_filters(metric)} GROUP BY {_positions(1, len(metric.dimensions))} "
+        "ORDER BY value DESC"
     )
 
 
@@ -319,8 +375,35 @@ def bounds_sql(mart: str) -> str:
     )
 
 
+def values_sql(mart: str, dimension: str) -> str:
+    """The values of one dimension of a mart, for the note of a filter that finds
+    no row."""
+    return (
+        f"SELECT DISTINCT COALESCE(CAST(m.{dimension} AS STRING), '{NOT_SET}') "
+        f"AS value FROM [[{mart}]] m ORDER BY 1"
+    )
+
+
+def complete_sql(rule: Completeness) -> str:
+    """The last complete day of a mart: the newest of its last COMPLETE_DAYS days
+    with COMPLETE_SHARE of the rows counted on the fullest of them."""
+    where = "".join(f" AND m.{name} = '{value}'" for name, value in rule.where.items())
+    return (
+        "SELECT MAX(local_date) AS last_date FROM ("
+        "SELECT local_date, n, MAX(n) OVER () AS fullest FROM ("
+        f"SELECT m.local_date AS local_date, SUM(m.{rule.count_column}) AS n "
+        f"FROM [[{rule.mart}]] m WHERE m.local_date > date_sub("
+        f"(SELECT MAX(b.local_date) FROM [[{rule.mart}]] b), {COMPLETE_DAYS})"
+        f"{where} GROUP BY 1)) WHERE n >= {COMPLETE_SHARE} * fullest"
+    )
+
+
 def filter_names(metric: Metric) -> tuple[str, ...]:
     return tuple(f"f_{d}" for d in metric.dimensions)
+
+
+def group_names(metric: Metric) -> tuple[str, ...]:
+    return tuple(f"g_{d}" for d in metric.dimensions)
 
 
 # --- results --------------------------------------------------------------------
@@ -348,6 +431,23 @@ class PeriodValue(BaseModel):
     end: date
     value: float | None
     days: int
+    dimensions: dict[str, str] = Field(default_factory=dict)
+
+
+class GroupChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    dimensions: dict[str, str]
+    change: float | None
+    relative_change: float | None
+
+
+def period_change(pair: list[PeriodValue]) -> dict[str, float | None]:
+    """The change from period a to period b and the change relative to a."""
+    value_a, value_b = pair[0].value, pair[1].value
+    change = None if value_a is None or value_b is None else value_b - value_a
+    relative = None if change is None or not value_a else change / abs(value_a)
+    return {"change": change, "relative_change": relative}
 
 
 class PeriodComparison(cm.TrustedToolResult):
@@ -357,6 +457,7 @@ class PeriodComparison(cm.TrustedToolResult):
     data: list[PeriodValue]
     change: float | None = None
     relative_change: float | None = None
+    changes: list[GroupChange] = Field(default_factory=list)
 
 
 class GroupValue(BaseModel):
@@ -395,8 +496,17 @@ class Domain:
         self.series_templates: dict[str, cm.SqlTemplate] = {}
         self.period_templates: dict[str, cm.SqlTemplate] = {}
         self.group_templates: dict[str, cm.SqlTemplate] = {}
+        self.value_templates: dict[tuple[str, str], cm.SqlTemplate] = {}
+        self._values: dict[tuple[str, str], tuple[list[str], bool]] = {}
         for key, metric in self.metrics.items():
-            filters = filter_names(metric)
+            filters = (*filter_names(metric), *group_names(metric))
+            for dim in metric.dimensions:
+                if (metric.mart, dim) not in self.value_templates:
+                    self.value_templates[metric.mart, dim] = self._register(
+                        f"{metric.mart} values of {dim}",
+                        values_sql(metric.mart, dim),
+                        (),
+                    )
             if not metric.dated:
                 self.group_templates[key] = self._register(
                     f"{key} groups", group_sql(metric), filters
@@ -417,6 +527,12 @@ class Domain:
             for mart in sorted({m.mart for m in self.metrics.values() if m.dated})
         }
         self._bounds: dict[str, tuple[date, date]] = {}
+        self.complete_templates = {
+            key: self._register(f"{key} complete", complete_sql(m.complete_by), ())
+            for key, m in self.metrics.items()
+            if m.complete_by
+        }
+        self._complete: dict[str, date | None] = {}
         self.definitions = self._register(
             "metric definitions",
             f"SELECT metric_key, source_mart FROM [[{cm.METRIC_TABLE}]] "
@@ -467,7 +583,12 @@ class Domain:
         params = {}
         for dim in metric.dimensions:
             if dim in given:
-                value = cm.check_text(dim, str(given[dim]))
+                raw = str(given[dim])
+                # a leading ! excludes the listed values; the list is checked
+                left_out = raw.startswith("!")
+                value = ("!" if left_out else "") + cm.check_text(
+                    dim, raw[1:] if left_out else raw
+                )
             elif dim in metric.default_filters:
                 value = metric.default_filters[dim]
                 warnings.append(
@@ -478,11 +599,36 @@ class Domain:
             params[f"f_{dim}"] = value
         return params, warnings
 
+    def last_complete(self, metric: Metric) -> tuple[date, list[str]]:
+        """The last date a metric is read to, with the warning when the newest days
+        of its source are incomplete; read once per process."""
+        _first, last = self.bounds(metric.mart)
+        if metric.complete_by is None:
+            return last, []
+        if metric.key not in self._complete:
+            template = self.complete_templates[metric.key]
+            rows = cm.get_warehouse().run(self.scope, template).rows
+            self._complete[metric.key] = rows[0].get("last_date") if rows else None
+        found = self._complete[metric.key]
+        if found is None or found >= last:
+            return last, []
+        return found, [
+            f"the days after {found} are incomplete in the source and are left out"
+        ]
+
     def span(
-        self, mart: str, start: date | None, end: date | None
+        self,
+        mart: str,
+        start: date | None,
+        end: date | None,
+        until: date | None = None,
     ) -> tuple[date, date, date]:
-        """The dates of a call and the last date of the mart."""
+        """The dates of a call and the last date it is read to: the last date of the
+        mart, or `until` when that is earlier."""
         first, last = self.bounds(mart)
+        if until is not None and until < last:
+            last = until
+            end = None if end is None else min(end, until)
         if start is None and end is None:
             start, end = cm.default_range(last)
         elif start is None or end is None:
@@ -516,6 +662,46 @@ class Domain:
             )
         return notes
 
+    def no_row_note(self, metric: Metric, params: dict[str, str], base: str) -> str:
+        """The warning of a result without rows, with the values that the filtered
+        dimensions hold (at most HINT_VALUES each), so a wrong value can be fixed."""
+        parts = []
+        try:
+            for dim in metric.dimensions:
+                if params.get(f"f_{dim}") in (ANY, None):
+                    continue
+                if (metric.mart, dim) not in self._values:
+                    result = cm.get_warehouse().run(
+                        self.scope,
+                        self.value_templates[metric.mart, dim],
+                        row_cap=HINT_VALUES,
+                    )
+                    names = [str(row["value"]) for row in result.rows]
+                    if not names:
+                        continue
+                    self._values[metric.mart, dim] = (names, result.truncated)
+                names, more = self._values[metric.mart, dim]
+                parts.append(
+                    f"{dim} holds: {', '.join(names)}{', ...' if more else ''}"
+                )
+        except Exception:  # the note is a help; its query must not fail the tool
+            return base
+        return f"{base}; {'; '.join(parts)}" if parts else base
+
+    def last_days_range(
+        self, last_days: int, last: date, given: bool
+    ) -> tuple[date, date]:
+        """The last `last_days` days up to the last date read."""
+        if given:
+            raise cm.ToolFailure(
+                "invalid_argument", "give last_days or dates, not both", ""
+            )
+        if not 1 <= last_days <= LAST_DAYS_MAX:
+            raise cm.ToolFailure(
+                "invalid_argument", f"last_days is outside 1 to {LAST_DAYS_MAX}", ""
+            )
+        return cm.default_range(last, last_days)
+
     def series(
         self,
         key: str,
@@ -523,30 +709,42 @@ class Domain:
         start: date | None,
         end: date | None,
         limit: int,
+        group_by: list[str] | None = None,
+        last_days: int | None = None,
     ) -> MetricSeries:
+        """One value per day and group, grouped by `group_by` (every dimension when
+        None, one value per day when empty); `last_days` reads the last days of the
+        data instead of dates."""
         metric = self.metric(key)
         self._check_limit(limit)
         params, warnings = self.filter_params(metric, filters)
-        start, end, last = self.span(metric.mart, start, end)
+        grouping, kept = self.group_params(metric, group_by)
+        until, left_out = self.last_complete(metric)
+        warnings += left_out
+        if last_days is not None:
+            given = start is not None or end is not None
+            start, end = self.last_days_range(last_days, until, given)
+        start, end, last = self.span(metric.mart, start, end, until)
         result = cm.get_warehouse().run(
             self.scope,
             self.series_templates[key],
-            {"range_start": start, "range_end": end, **params},
+            {"range_start": start, "range_end": end, **params, **grouping},
             row_cap=limit,
         )
         points = [
             MetricPoint(
                 local_date=row["local_date"],
-                dimensions={d: row[d] for d in metric.dimensions},
+                dimensions={d: row[d] for d in kept},
                 value=cm.number(row["value"]),
             )
             for row in result.rows
         ]
         notes = self._notes(metric, warnings)
         if result.truncated:
-            notes.append(f"the result is cut at {limit} rows; narrow the filter")
+            notes.append(cm.cut_note(limit))
         if not points:
-            notes.append("no rows for this filter and range")
+            base = "no rows for this filter and range"
+            notes.append(self.no_row_note(metric, params, base))
         trust, trust_notes = self.trust.get(metric.trust_source)
         notes += trust_notes
         return MetricSeries(
@@ -567,11 +765,27 @@ class Domain:
         filters: dict[str, str] | None,
         a: tuple[date | None, date | None],
         b: tuple[date | None, date | None],
+        group_by: list[str] | None = None,
+        last_days: int | None = None,
     ) -> PeriodComparison:
+        """Both periods and the change, for each group of `group_by` (all values in
+        one group when None or empty); `last_days` makes b the last days of the data
+        and a the same number of days before."""
         metric = self.metric(key)
         params, warnings = self.filter_params(metric, filters)
-        _first, last = self.bounds(metric.mart)
-        if all(v is None for v in (*a, *b)):
+        grouping, kept = self.group_params(metric, group_by or [])
+        last, left_out = self.last_complete(metric)
+        warnings += left_out
+        if left_out:
+            a, b = (
+                (start, None if end is None else min(end, last))
+                for start, end in (a, b)
+            )
+        if last_days is not None:
+            given = any(v is not None for v in (*a, *b))
+            b = self.last_days_range(last_days, last, given)
+            a = cm.default_range(b[0] - timedelta(days=1), last_days)
+        elif all(v is None for v in (*a, *b)):
             b = cm.default_range(last)
             a_end = b[0] - timedelta(days=1)
             a = cm.default_range(a_end)
@@ -585,6 +799,8 @@ class Domain:
             raise cm.ToolFailure(
                 "invalid_argument", "a period starts after it ends", ""
             )
+        # two rows for each group, and a dimension such as a country has many
+        cap = cm.ROW_CAP_MAX if kept else cm.ROW_CAP
         result = cm.get_warehouse().run(
             self.scope,
             self.period_templates[key],
@@ -594,66 +810,107 @@ class Domain:
                 "b_start": b[0],
                 "b_end": b[1],
                 **params,
+                **grouping,
             },
+            row_cap=cap,
         )
-        by_tag = {row["period"]: row for row in result.rows}
+        rows = {
+            (tuple(str(row[d]) for d in kept), row["period"]): row
+            for row in result.rows
+        }
         spans = {"a": a, "b": b}
-        data = [
-            PeriodValue(
-                period=tag,
-                start=spans[tag][0],
-                end=spans[tag][1],
-                value=cm.number(by_tag[tag]["value"]) if tag in by_tag else None,
-                days=int(by_tag[tag]["days"]) if tag in by_tag else 0,
-            )
-            for tag in ("a", "b")
-        ]
+        data: list[PeriodValue] = []
+        changes: list[GroupChange] = []
+        # without grouping there is one group even when no row came back
+        for group in sorted({g for g, _tag in rows}) or ([] if kept else [()]):
+            dims = dict(zip(kept, group, strict=True))
+            pair = [
+                PeriodValue(
+                    period=tag,
+                    start=spans[tag][0],
+                    end=spans[tag][1],
+                    value=cm.number(rows[group, tag]["value"])
+                    if (group, tag) in rows
+                    else None,
+                    days=int(rows[group, tag]["days"]) if (group, tag) in rows else 0,
+                    dimensions=dims,
+                )
+                for tag in ("a", "b")
+            ]
+            data += pair
+            changes.append(GroupChange(dimensions=dims, **period_change(pair)))
         notes = self._notes(metric, warnings)
         if metric.period == "mean":
             notes.append("each period value is the mean of the daily values")
+        if result.truncated:
+            notes.append(cm.cut_note(cap))
         if all(item.days == 0 for item in data):
-            notes.append("no rows in either period for this filter")
+            base = "no rows in either period for this filter"
+            notes.append(self.no_row_note(metric, params, base))
         trust, trust_notes = self.trust.get(metric.trust_source)
         notes += trust_notes
-        value_a, value_b = data[0].value, data[1].value
-        change = None if value_a is None or value_b is None else value_b - value_a
-        relative = None if change is None or not value_a else change / abs(value_a)
+        whole = changes[0] if not kept else None
         return PeriodComparison(
             metric_key=key,
             unit=metric.unit,
             aggregation=metric.period,
             data=data,
-            change=change,
-            relative_change=relative,
+            change=whole.change if whole else None,
+            relative_change=whole.relative_change if whole else None,
+            changes=changes if kept else [],
             source_tables=[metric.mart],
             as_of=str(last),
             row_count=len(data),
+            truncated=result.truncated,
             warnings=notes,
             trust=trust,
         )
 
+    def group_params(
+        self, metric: Metric, group_by: list[str] | None
+    ) -> tuple[dict[str, str], list[str]]:
+        """The grouping parameters and the dimensions grouped by; None groups by
+        every dimension, an empty list puts all values in one group."""
+        chosen = list(metric.dimensions) if group_by is None else list(group_by)
+        unknown = sorted(set(chosen) - set(metric.dimensions))
+        if unknown:
+            raise cm.ToolFailure(
+                "invalid_argument",
+                f"group_by {chosen} must name dimensions of {metric.key}",
+                f"the dimensions are {list(metric.dimensions)}",
+            )
+        kept = [d for d in metric.dimensions if d in chosen]
+        params = {f"g_{d}": GROUPED if d in kept else "no" for d in metric.dimensions}
+        return params, kept
+
     def groups(
-        self, key: str, filters: dict[str, str] | None, limit: int
+        self,
+        key: str,
+        filters: dict[str, str] | None,
+        limit: int,
+        group_by: list[str] | None = None,
     ) -> GroupedMetric:
-        """One value per group of a mart without dates."""
+        """One value per group of a mart without dates, grouped by `group_by`
+        (every dimension when None)."""
         metric = self.metric(key)
         self._check_limit(limit)
         params, warnings = self.filter_params(metric, filters)
+        grouping, kept = self.group_params(metric, group_by)
         result = cm.get_warehouse().run(
-            self.scope, self.group_templates[key], params, row_cap=limit
+            self.scope, self.group_templates[key], {**params, **grouping}, row_cap=limit
         )
         data = [
             GroupValue(
-                dimensions={d: str(row[d]) for d in metric.dimensions},
+                dimensions={d: str(row[d]) for d in kept},
                 value=cm.number(row["value"]),
             )
             for row in result.rows
         ]
         notes = self._notes(metric, warnings)
         if result.truncated:
-            notes.append(f"the result is cut at {limit} groups; narrow the filter")
+            notes.append(cm.cut_note(limit, "groups"))
         if not data:
-            notes.append("no rows for this filter")
+            notes.append(self.no_row_note(metric, params, "no rows for this filter"))
         trust, trust_notes = self.trust.get(metric.trust_source)
         notes += trust_notes
         return GroupedMetric(
@@ -978,8 +1235,12 @@ def get_metric(
     start: date | None = None,
     end: date | None = None,
     limit: int = cm.ROW_CAP,
+    group_by: list[str] | None = None,
+    last_days: int | None = None,
 ) -> MetricSeries:
-    return DOMAINS[ecosystem].series(metric_key, filters, start, end, limit)
+    return DOMAINS[ecosystem].series(
+        metric_key, filters, start, end, limit, group_by, last_days
+    )
 
 
 @cm.guarded
@@ -989,8 +1250,10 @@ def compare_periods(
     filters: dict[str, str] | None,
     a: tuple[date | None, date | None],
     b: tuple[date | None, date | None],
+    group_by: list[str] | None = None,
+    last_days: int | None = None,
 ) -> PeriodComparison:
-    return DOMAINS[ecosystem].compare(metric_key, filters, a, b)
+    return DOMAINS[ecosystem].compare(metric_key, filters, a, b, group_by, last_days)
 
 
 @cm.guarded
@@ -999,5 +1262,6 @@ def get_grouped_metric(
     metric_key: str,
     filters: dict[str, str] | None = None,
     limit: int = cm.ROW_CAP,
+    group_by: list[str] | None = None,
 ) -> GroupedMetric:
-    return DOMAINS[ecosystem].groups(metric_key, filters, limit)
+    return DOMAINS[ecosystem].groups(metric_key, filters, limit, group_by)

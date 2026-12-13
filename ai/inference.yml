@@ -8,7 +8,8 @@
 # backend is a server that the inference notebook installs and starts on the CPU of
 # the cluster (llama.cpp) with an open-weight model of foundation_models.yml. A
 # role names one model; `call` tries the roles of `fallback_order` from the asked
-# role on. The router picks a role by its rule until `learned_after` checked examples
+# role on (all of them after a role outside the order), also after a reply that
+# stopped at the token limit before any text. The router picks a role by its rule until `learned_after` checked examples
 # exist. The inference notebook evaluates every candidate and reports its choice of
 # the main and the fallback model; the roles below change only by hand.
 
@@ -47,6 +48,9 @@ roles:
   main: {backend: hosted, name: databricks-qwen35-122b-a10b}
   fallback: {backend: hosted, name: databricks-gpt-oss-120b}
   tests: {backend: hosted, name: databricks-gpt-oss-20b}
+  # a model that does not reason, for the text steps of the agent graph: a reasoning
+  # model can spend the whole token limit before it writes text
+  writer: {backend: hosted, name: databricks-qwen3-next-80b-a3b-instruct}
 
 fallback_order: [main, fallback]
 
@@ -68,7 +72,8 @@ router:
   default: main
   rules:
     tool_choice: main
-    answer: main
+    summary: writer
+    answer: writer
     route: main
     # the answer check of the agent graph uses another model than the answer
     check: fallback

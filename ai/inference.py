@@ -10,8 +10,9 @@ backend (llama.cpp) serves /v1/chat/completions on the local host of the cluster
 the CPU, from a release archive with a pinned hash. `chat` never raises: it returns a
 `Reply` with a status,
 and its error text passes the redaction of the tool library. `call` tries a role,
-then the next roles of the fallback order; a transient failure (a timeout, no
-connection, HTTP 408, 429 or 5xx) is tried again first. The router picks a role by
+then the next roles of the fallback order, after a failure or a reply that stopped
+at the token limit before any text; a transient failure (a timeout, no connection,
+HTTP 408, 429 or 5xx) is tried again first. The router picks a role by
 the rule of `inference.yml`. A tool call of a reply runs only through
 `ai.mcp_servers.invoke.invoke_tool`.
 
@@ -36,6 +37,7 @@ import argparse
 import ctypes
 import hashlib
 import json
+import math
 import os
 import re
 import statistics
@@ -333,6 +335,17 @@ def fallback_chain(config: dict, role: str) -> list[str]:
     return list(dict.fromkeys([role, *after]))
 
 
+def cut_before_text(reply: Reply) -> bool:
+    """True for a reply that stopped at the token limit with no text and no tool
+    call (a reasoning model that spent the limit on its reasoning)."""
+    return (
+        reply.status == OK
+        and reply.finish_reason == "length"
+        and not reply.text.strip()
+        and not reply.tool_calls
+    )
+
+
 def call(
     config: dict,
     role: str,
@@ -343,14 +356,15 @@ def call(
     post: Callable[..., Any] | None = None,
     sleep: Callable[[float], None] = time.sleep,
 ) -> list[Reply]:
-    """Every reply of the fallback chain; the last one is the answer."""
+    """Every reply of the fallback chain; the last one is the answer. A reply cut
+    before any text goes on to the next role, like a failure."""
     replies: list[Reply] = []
     for name in fallback_chain(config, role):
         ref = model_ref(config, name)
         replies += chat_with_retry(
             config, ref, messages, settings, tools=tools, post=post, sleep=sleep
         )
-        if replies[-1].status == OK:
+        if replies[-1].status == OK and not cut_before_text(replies[-1]):
             break
     return replies
 
@@ -421,9 +435,37 @@ async def run_tool_calls(reply: Reply, ctx: Any) -> list:
     ]
 
 
-def tool_messages(reply: Reply, evidence: list) -> list[dict]:
+def rounded(value: Any, digits: int) -> Any:
+    """`value` with each float rounded: to `digits` decimals, or to `digits`
+    significant digits under 1, so a small value does not become 0; a whole float
+    becomes an int (a count reads 252556, not 252556.0)."""
+    if isinstance(value, bool) or value is None:
+        return value
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            return value
+        if value.is_integer():
+            return int(value)
+        if abs(value) >= 1:
+            return round(value, digits)
+        return round(value, digits - 1 - math.floor(math.log10(abs(value))))
+    if isinstance(value, dict):
+        return {key: rounded(item, digits) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [rounded(item, digits) for item in value]
+    return value
+
+
+def tool_messages(
+    reply: Reply,
+    evidence: list,
+    digits: int | None = None,
+    view: Callable[[Any], Any] | None = None,
+) -> list[dict]:
     """The assistant message with its tool calls and one tool message per evidence,
-    for the next request of the same question."""
+    for the next request of the same question. With `digits` the floats of a result
+    are rounded and with `view` it is rewritten, for the model only; the evidence
+    keeps the full values."""
     calls = [
         {
             "id": c["id"] or f"call_{n}",
@@ -434,11 +476,16 @@ def tool_messages(reply: Reply, evidence: list) -> list[dict]:
     ]
     messages = [{"role": "assistant", "content": reply.text, "tool_calls": calls}]
     for call_entry, item in zip(calls, evidence, strict=True):
+        data = item.model_dump(mode="json")
+        if digits is not None:
+            data = rounded(data, digits)
+        if view is not None:
+            data = view(data)
         messages.append(
             {
                 "role": "tool",
                 "tool_call_id": call_entry["id"],
-                "content": json.dumps(item.model_dump(mode="json"), default=str),
+                "content": json.dumps(data, default=str),
             }
         )
     return messages

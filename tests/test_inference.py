@@ -93,6 +93,67 @@ def test_the_endpoint_of_each_backend_kind():
     assert inf.request_body(CONFIG, local, [], None)["model"] == "m"
 
 
+def test_the_text_steps_go_to_the_writer_and_then_the_chain():
+    assert inf.route(CONFIG, "summary") == inf.route(CONFIG, "answer") == "writer"
+    assert inf.route(CONFIG, "check") not in ("writer", inf.route(CONFIG, "answer"))
+    assert inf.fallback_chain(CONFIG, "writer") == ["writer", "main", "fallback"]
+
+
+def cut_reply(content: object = "") -> dict:
+    body = answer(content=content)
+    body["choices"][0]["finish_reason"] = "length"
+    return body
+
+
+def test_a_reply_cut_before_any_text_goes_to_the_next_model():
+    post = poster(Response(200, cut_reply()), Response(200, answer(content="ok")))
+    replies = inf.call(FAST, "main", [], SETTINGS, post=post, sleep=lambda _: None)
+    assert [r.finish_reason for r in replies] == ["length", None]
+    assert replies[-1].text == "ok"
+    assert replies[-1].model == CONFIG["roles"]["fallback"]["name"]
+    # a cut reply that has text is kept
+    post = poster(Response(200, cut_reply("part")))
+    replies = inf.call(FAST, "main", [], SETTINGS, post=post, sleep=lambda _: None)
+    assert len(replies) == 1 and replies[0].text == "part"
+
+
+def test_floats_are_rounded_for_the_model_and_small_values_keep_their_digits():
+    data = {
+        "value": 230.58110482638878,
+        "share": 0.4331477281398354,
+        "frequency": 0.000312345,
+        "count": 7,
+        "flag": True,
+        "rows": [{"v": 1.23456}, None, "81.23456"],
+    }
+    assert inf.rounded(data, 3) == {
+        "value": 230.581,
+        "share": 0.433,
+        "frequency": 0.000312,
+        "count": 7,
+        "flag": True,
+        "rows": [{"v": 1.235}, None, "81.23456"],
+    }
+    assert inf.rounded(0.0, 3) == 0
+    whole = inf.rounded(252556.0, 3)
+    assert whole == 252556 and isinstance(whole, int)
+    assert json.dumps(inf.rounded({"count": 595.0}, 3)) == '{"count": 595}'
+
+
+def test_the_tool_message_rounds_only_with_digits():
+    class Item:
+        def model_dump(self, mode):
+            return {"value": 230.58110482638878}
+
+    reply = inf.Reply("m", "hosted", inf.OK)
+    reply.tool_calls = [{"id": "c0", "name": "t", "arguments": {}}]
+    full = inf.tool_messages(reply, [Item()])[1]["content"]
+    short = inf.tool_messages(reply, [Item()], 3)[1]["content"]
+    assert "230.58110482638878" in full and json.loads(short) == {"value": 230.581}
+    seen = inf.tool_messages(reply, [Item()], 3, view=lambda data: [data])
+    assert json.loads(seen[1]["content"]) == [{"value": 230.581}]
+
+
 def test_the_router_uses_its_rule_until_enough_checked_examples():
     assert inf.route(CONFIG, "tool_choice") == "main"
     assert inf.route(CONFIG, "something else") == CONFIG["router"]["default"]

@@ -10,7 +10,9 @@ fixed rows.
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -101,6 +103,181 @@ def test_grouped_metric_returns_one_value_per_group(warehouse):
     result = an.get_grouped_metric("genomics", "pathogenic_mean_allele_frequency")
     assert result.data[0].dimensions == {"population_group": "afr"}
     assert result.data[0].value == 0.25
+
+
+class ParamsWarehouse(FakeWarehouse):
+    """The fake warehouse that keeps the parameters of its last metric query."""
+
+    def run(self, scope, template, params=None, *, row_cap=cm.ROW_CAP):
+        # the trust query and the query of a note keep no parameters
+        if template.sql != an.TRUST_SQL and " values of " not in template.name:
+            self.params = dict(params or {})
+        return super().run(scope, template, params, row_cap=row_cap)
+
+
+def test_group_by_groups_only_by_the_given_dimensions():
+    sql = an.group_sql(an.BINDINGS["genomics"]["gene_count"])
+    assert "CASE WHEN :g_primary_gene_category = 'yes'" in sql
+    assert "CASE WHEN :g_is_pharmacogene = 'yes'" in sql
+    fake = ParamsWarehouse([{"primary_gene_category": "drug_target", "value": 12}])
+    cm.set_warehouse(fake)
+    try:
+        result = an.DOMAINS["genomics"].groups(
+            "gene_count", {"primary_gene_category": "*"}, 50, ["primary_gene_category"]
+        )
+        assert fake.params["g_primary_gene_category"] == "yes"
+        assert fake.params["g_is_pharmacogene"] == "no"
+        assert result.data[0].dimensions == {"primary_gene_category": "drug_target"}
+        both = {"primary_gene_category": "drug_target", "is_pharmacogene": "true"}
+        fake.rows = [{**both, "value": 5}]
+        result = an.DOMAINS["genomics"].groups("gene_count", None, 50)
+        assert fake.params["g_is_pharmacogene"] == "yes"
+        assert set(result.data[0].dimensions) == {
+            "primary_gene_category",
+            "is_pharmacogene",
+        }
+    finally:
+        cm.set_warehouse(None)
+
+
+def test_group_by_must_name_dimensions_of_the_metric():
+    with pytest.raises(cm.ToolFailure, match="must name dimensions"):
+        an.DOMAINS["genomics"].groups("gene_count", None, 50, ["gene_key"])
+
+
+@pytest.fixture
+def price_domain(monkeypatch):
+    """The energy tools with known date bounds of the price mart."""
+    domain = an.DOMAINS["energy"]
+    mart = domain.metrics["average_market_price"].mart
+    monkeypatch.setitem(domain._bounds, mart, (date(2026, 9, 1), date(2026, 11, 12)))
+    yield domain
+    cm.set_warehouse(None)
+
+
+def test_an_empty_group_by_gives_one_daily_value(price_domain):
+    sql = an.series_sql(price_domain.metrics["average_market_price"])
+    assert "GROUP BY 1, 2 ORDER BY 1, 2" in sql and "AVG(" in sql
+    day = date(2026, 11, 12)
+    fake = ParamsWarehouse(
+        [{"local_date": day, "market_area_code": "*", "value": 230.5}]
+    )
+    cm.set_warehouse(fake)
+    result = price_domain.series("average_market_price", None, None, None, 50, [])
+    assert fake.params["g_market_area_code"] == "no"
+    assert result.data[0].dimensions == {} and result.data[0].value == 230.5
+    price_domain.series("average_market_price", None, None, None, 50)
+    assert fake.params["g_market_area_code"] == "yes"
+
+
+def test_compare_gives_both_periods_and_the_change_of_each_group(price_domain):
+    assert "GROUP BY 2" in an.period_sql(price_domain.metrics["average_market_price"])
+    rows = [
+        {"period": "a", "market_area_code": "at", "value": 100.0, "days": 30},
+        {"period": "b", "market_area_code": "at", "value": 110.0, "days": 30},
+        {"period": "b", "market_area_code": "be", "value": 50.0, "days": 30},
+    ]
+    fake = ParamsWarehouse(rows)
+    cm.set_warehouse(fake)
+    none = (None, None)
+    result = price_domain.compare(
+        "average_market_price",
+        {"market_area_code": "*"},
+        none,
+        none,
+        ["market_area_code"],
+    )
+    assert fake.params["g_market_area_code"] == "yes"
+    assert [(p.dimensions["market_area_code"], p.period) for p in result.data] == [
+        ("at", "a"),
+        ("at", "b"),
+        ("be", "a"),
+        ("be", "b"),
+    ]
+    assert result.change is None
+    at, be = result.changes
+    assert at.change == 10.0 and at.relative_change == 0.1
+    assert be.change is None and result.data[2].days == 0
+    fake.rows = [
+        {"period": "a", "market_area_code": "*", "value": 100.0, "days": 30},
+        {"period": "b", "market_area_code": "*", "value": 120.0, "days": 30},
+    ]
+    whole = price_domain.compare("average_market_price", None, none, none)
+    assert fake.params["g_market_area_code"] == "no"
+    assert whole.change == 20.0 and whole.changes == []
+    assert whole.data[0].dimensions == {}
+
+
+def test_price_and_generation_are_of_de_lu_unless_asked_otherwise():
+    metrics = an.BINDINGS["energy"]
+    for key in (
+        "generation_by_carrier",
+        "average_market_price",
+        "price_volatility",
+        "negative_price_intervals",
+        "renewable_share",
+    ):
+        assert metrics[key].default_filters == {"market_area_code": "de_lu"}
+    params, warnings = an.DOMAINS["energy"].filter_params(
+        metrics["average_market_price"], None
+    )
+    assert params == {"f_market_area_code": "de_lu"} and "de_lu" in warnings[0]
+
+
+def test_incomplete_last_days_are_left_out(monkeypatch):
+    domain = an.DOMAINS["energy"]
+    metric = domain.metrics["renewable_share"]
+    bounds = (date(2026, 9, 1), date(2026, 11, 12))
+    monkeypatch.setitem(domain._bounds, metric.mart, bounds)
+    monkeypatch.setattr(domain, "_complete", {})
+    sql = an.complete_sql(metric.complete_by)
+    assert "m.market_area_code = 'de_lu'" in sql and "0.95 * fullest" in sql
+
+    class Complete(ParamsWarehouse):
+        def run(self, scope, template, params=None, *, row_cap=cm.ROW_CAP):
+            if template.name.endswith(" complete"):
+                return cm.QueryResult([{"last_date": date(2026, 11, 9)}], False, 1)
+            return super().run(scope, template, params, row_cap=row_cap)
+
+    fake = Complete([])
+    cm.set_warehouse(fake)
+    try:
+        result = domain.series("renewable_share", None, None, None, 50, [])
+        assert fake.params["range_end"] == date(2026, 11, 9)
+        assert result.as_of == "2026-11-09"
+        assert any("incomplete" in text for text in result.warnings)
+        end = date(2026, 11, 12)
+        domain.compare(
+            "renewable_share",
+            None,
+            (date(2026, 10, 1), date(2026, 10, 31)),
+            (date(2026, 11, 1), end),
+        )
+        assert fake.params["b_end"] == date(2026, 11, 9)
+    finally:
+        cm.set_warehouse(None)
+
+
+def test_a_comparison_by_group_may_hold_more_rows(price_domain):
+    caps = []
+
+    class Caps(FakeWarehouse):
+        def run(self, scope, template, params=None, *, row_cap=cm.ROW_CAP):
+            # the trust query and the query of a note have their own caps
+            if template.sql != an.TRUST_SQL and " values of " not in template.name:
+                caps.append(row_cap)
+            return super().run(scope, template, params, row_cap=row_cap)
+
+    cm.set_warehouse(Caps([]))
+    none = (None, None)
+    price_domain.compare("average_market_price", None, none, none)
+    group = ["market_area_code"]
+    price_domain.compare("average_market_price", None, none, none, group)
+    assert caps == [cm.ROW_CAP, cm.ROW_CAP_MAX]
+
+
+def test_a_cut_result_is_called_no_total():
+    assert "not a total or a count" in cm.cut_note(20)
 
 
 def test_a_filter_value_with_other_characters_is_refused():
@@ -229,3 +406,126 @@ def test_every_server_with_a_tool_is_called_by_the_check():
     for name, scope in cm.load_scopes().items():
         called = {tool for tool, _args in check.DEFAULT_CALLS[name]}
         assert called == set(scope.tools)
+
+
+# --- bad input ------------------------------------------------------------------
+
+PRICE_KEY = "average_market_price"
+NONE = (None, None)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda d: d.series("no_such_metric", None, None, None, 50),
+        lambda d: d.series("gene_count", None, None, None, 50),
+        lambda d: d.series(PRICE_KEY, {"colour": "red"}, None, None, 50),
+        lambda d: d.series(PRICE_KEY, {"market_area_code": "x'--"}, None, None, 50),
+        lambda d: d.series(PRICE_KEY, None, None, None, 0),
+        lambda d: d.series(PRICE_KEY, None, None, None, -1),
+        lambda d: d.series(PRICE_KEY, None, None, None, 10**9),
+        lambda d: d.series(PRICE_KEY, None, None, None, 50, ["gene_key"]),
+        lambda d: d.series(PRICE_KEY, None, date(2026, 10, 1), None, 50),
+        lambda d: d.series(PRICE_KEY, None, date(2026, 11, 2), date(2026, 11, 1), 50),
+        lambda d: d.series(PRICE_KEY, None, date(1990, 1, 1), date(1990, 1, 31), 50),
+        lambda d: d.series(PRICE_KEY, None, date(2030, 1, 1), date(2030, 1, 31), 50),
+        lambda d: d.compare(PRICE_KEY, None, (date(2026, 10, 1), None), NONE),
+        lambda d: d.compare(
+            PRICE_KEY,
+            None,
+            (date(2026, 10, 9), date(2026, 10, 1)),
+            (date(2026, 11, 1), date(2026, 11, 2)),
+        ),
+    ],
+)
+def test_bad_input_is_a_tool_failure_not_a_crash(price_domain, warehouse, call):
+    warehouse([])
+    with pytest.raises(cm.ToolFailure):
+        call(price_domain)
+
+
+def test_a_query_without_rows_gives_an_empty_result(price_domain, warehouse):
+    warehouse([])
+    group = ["market_area_code"]
+    assert price_domain.series(PRICE_KEY, None, None, None, 50, []).data == []
+    assert price_domain.compare(PRICE_KEY, None, NONE, NONE, group).data == []
+    assert len(price_domain.compare(PRICE_KEY, None, NONE, NONE).data) == 2
+    assert an.DOMAINS["genomics"].groups("gene_count", None, 50, []).data == []
+
+
+def test_no_tool_can_change_data():
+    for domain in an.DOMAINS.values():
+        templates = [
+            *domain.series_templates.values(),
+            *domain.period_templates.values(),
+            *domain.group_templates.values(),
+            *domain.bounds_templates.values(),
+            *domain.complete_templates.values(),
+        ]
+        assert all(t.sql.lstrip().startswith(("SELECT", "WITH")) for t in templates)
+    changes = re.compile(
+        r"\b(?:DELETE FROM|DROP (?:TABLE|VIEW|SCHEMA)|TRUNCATE TABLE|INSERT INTO"
+        r"|MERGE INTO|UPDATE \w+ SET|ALTER TABLE|CREATE (?:OR REPLACE )?TABLE|GRANT )"
+    )
+    for folder in ("tools", "mcp_servers"):
+        for path in (ROOT / "ai" / folder).glob("*.py"):
+            assert not changes.search(path.read_text(encoding="utf-8")), path.name
+
+
+def test_last_days_reads_the_last_days_of_the_data(price_domain):
+    day = date(2026, 11, 12)
+    fake = ParamsWarehouse([{"local_date": day, "market_area_code": "*", "value": 1.0}])
+    cm.set_warehouse(fake)
+    price_domain.series("average_market_price", None, None, None, 50, [], 1)
+    assert fake.params["range_start"] == day and fake.params["range_end"] == day
+    rows = [
+        {"period": "a", "market_area_code": "*", "value": 1.0, "days": 7},
+        {"period": "b", "market_area_code": "*", "value": 2.0, "days": 7},
+    ]
+    fake.rows = rows
+    none = (None, None)
+    price_domain.compare("average_market_price", None, none, none, None, 7)
+    assert fake.params["b_start"] == date(2026, 11, 6)
+    assert fake.params["a_end"] == date(2026, 11, 5)
+    assert fake.params["a_start"] == date(2026, 10, 30)
+
+
+def test_last_days_cannot_join_dates_and_must_be_in_range(price_domain):
+    day = date(2026, 11, 1)
+    with pytest.raises(cm.ToolFailure, match="not both"):
+        price_domain.series("average_market_price", None, day, day, 50, [], 3)
+    with pytest.raises(cm.ToolFailure, match="last_days is outside"):
+        price_domain.series("average_market_price", None, None, None, 50, [], 0)
+
+
+def test_a_filter_without_rows_lists_the_values_the_dimension_holds(
+    price_domain, monkeypatch
+):
+    monkeypatch.setattr(price_domain, "_values", {})
+
+    class Empty(FakeWarehouse):
+        def run(self, scope, template, params=None, *, row_cap=cm.ROW_CAP):
+            scope.register(template)
+            if template.name.endswith(" values of market_area_code"):
+                rows = [{"value": "de_lu"}, {"value": "at"}]
+                return cm.QueryResult(rows, False, 1)
+            return cm.QueryResult([], False, 1)
+
+    cm.set_warehouse(Empty([]))
+    result = price_domain.series("average_market_price", None, None, None, 50, [])
+    assert result.row_count == 0
+    note = "no rows for this filter and range; market_area_code holds: de_lu, at"
+    assert note in result.warnings
+
+
+def test_a_filter_value_with_a_bang_leaves_the_listed_values_out():
+    metric = an.BINDINGS["energy"]["generation_by_carrier"]
+    sql = an.series_sql(metric)
+    assert "SUBSTRING(:f_carrier_key, 1, 1) = '!'" in sql
+    assert "array_contains(split(SUBSTRING(:f_carrier_key, 2), '[|]')" in sql
+    domain = an.DOMAINS["energy"]
+    left_out = {"carrier_key": "!wind_onshore|wind_offshore"}
+    params, _ = domain.filter_params(metric, left_out)
+    assert params["f_carrier_key"] == "!wind_onshore|wind_offshore"
+    with pytest.raises(cm.ToolFailure, match="characters that are not allowed"):
+        domain.filter_params(metric, {"carrier_key": "!wind;drop"})
