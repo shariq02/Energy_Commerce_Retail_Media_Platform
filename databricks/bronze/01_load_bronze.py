@@ -165,6 +165,7 @@ ENERGY_COMMERCE_SOURCES = {
     "era5": {
         "ecosystem": "energy",
         "optional_prefix": True,
+        "options": STAGED_CSV,
         "datasets": [
             ("wind_100m_daily", "era5_wind_100m_daily", None),
             ("city_daily", "era5_city_daily", None),
