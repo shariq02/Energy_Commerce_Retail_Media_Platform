@@ -976,20 +976,20 @@ for source in selected:
 # COMMAND ----------
 
 # DBTITLE 1,Write the findings
-lines = [
-    "# Bronze load",
-    "",
-    "One section per table: the standard gate over the whole folder. Null rates are",
-    "listed for the columns that have an empty value; the other columns have none.",
-    "",
-]
+INTRO = (
+    "One section per table: the standard gate over the whole folder. Null rates are "
+    "listed for the columns that have an empty value; the other columns have none. "
+    "A run replaces the sections of the tables it loads; the other sections stay."
+)
+findings_dir = os.path.join(repo_root(), os.path.dirname(FINDINGS))
+findings_name = os.path.splitext(os.path.basename(FINDINGS))[0]
 for result in load_results:
     for folder, gate in result.get("gates", []):
-        lines.append(f"## {folder.removeprefix(bronze_root() + '/')}")
-        lines.append("")
-        lines.append(f"- result: {'PASS' if not gate['error'] else gate['error']}")
-        lines.append(f"- rows: {gate['rows']:,}")
-        lines.append(f"- duplicate rows: {gate['duplicates']}")
+        lines = [
+            f"- result: {'PASS' if not gate['error'] else gate['error']}",
+            f"- rows: {gate['rows']:,}",
+            f"- duplicate rows: {gate['duplicates']}",
+        ]
         for column, (low, high) in gate["dates"].items():
             lines.append(f"- {column}: {low} to {high}")
         rates = {c: r for c, r in gate["nulls"].items() if r}
@@ -997,18 +997,34 @@ for result in load_results:
             "- null rates: "
             + (", ".join(f"{c} {r:.4f}" for c, r in rates.items()) or "none")
         )
-        lines.append("")
+        name = folder.removeprefix(bronze_root() + "/")
+        merge_findings_file(
+            findings_dir,
+            findings_name,
+            name.replace("/", "_"),
+            name,
+            [("Gate", "\n".join(lines))],
+            title="Bronze load",
+            intro=INTRO,
+            stamp=False,
+            label="Findings written",
+        )
 if overlap_rows:
-    lines += ["## Tables that repeat another table", ""]
-    lines += [
+    lines = [
         f"- {a} {ra:,} rows; {b} {rb:,} rows; {'same rows' if same else 'different'}"
         for a, ra, b, rb, same in overlap_rows
     ]
-path = os.path.join(repo_root(), FINDINGS)
-os.makedirs(os.path.dirname(path), exist_ok=True)
-with open(path, "w", encoding="utf-8") as fh:
-    fh.write("\n".join(lines) + "\n")
-print(f"Findings written: {FINDINGS}")
+    merge_findings_file(
+        findings_dir,
+        findings_name,
+        "tables_that_repeat_another_table",
+        "Tables that repeat another table",
+        [("Rows", "\n".join(lines))],
+        title="Bronze load",
+        intro=INTRO,
+        stamp=False,
+        label="Findings written",
+    )
 
 # COMMAND ----------
 

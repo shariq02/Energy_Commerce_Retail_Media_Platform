@@ -138,21 +138,34 @@ def cell(value) -> str:
 
 
 header = ["merged table", "value", "part table", "part rows", "merged rows", "check"]
-lines = [
-    "# Bronze table merge",
-    "",
-    f"**Run:** {dt.datetime.now(dt.UTC):%Y-%m-%d %H:%M} UTC",
-    "",
-    "| " + " | ".join([*header, "note"]) + " |",
-    "|" + "---|" * (len(header) + 1),
-    *["| " + " | ".join(cell(v) for v in row) + " |" for row in check_rows],
-    "",
-]
-path = os.path.join(repo_root(), FINDINGS)
-os.makedirs(os.path.dirname(path), exist_ok=True)
-with open(path, "w", encoding="utf-8") as fh:
-    fh.write("\n".join(lines))
-print(f"Findings written: {FINDINGS}")
+findings_dir = os.path.join(repo_root(), os.path.dirname(FINDINGS))
+findings_name = os.path.splitext(os.path.basename(FINDINGS))[0]
+for table in dict.fromkeys(row[0] for row in check_rows):
+    lines = [
+        f"**Run:** {dt.datetime.now(dt.UTC):%Y-%m-%d %H:%M} UTC",
+        "",
+        "| " + " | ".join([*header, "note"]) + " |",
+        "|" + "---|" * (len(header) + 1),
+        *[
+            "| " + " | ".join(cell(v) for v in row) + " |"
+            for row in check_rows
+            if row[0] == table
+        ],
+    ]
+    merge_findings_file(
+        findings_dir,
+        findings_name,
+        table,
+        table,
+        [("Check", "\n".join(lines))],
+        title="Bronze table merge",
+        intro=(
+            "One section per merged table. A run replaces the sections of the "
+            "tables it checked; the other sections stay."
+        ),
+        stamp=False,
+        label="Findings written",
+    )
 
 # COMMAND ----------
 
