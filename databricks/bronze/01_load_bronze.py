@@ -33,6 +33,8 @@ import os
 import re
 from functools import reduce
 
+import pyarrow as pa
+import pyarrow.parquet as pq
 from pyspark.sql import functions as F
 
 # COMMAND ----------
@@ -127,6 +129,8 @@ MASTR_CODE_LISTS = [
 #   discriminator: column added first when several datasets share one table
 #   renames: source column names that Delta rejects, per dataset
 #   options, per_file, format: how the files are read (csv, json or parquet)
+#   nanoseconds_as_long: Parquet nanosecond timestamps (Spark cannot read the type)
+#     are read as the raw integer
 #   part_column: a column whose values each get a part folder of the table
 #   keep_parts: part folders that stay as they are when they exist
 #   optional_prefix: the file name may omit `<source>_` (the first energy sources)
@@ -420,6 +424,7 @@ NEW_ECOSYSTEM_SOURCES = {
     "deutsche_bahn": {
         "ecosystem": "logistics",
         "format": "parquet",
+        "nanoseconds_as_long": True,
         "datasets": [
             ("monthly_processed_data", "deutsche_bahn_monthly_processed_data", None),
             (
@@ -590,13 +595,38 @@ def clean_columns(columns: list[str]) -> list[str]:
     return cleaned
 
 
+PARQUET_DDL = {
+    "bool": "BOOLEAN",
+    "int32": "INT",
+    "int64": "BIGINT",
+    "string": "STRING",
+    "list<element: string>": "ARRAY<STRING>",
+}
+
+
+def nanosecond_schema(files: list[str]) -> str:
+    """The Spark schema of Parquet files that hold nanosecond timestamps: each such
+    column is BIGINT, the raw integer. A type without an entry stops the load."""
+    columns: dict[str, str] = {}
+    for path in files:
+        for field in pq.read_schema(path.removeprefix("dbfs:")):
+            nanos = pa.types.is_timestamp(field.type) and field.type.unit == "ns"
+            kind = "BIGINT" if nanos else PARQUET_DDL.get(str(field.type))
+            if kind is None:
+                raise RuntimeError(f"{field.name}: no schema entry for {field.type}")
+            if columns.setdefault(field.name, kind) != kind:
+                raise RuntimeError(f"{field.name}: the files hold two types")
+    return ", ".join(f"`{name}` {kind}" for name, kind in columns.items())
+
+
 def read_dataset(source: str, dataset: str, files: list[str]):
     spec = SOURCES[source]
     kind = spec.get("format", "csv")
     if kind == "parquet":
-        return with_file_name(
-            spark.read.option("mergeSchema", "true").parquet(*files), "load_file"
-        )
+        reader = spark.read.option("mergeSchema", "true")
+        if spec.get("nanoseconds_as_long"):
+            reader = reader.schema(nanosecond_schema(files))
+        return with_file_name(reader.parquet(*files), "load_file")
     if kind == "json":
         df = with_file_name(
             spark.read.option("multiLine", "false").json(files), "load_file"
