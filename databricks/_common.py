@@ -30,6 +30,7 @@ import os as _os
 import re
 import re as _re
 from functools import reduce as _reduce
+from urllib.parse import unquote
 
 import yaml
 import yaml as _yaml
@@ -428,14 +429,17 @@ def bronze_parts() -> dict:
 
 
 def read_bronze(table: str, schema: str | None = None) -> DataFrame:
-    """A Bronze table by the name Silver knows; a merged part is filtered out of
-    its merged table and keeps the empty columns of the other parts."""
+    """A Bronze table by the name Silver knows, read from its Parquet folders in the
+    Bronze volume. `schema` is the group name of `bronze_merges.yml` (`bronze` or
+    `genomics_bronze`). A merged part is read from its value folder of the merged
+    table; the discriminator column is dropped unless the merge keeps it."""
     schema = schema or BRONZE_SCHEMA
     merged = bronze_parts().get((schema, table))
     if merged is None:
-        return spark.table(f"{CATALOG}.{schema}.{table}")
+        return read_bronze_folder(bronze_folder(bronze_ecosystem(table), table))
     name, column, values, keep = merged
-    df = spark.table(f"{CATALOG}.{schema}.{name}").filter(F.col(column).isin(values))
+    ecosystem = bronze_ecosystem(name)
+    df = read_bronze_folder(*[bronze_folder(ecosystem, name, v) for v in values])
     return df if keep else df.drop(column)
 
 
@@ -9361,19 +9365,19 @@ def read_delimited(paths, sep):
         .option("sep", sep)
         .csv(paths)
     )
-    return df.select("*", F.col("_metadata.file_name").alias("__file"))
+    return with_file_name(df)
 
 
 def read_json_any(paths):
     df = spark.read.json(paths)
     if df.columns == ["_corrupt_record"]:
         df = spark.read.option("multiLine", True).json(paths)
-    return df.select("*", F.col("_metadata.file_name").alias("__file"))
+    return with_file_name(df)
 
 
 def read_parquet_any(paths):
     df = spark.read.parquet(*paths)
-    return df.select("*", F.col("_metadata.file_name").alias("__file"))
+    return with_file_name(df)
 
 
 def looks_delimited(path):
@@ -11606,7 +11610,16 @@ def run_ml_eda(eco):
 # DBTITLE 1,Bronze -- Configuration
 LANDING_SCHEMA = "bronze"
 LANDING_VOLUME = "landing"
+BRONZE_VOLUME = "datasets"  # Bronze = zstd Parquet folders: <ecosystem>/<table>/<part>/
+BRONZE_ECOSYSTEMS = ("energy", "commerce", "genomics", "literature", "logistics")
 MERGES_PATH = "src/schemas/mappings/bronze_merges.yml"
+
+# The standard gate reports duplicate rows only up to this many rows.
+GATE_DUPLICATE_ROW_LIMIT = 50_000_000
+GATE_DATE_COLUMN = re.compile(
+    r"(^|_)(date|datum|time|timestamp|year|day|month|snapshot)($|_)", re.IGNORECASE
+)
+GATE_DATE_TYPES = ("string", "date", "timestamp", "int", "bigint")
 
 # Characters Delta rejects in a column name.
 ILLEGAL_COLUMN_CHARS = re.compile(r"[ ,;{}()\[\]\n\t=.]")
@@ -11684,6 +11697,63 @@ def remove_loaded(paths: list[str]) -> None:
 
 # COMMAND ----------
 
+# DBTITLE 1,Bronze -- Volume folders and reads
+_bronze_tables: dict[str, str] | None = None  # table -> ecosystem, listed once
+
+
+def bronze_root() -> str:
+    return f"/Volumes/{CATALOG}/{LANDING_SCHEMA}/{BRONZE_VOLUME}"
+
+
+def bronze_folder(
+    ecosystem: str, table: str, part: str | None = None, staging: bool = False
+) -> str:
+    """Folder of a table, or of one part of it (a month, a city, a snapshot)."""
+    root = f"{bronze_root()}/_staging" if staging else bronze_root()
+    path = f"{root}/{ecosystem}/{table}"
+    return f"{path}/{part}" if part else path
+
+
+def sub_folders(path: str) -> dict[str, str]:
+    """name -> path of every folder directly under `path`."""
+    return {
+        item.name.rstrip("/"): item.path for item in dbutils.fs.ls(path) if item.isDir()
+    }
+
+
+def bronze_tables() -> dict[str, str]:
+    """Every table folder of the Bronze volume with its ecosystem."""
+    global _bronze_tables
+    if _bronze_tables is None:
+        _bronze_tables = {}
+        present = sub_folders(bronze_root())
+        for ecosystem in BRONZE_ECOSYSTEMS:
+            if ecosystem in present:
+                for table in sub_folders(present[ecosystem]):
+                    _bronze_tables[table] = ecosystem
+    return _bronze_tables
+
+
+def bronze_ecosystem(table: str) -> str:
+    ecosystem = bronze_tables().get(table)
+    if ecosystem is None:
+        raise KeyError(f"{table!r} has no folder in {bronze_root()}")
+    return ecosystem
+
+
+def read_bronze_folder(*paths: str) -> DataFrame:
+    """Every Parquet file under the folders. Part folders are plain folders: a file
+    in one is read like a file in the table folder, and no type is taken from a
+    folder name."""
+    return (
+        spark.read.option("recursiveFileLookup", "true")
+        .option("mergeSchema", "true")
+        .parquet(*paths)
+    )
+
+
+# COMMAND ----------
+
 # DBTITLE 1,Bronze -- Merge list
 
 
@@ -11724,24 +11794,179 @@ def sanitize_columns(df):
     return df, renames
 
 
-def write_bronze(df, table: str, mode: str) -> int:
-    """Write a Delta table (`overwrite` or `append`) and return its row count."""
-    writer = df.write.format("delta").mode(mode)
-    if mode == "overwrite":
-        writer = writer.option("overwriteSchema", "true")
-    else:
-        writer = writer.option("mergeSchema", "true")  # a newer file may add a column
-    writer.saveAsTable(table)
-    return spark.table(table).count()
+def stage_parquet(df, staged: str, final: str, expected_rows, keys=()) -> int:
+    """Write the frame as zstd Parquet to the staging folder and return its rows;
+    fail when they are not `expected_rows`."""
+    dbutils.fs.rm(staged, True)
+    writer = df.write.mode("overwrite").option("compression", "zstd")
+    (writer.partitionBy(*keys) if keys else writer).parquet(staged)
+    rows = read_bronze_folder(staged).count()
+    if expected_rows is not None and rows != expected_rows:
+        message = f"{rows} rows written, {expected_rows} read; {final} unchanged"
+        raise RuntimeError(message)
+    return rows
 
 
-def check_table(table: str, rows: int) -> str | None:
-    """Error text when the table has no columns or no rows, else None."""
-    if not spark.table(table).columns:
-        return "table has an empty schema"
+def write_bronze(
+    df,
+    ecosystem: str,
+    table: str,
+    part: str | None = None,
+    expected_rows: int | None = None,
+) -> int:
+    """Write the frame as zstd Parquet to the folder of a table, or of one part of it,
+    and return the row count. The files go to a staging folder first. The folder of
+    the table (or part) is replaced only when the staged rows are above zero and
+    equal `expected_rows`; a repeat load replaces the same folder, never adds."""
+    final = bronze_folder(ecosystem, table, part)
+    staged = bronze_folder(ecosystem, table, part, staging=True)
+    rows = stage_parquet(df, staged, final, expected_rows)
     if not rows:
-        return "table has zero rows after load"
-    return None
+        raise RuntimeError(f"{table}: zero rows written; {final} is unchanged")
+    dbutils.fs.rm(final, True)
+    dbutils.fs.mkdirs(final.rsplit("/", 1)[0])
+    dbutils.fs.mv(staged, final, True)
+    if _bronze_tables is not None:
+        _bronze_tables[table] = ecosystem
+    return rows
+
+
+def loaded_files(folder: str) -> dict[str, list[str]]:
+    """Source file name -> the folders that hold its rows, under an existing folder
+    (`.../load_file=<name>/`, written by `write_bronze_files`)."""
+    found: dict[str, list[str]] = {}
+    for item in dbutils.fs.ls(folder):
+        if not item.isDir():
+            continue
+        name = item.name.rstrip("/")
+        if name.startswith("load_file="):
+            found.setdefault(unquote(name.partition("=")[2]), []).append(item.path)
+        else:
+            for file_name, paths in loaded_files(item.path).items():
+                found.setdefault(file_name, []).extend(paths)
+    return found
+
+
+def bronze_files(ecosystem: str, table: str, part: str | None = None) -> dict:
+    """`loaded_files` of a table or one part of it; empty when there is no folder.
+    A folder with an entry was written by the loader."""
+    if table not in bronze_tables():
+        return {}
+    if part and part not in sub_folders(bronze_folder(ecosystem, table)):
+        return {}
+    return loaded_files(bronze_folder(ecosystem, table, part))
+
+
+def with_file_name(df, name: str = "__file"):
+    """Add the name of the file of each row."""
+    return df.select("*", F.col("_metadata.file_name").alias(name))
+
+
+def write_bronze_files(
+    df,
+    ecosystem: str,
+    table: str,
+    expected_rows: int,
+    stale: frozenset = frozenset(),
+) -> list[tuple[str, int]]:
+    """Add or replace by source file name. `df` has the column `load_file` and, for
+    a table with part folders, `part_dir`. The rows of each file go to their own
+    folder `<table>[/<part>]/load_file=<name>/`: a new name is added, a known name
+    is replaced, other names stay, `stale` names are removed. Loose files in a
+    written folder (the earlier layout) are removed, so no row is there twice.
+    Returns (folder, rows now in it)."""
+    final = bronze_folder(ecosystem, table)
+    staged = bronze_folder(ecosystem, table, staging=True)
+    keys = [c for c in ("part_dir", "load_file") if c in df.columns]
+    stage_parquet(df, staged, final, expected_rows, keys)
+
+    def folders(path: str, prefix: str) -> list[tuple[str, str]]:
+        return [
+            (unquote(name.partition("=")[2]), found)
+            for name, found in sub_folders(path).items()
+            if name.startswith(prefix)
+        ]
+
+    parts = folders(staged, "part_dir=") if "part_dir" in keys else [(None, staged)]
+    moves = [
+        (part, name, path)
+        for part, part_path in parts
+        for name, path in folders(part_path, "load_file=")
+    ]
+    old = bronze_files(ecosystem, table)
+    for name in {name for _, name, _ in moves} | set(stale):
+        for path in old.get(name, []):
+            dbutils.fs.rm(path, True)
+    written = []
+    for part in dict.fromkeys(part for part, _, _ in moves):
+        target = bronze_folder(ecosystem, table, part)
+        dbutils.fs.mkdirs(target)
+        for item in dbutils.fs.ls(target):
+            if not item.isDir():
+                dbutils.fs.rm(item.path)
+        written.append(target)
+    for part, name, path in moves:
+        target = bronze_folder(ecosystem, table, part)
+        dbutils.fs.mv(path, f"{target}/load_file={name}", True)
+    dbutils.fs.rm(staged, True)
+    if _bronze_tables is not None:
+        _bronze_tables[table] = ecosystem
+    return [(folder, read_bronze_folder(folder).count()) for folder in written]
+
+
+def bronze_gate(path: str, source_rows: int | None = None) -> dict:
+    """The standard gate over one written folder, whole folder and no sample: row
+    count against the source count, date range, null rate per column, duplicate rows
+    (up to GATE_DUPLICATE_ROW_LIMIT rows). `error` is set for zero rows, a row count
+    that differs from the source, or a `_corrupt_record` value."""
+    df = read_bronze_folder(path)
+    columns = df.columns
+    dates = [
+        f.name
+        for f in df.schema.fields
+        if GATE_DATE_COLUMN.search(f.name)
+        and f.dataType.simpleString() in GATE_DATE_TYPES
+    ][:3]
+    aggregates = [F.count(F.lit(1))]
+    aggregates += [F.sum(F.col(f"`{c}`").isNull().cast("long")) for c in columns]
+    for c in dates:
+        aggregates += [F.min(F.col(f"`{c}`")), F.max(F.col(f"`{c}`"))]
+    row = df.agg(*aggregates).first()
+    rows = row[0]
+    nulls = {
+        c: (row[1 + i] or 0) / rows if rows else None for i, c in enumerate(columns)
+    }
+    start = 1 + len(columns)
+    ranges = {
+        c: (row[start + 2 * i], row[start + 2 * i + 1]) for i, c in enumerate(dates)
+    }
+    duplicates = None
+    if rows and rows <= GATE_DUPLICATE_ROW_LIMIT:
+        duplicates = rows - df.distinct().count()
+    error = None
+    if not rows:
+        error = "zero rows"
+    elif source_rows is not None and rows != source_rows:
+        error = f"{rows} rows in the folder, {source_rows} in the source"
+    elif "_corrupt_record" in columns and nulls["_corrupt_record"] < 1:
+        error = "malformed records in `_corrupt_record`"
+    return {
+        "rows": rows,
+        "nulls": nulls,
+        "dates": ranges,
+        "duplicates": duplicates,
+        "error": error,
+    }
+
+
+def gate_line(gate: dict) -> str:
+    """One line for the log: rows, duplicate rows, date ranges, all-null columns."""
+    empty = [c for c, rate in gate["nulls"].items() if rate == 1]
+    dates = ", ".join(f"{c} {lo} to {hi}" for c, (lo, hi) in gate["dates"].items())
+    return (
+        f"{gate['rows']} rows, duplicate rows {gate['duplicates']}, "
+        f"dates [{dates or 'none'}], {len(empty)} all-null column(s)"
+    )
 
 
 def print_summary(title: str, results: list[dict]) -> None:

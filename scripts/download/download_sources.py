@@ -3,8 +3,8 @@
 # Author: Sharique Mohammad
 # Date: November 2026
 #
-# Purpose: a menu of the ecosystems (energy, commerce, genomics) and of their
-# sources. For each source chosen, run its stages of sources.yml in order:
+# Purpose: a menu of the ecosystems (energy, commerce, genomics, literature,
+# logistics) and of their sources. For each source chosen, run its stages of sources.yml in order:
 # download the files, parse them with the named parser, stage the rows in
 # data/staging/<source>/ and delete each downloaded file after its parse. A
 # source that is in the release record is staged again only after a yes; a failed
@@ -13,12 +13,13 @@
 import gzip
 import io
 import json
+import os
 import re
 import sqlite3
 import sys
 import tarfile
 import zipfile
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from fnmatch import fnmatch
 from pathlib import Path
 
@@ -37,12 +38,17 @@ from _download_common import (
     REQUEST_TIMEOUT,
     clinvar_positions,
     clinvar_variant_codes,
+    get_url,
+    read_json,
     recorded,
     recorded_tags,
     stage,
     table_parser,
+    tidy_copied,
     unpack,
     variant_codes,
+    write_atomic,
+    write_json,
 )
 from _energy_commerce_formats import (
     dwd_files,
@@ -122,6 +128,8 @@ DBVAR_INFO_KEYS = ["SVTYPE", "END", "SVLEN"]
 CLINGEN_VALIDITY_SKIP = [0, 1, 2, 3, 5]
 FAERS_DATASETS = ["demo", "drug", "reac", "outc", "rpsr", "ther", "indi"]
 OPEN_TARGETS_BATCH_ROWS = 20_000
+OPENALEX_BATCH_WORKS = 5_000
+OPENALEX_PAGE = 100  # the largest page size the API supports
 CADD_QUERY_POSITIONS = 900
 # bigWig positions closer than WINDOW_GAP bases are read with one call.
 WINDOW_GAP = 1_000
@@ -169,6 +177,9 @@ FILTERS = {
     "clinvar_variants": keep_clinvar_variants,
     "canonical_or_mane": lambda f: (
         (f["canonical"] == "true") | (f["mane_select"] == "true")
+    ),
+    "german_nuts3": lambda f: (
+        f["geo"].str.fullmatch(r"DE[0-9A-Z]{3}").fillna(False).astype(bool)
     ),
 }
 
@@ -286,6 +297,9 @@ def parse_clinvar_vs_benign(path: Path, tag: str):
     yield {"variants": frame}, len(frame)
 
 
+parse_clinvar_vs_benign.needs_all_files = True  # the test file takes the scores
+
+
 def parse_spectralbio(path: Path, tag: str):
     frame = pd.DataFrame(json.loads(path.read_text(encoding="utf-8")))
     frame.insert(0, "subset", tag)
@@ -300,8 +314,9 @@ def parse_faers(path: Path, tag: str):
             if not member.lower().endswith(".txt") or dataset not in FAERS_DATASETS:
                 continue
             text_file = path.with_name(f"{tag}_{dataset}.txt")
-            with archive.open(member) as source, open(text_file, "wb") as out:
-                out.write(source.read())
+            with archive.open(member) as source:
+                if not unpack(source, text_file):
+                    raise RuntimeError("faers: not staged, the disk is nearly full")
             try:
                 for frame in read_table(text_file, sep="$"):
                     frame.insert(0, "quarter", tag)
@@ -514,6 +529,93 @@ def parse_era5_daily(path: Path, tag: str):
     yield {"wind_100m_daily": frame}, len(frame)
 
 
+def parse_era5_city_daily(path: Path, tag: str):
+    """One row per local day of one city: the daily values of one Open-Meteo archive
+    call (one city, one year). The tag is `<group>|<city>|<year>`; the units of the
+    API stay as JSON text."""
+    group, city, _year = tag.split("|")
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    frame = pd.DataFrame(payload["daily"]).rename(columns={"time": "date"})
+    frame.insert(0, "longitude", payload["longitude"])
+    frame.insert(0, "latitude", payload["latitude"])
+    frame.insert(0, "city", city)
+    frame.insert(0, "city_group", group)
+    frame = frame.astype("string")
+    frame["daily_units"] = json.dumps(payload.get("daily_units", {}))
+    frame["license"] = (
+        "CC BY 4.0, Copernicus Climate Change Service (ERA5) via Open-Meteo"
+    )
+    yield {"city_daily": frame}, len(frame)
+
+
+def openalex_abstract(index: dict | None) -> str | None:
+    """The abstract text of an OpenAlex inverted index (word -> positions)."""
+    if not index:
+        return None
+    words = {
+        position: word for word, positions in index.items() for position in positions
+    }
+    return " ".join(words[position] for position in sorted(words))
+
+
+def openalex_row(work: dict) -> dict:
+    authors = [a.get("author") or {} for a in work.get("authorships") or []]
+    journal = (work.get("primary_location") or {}).get("source") or {}
+    return {
+        "id": work.get("id"),
+        "doi": work.get("doi"),
+        "title": work.get("title") or work.get("display_name"),
+        "publication_year": work.get("publication_year"),
+        "abstract": openalex_abstract(work.get("abstract_inverted_index")),
+        "cited_by_count": work.get("cited_by_count"),
+        "language": work.get("language"),
+        "topic_ids": [t.get("id") for t in work.get("topics") or []],
+        "author_ids": [a.get("id") for a in authors],
+        "author_names": [a.get("display_name") for a in authors],
+        "journal": journal.get("display_name"),
+        "referenced_works": work.get("referenced_works") or [],
+    }
+
+
+def parse_openalex(path: Path, tag: str):
+    """One row per work from the JSON lines file of `fetch_openalex` (one work per
+    line). The id lists stay as JSON text."""
+    records: list[dict] = []
+    with path.open(encoding="utf-8") as handle:
+        for line in handle:
+            records.append(openalex_row(json.loads(line)))
+            if len(records) >= OPENALEX_BATCH_WORKS:
+                yield {"works": text_frame(records)}, len(records)
+                records = []
+    if records:
+        yield {"works": text_frame(records)}, len(records)
+
+
+def parse_db_stations(path: Path, tag: str):
+    """One row per EVA number of a station of the StaDa answer: the scalar fields of
+    the station (nested ones flattened or kept as JSON text) with the EVA number, its
+    main flag and its coordinates."""
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    stations = payload["result"] if isinstance(payload, dict) else payload
+    rows = []
+    for station in stations:
+        base = {key: value for key, value in station.items() if key != "evaNumbers"}
+        flat = pd.json_normalize(base, sep="_").iloc[0].to_dict()
+        for eva in station.get("evaNumbers") or [{}]:
+            point = (eva.get("geographicCoordinates") or {}).get("coordinates")
+            longitude, latitude = point if point else (None, None)
+            rows.append(
+                {
+                    **flat,
+                    "eva_number": eva.get("number"),
+                    "eva_is_main": eva.get("isMain"),
+                    "longitude": longitude,
+                    "latitude": latitude,
+                }
+            )
+    yield {"stations": text_frame(rows)}, len(stations)
+
+
 def html_table_rows(path: Path, first_header: str | None = None) -> list[list[str]]:
     """Rows of the first HTML table, or of the first table whose first cell reads
     `first_header`; a cell spanning rows is repeated below."""
@@ -714,6 +816,16 @@ def zipped(members: dict, read=None):
                         yield {dataset: frame}, len(frame)
                 finally:
                     extracted.unlink()
+
+    return parse
+
+
+def dataset_files(read=None):
+    """One delimited file per dataset: the tag of the file is the name of the dataset."""
+
+    def parse(path: Path, tag: str):
+        for frame in read_table(path, **(read or {})):
+            yield {tag: frame}, len(frame)
 
     return parse
 
@@ -954,6 +1066,9 @@ PLAIN_PARSERS = {
     "alphafold": parse_alphafold,
     "energy_charts": parse_energy_charts,
     "era5_daily": parse_era5_daily,
+    "era5_city_daily": parse_era5_city_daily,
+    "openalex": parse_openalex,
+    "db_stations": parse_db_stations,
     "acmg": parse_acmg,
     "tcga_site_codes": parse_tcga_site_codes,
     "depmap_effect": parse_depmap_effect,
@@ -971,6 +1086,7 @@ PARSER_FACTORIES = {
     "events_csv": events_csv,
     "honda_iot": honda_iot,
     "zipped": zipped,
+    "dataset_files": dataset_files,
     "vcf": vcf,
     "homologies": homologies,
     "iedb": iedb,
@@ -1020,7 +1136,7 @@ def expand_item(item: dict, variables: dict) -> list[tuple[str, str, str]]:
 
 def open_targets_parts(dataset: str, variables: dict) -> list[tuple[str, str, str]]:
     base = variables["opentargets"]
-    page = requests.get(f"{base}/{dataset}/", timeout=REQUEST_TIMEOUT).text
+    page = get_url(f"{base}/{dataset}/", timeout=REQUEST_TIMEOUT).text
     parts = sorted(set(re.findall(r'href="([^"?/][^"]*\.parquet)"', page)))
     if not parts:
         raise RuntimeError(f"opentargets/{dataset}: no Parquet files listed")
@@ -1074,7 +1190,7 @@ def encode_re2g(dataset: str, variables: dict) -> list[tuple[str, str, str]]:
         "+interaction+predictions&status=released&format=json&limit=all"
     )
     headers = {"Accept": "application/json"}
-    graph = requests.get(search, timeout=REQUEST_TIMEOUT, headers=headers).json()
+    graph = get_url(search, timeout=REQUEST_TIMEOUT, headers=headers).json()
     keywords = [k.lower() for k in variables["encode_tissue_keywords"]]
     files = []
     for item in graph["@graph"]:
@@ -1083,7 +1199,7 @@ def encode_re2g(dataset: str, variables: dict) -> list[tuple[str, str, str]]:
             k in tissue.lower() for k in keywords
         ):
             continue
-        annotation = requests.get(
+        annotation = get_url(
             f"{base}{item['@id']}?format=json", timeout=REQUEST_TIMEOUT, headers=headers
         ).json()
         chosen = [
@@ -1101,10 +1217,216 @@ def encode_re2g(dataset: str, variables: dict) -> list[tuple[str, str, str]]:
     return files
 
 
+def era5_city_years(dataset: str, variables: dict) -> list[tuple[str, str, str]]:
+    """One API call per city and year of `era5_city_groups`: the daily values of the
+    ERA5 cell that holds the city. A city entry is `name,latitude,longitude`."""
+    files = []
+    for group in variables["era5_city_groups"]:
+        start = date.fromisoformat(str(group["start"]))
+        end = date.fromisoformat(str(group["end"]))
+        for entry in group["cities"]:
+            city, latitude, longitude = entry.rsplit(",", 2)
+            slug = re.sub(r"[^a-z0-9]+", "_", city.lower()).strip("_")
+            for year in range(start.year, end.year + 1):
+                first = max(date(year, 1, 1), start)
+                last = min(date(year, 12, 31), end)
+                url = (
+                    f"{variables['era5']}?latitude={latitude}&longitude={longitude}"
+                    f"&start_date={first}&end_date={last}"
+                    f"&daily={variables['era5_city_daily']}&models=era5&timezone=auto"
+                )
+                name = f"era5_city_{group['group']}_{slug}_{year}.json"
+                files.append((f"{group['group']}|{city}|{year}", url, name))
+    return files
+
+
+def hf_files(
+    dataset: str,
+    variables: dict,
+    repo: str,
+    match: str,
+    tag_pattern: str,
+    tag_format: str,
+    folder: str = "",
+) -> list[tuple[str, str, str]]:
+    """The files of a Hugging Face dataset folder whose name fits `match` (a file name
+    pattern), from the file list of the Hub API (all pages). The tag is `tag_format`
+    filled with the named groups of `tag_pattern`; a name that does not fit it stops
+    the listing, so no file is left out unseen."""
+    api = f"{variables['hf_api']}/{repo}/tree/main"
+    url = f"{api}/{folder}" if folder else api
+    url += "?recursive=true&limit=1000"
+    found = []
+    while url:
+        response = get_url(url, timeout=REQUEST_TIMEOUT)
+        response.raise_for_status()
+        found += [e["path"] for e in response.json() if e["type"] == "file"]
+        url = response.links.get("next", {}).get("url")
+    pattern = re.compile(tag_pattern)
+    files = []
+    for path in sorted(found):
+        base = path.rsplit("/", 1)[-1]
+        if not fnmatch(base, match):
+            continue
+        fitted = pattern.fullmatch(base)
+        if fitted is None:
+            raise RuntimeError(f"{repo}: {base} does not fit the tag pattern")
+        files.append(
+            (
+                tag_format.format(**fitted.groupdict()),
+                f"{variables['hf']}/{repo}/resolve/main/{path}",
+                f"{dataset}__{base}",
+            )
+        )
+    if not files:
+        raise RuntimeError(f"{repo}/{folder}: no file fits {match}")
+    logger.info(f"{repo}/{folder}: {len(files)} files")
+    return files
+
+
+def never_sent(error: requests.ConnectionError) -> bool:
+    """True when no connection was made, so the server cannot have counted a call."""
+    if isinstance(error, requests.ConnectTimeout):
+        return True
+    reasons = ("NewConnectionError", "NameResolutionError")
+    return any(reason in str(error) for reason in reasons)
+
+
+def fetch_stada(url: str, dest: Path, timeout: float) -> dict:
+    """The station list of the DB StaDa API, at most one call a day (free plan). The
+    keys come from `.env`. `<file>.call` holds the day of the last call, every answer
+    is kept as `<file>.answer-<day>`, and a short list is kept as `<file>.partial`; a
+    later day asks only for the stations after it."""
+    if dest.exists():
+        logger.info(f"{dest.name}: already in data/raw, not fetched again")
+        return {"bytes": dest.stat().st_size, "last_modified": ""}
+    client_id = os.environ.get("DB_STADA_CLIENT_ID")
+    api_key = os.environ.get("DB_STADA_API_KEY")
+    if not (client_id and api_key):
+        raise RuntimeError("Set DB_STADA_CLIENT_ID and DB_STADA_API_KEY in .env")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    marker = dest.with_name(dest.name + ".call")
+    partial = dest.with_name(dest.name + ".partial")
+    today = datetime.now(UTC).date().isoformat()
+    if marker.exists() and marker.read_text(encoding="utf-8") == today:
+        raise RuntimeError(
+            f"StaDa: the one call of {today} is used; run again tomorrow ({marker})"
+        )
+    stations: list[dict] = []
+    if partial.exists():
+        stations = json.loads(partial.read_text(encoding="utf-8"))["result"]
+    write_atomic(marker, today.encode())
+    try:
+        response = requests.get(
+            url,
+            params={"offset": len(stations)} if stations else {},
+            headers={
+                "DB-Client-Id": client_id,
+                "DB-Api-Key": api_key,
+                "Accept": "application/json",
+            },
+            timeout=timeout,
+        )
+    except requests.ConnectionError as error:
+        if never_sent(error):
+            marker.unlink()
+        raise
+    answer = dest.with_name(f"{dest.name}.answer-{today}")
+    write_atomic(answer, response.content)
+    response.raise_for_status()
+    payload = json.loads(response.content)
+    known = {station.get("number") for station in stations}
+    page = payload.get("result") or []
+    new = [station for station in page if station.get("number") not in known]
+    if not new:
+        raise RuntimeError(f"StaDa gave no new station (answer kept as {answer})")
+    stations += new
+    total = payload.get("total", len(stations))
+    merged = json.dumps({"total": total, "result": stations}).encode()
+    if len(stations) < total:
+        write_atomic(partial, merged)
+        raise RuntimeError(
+            f"StaDa: {len(stations)} of {total} stations are saved in {partial}; "
+            "run again tomorrow for the next page"
+        )
+    write_atomic(dest, merged)
+    partial.unlink(missing_ok=True)
+    return {
+        "bytes": dest.stat().st_size,
+        "last_modified": response.headers.get("Last-Modified", ""),
+    }
+
+
+def fetch_openalex(url: str, dest: Path, timeout: float) -> dict:
+    """Every work of the filter in `url` as one JSON lines file, by cursor paging
+    (100 works a call). The free key `OPENALEX_API_KEY` of `.env` goes in a header,
+    so no log line shows it. The pages go to `<file>.partial`; the file is renamed
+    only when the number of works equals the count of the answer."""
+    if dest.exists():
+        logger.info(f"{dest.name}: already in data/raw, not fetched again")
+        return {"bytes": dest.stat().st_size, "last_modified": ""}
+    key = os.environ.get("OPENALEX_API_KEY")
+    if not key:
+        raise RuntimeError("Set OPENALEX_API_KEY in .env")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    partial = dest.with_name(dest.name + ".partial")
+    saved_at = dest.with_name(dest.name + ".cursor")
+    saved = read_json(saved_at)
+    resumed = saved.get("url") == url and partial.exists()
+    if resumed:
+        with partial.open("r+b") as out:
+            out.truncate(saved["size"])
+    else:
+        saved = {}
+    cursor: str | None = saved.get("cursor", "*")
+    total, got = saved.get("total", 0), saved.get("got", 0)
+    with partial.open("a" if resumed else "w", encoding="utf-8") as out:
+        while cursor:
+            response = get_url(
+                url,
+                params={"per_page": OPENALEX_PAGE, "cursor": cursor},
+                headers={"Authorization": f"Bearer {key}"},
+                timeout=timeout,
+            )
+            if resumed and 400 <= response.status_code < 500:
+                # The saved cursor is no longer valid: start at the first page.
+                logger.warning(f"{dest.name}: the saved page is gone; starting again")
+                saved_at.unlink()
+                break
+            response.raise_for_status()
+            resumed = False
+            payload = response.json()
+            works = payload["results"]
+            total = payload["meta"]["count"]
+            out.writelines(json.dumps(w, ensure_ascii=False) + "\n" for w in works)
+            got += len(works)
+            cursor = payload["meta"].get("next_cursor") if works else None
+            if cursor:
+                out.flush()
+                position = {
+                    "url": url,
+                    "cursor": cursor,
+                    "got": got,
+                    "total": total,
+                    "size": partial.stat().st_size,
+                }
+                write_json(saved_at, position)
+            logger.info(f"{dest.name}: {got:,} of {total:,} works")
+    if resumed:
+        return fetch_openalex(url, dest, timeout)
+    saved_at.unlink(missing_ok=True)
+    if got != total:
+        raise RuntimeError(f"OpenAlex gave {got} of {total} works (kept as {partial})")
+    partial.replace(dest)
+    return {"bytes": dest.stat().st_size, "last_modified": ""}
+
+
 LISTINGS = {
     "opentargets_parts": open_targets_parts,
     "energy_charts_months": energy_charts_months,
     "era5_batches": era5_batches,
+    "era5_city_years": era5_city_years,
+    "hf_files": hf_files,
     "encode_re2g": encode_re2g,
     "smard_series": smard_series,
     "dwd_files": dwd_files,
@@ -1112,13 +1434,19 @@ LISTINGS = {
     "ga4_tables": ga4_tables,
 }
 # `fetch` of a stage: how a url that is not a plain file is brought to disk.
-FETCHERS = {"bigquery": fetch_bigquery}
+FETCHERS = {
+    "bigquery": fetch_bigquery,
+    "stada": fetch_stada,
+    "openalex": fetch_openalex,
+}
 
 
 def stage_files(entry: dict, variables: dict) -> list[tuple[str, str, str]]:
+    """The files of a stage. A listing gets the other keys of `files` as arguments."""
     files = entry["files"]
     if isinstance(files, dict):
-        return LISTINGS[files["from"]](entry["datasets"][0], variables)
+        options = {key: value for key, value in files.items() if key != "from"}
+        return LISTINGS[files["from"]](entry["datasets"][0], variables, **options)
     return [file for item in files for file in expand_item(item, variables)]
 
 
@@ -1135,7 +1463,7 @@ def needs_staging(entry: dict, files: list[tuple[str, str, str]]) -> bool:
 
 # --- the menu
 
-ECOSYSTEMS = ("energy", "commerce", "genomics")
+ECOSYSTEMS = ("energy", "commerce", "genomics", "literature", "logistics")
 
 
 def ecosystem_of(entry: dict) -> str:
@@ -1176,7 +1504,9 @@ def parse_choice(text: str, count: int) -> list[int] | None:
     return sorted(set(numbers))
 
 
-def stage_entry(entry: dict, files: list[tuple[str, str, str]]) -> bool:
+def stage_entry(
+    entry: dict, files: list[tuple[str, str, str]], new_only: bool = False
+) -> bool:
     """Stage one stage of sources.yml; False when it was not staged."""
     fetch = FETCHERS[entry["fetch"]] if "fetch" in entry else None
     return stage(
@@ -1186,12 +1516,17 @@ def stage_entry(entry: dict, files: list[tuple[str, str, str]]) -> bool:
         build_parser(entry["parser"]),
         capped=tuple(entry.get("capped", ())),
         keep_manual=entry.get("keep_manual", False),
+        keep_file=entry.get("keep_file", False),
         pause_seconds=entry.get("pause_seconds", 0),
         force=True,
         timeout_seconds=entry.get("timeout_seconds", REQUEST_TIMEOUT),
         compress=entry.get("compress", False),
         jsonl=entry.get("jsonl", False),
         fetch=fetch,
+        copy=entry.get("copy", False),
+        moving_window=entry.get("moving_window", False),
+        new_only=new_only,
+        signature=json.dumps([entry["parser"], entry.get("capped")], sort_keys=True),
     )
 
 
@@ -1219,6 +1554,20 @@ def run_sources(
                 continue
             listed.append((entry, label, files))
         due = [item for item in listed if needs_staging(item[0], item[2])]
+        # A recorded stage that is due has new file tags: only those are added.
+        added = {
+            label
+            for entry, label, _ in due
+            if (source, "+".join(entry["datasets"])) in recorded()
+        }
+        waiting = {label for _, label, _ in due}
+        for entry, label, _ in listed:
+            if entry.get("copy") and label not in waiting:
+                try:
+                    tidy_copied(source, entry["datasets"][0])
+                except Exception:
+                    logger.exception(f"{label}: splitting the staged files failed")
+                    failed.append(label)
         if listed and not due:
             again = ask(f"{source} is staged. Stage it again? [y/N] ")
             if again.strip().lower() != "y":
@@ -1226,7 +1575,8 @@ def run_sources(
             due = listed
         for entry, label, files in due:
             try:
-                if not stage_entry(entry, files):
+                options = {"new_only": True} if label in added else {}
+                if not stage_entry(entry, files, **options):
                     not_staged.append(label)
             except Exception:
                 logger.exception(f"{label}: failed; continuing with the next stage")

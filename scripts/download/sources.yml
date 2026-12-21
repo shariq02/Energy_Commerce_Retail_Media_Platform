@@ -11,10 +11,16 @@
 # `keep_manual` keeps that file after staging. `capped` names the datasets that
 # stop the stage at the staging size cap. `ecosystem` is genomics unless named.
 # `refresh_when_files_added` stages a recorded stage again when a tag is new.
+# `moving_window` marks a source that gives only its latest time span.
 # `pause_seconds` waits between the downloads of a stage; `timeout_seconds`
 # sets the request timeout (default 60). `compress` stages gzip CSV, `jsonl`
 # stages JSON lines (nested records); `fetch: bigquery` takes a `bigquery:<table>`
-# url from BigQuery instead of a download.
+# url from BigQuery instead of a download; `fetch: stada` is the one call of the DB
+# StaDa API; `fetch: openalex` pages through an OpenAlex query with the free key.
+# `copy` stages Parquet files without parsing them (one dataset per stage; a tag gives
+# the part folder of the Bronze Volume); large files are split and small ones combined,
+# and the rows do not change. A `from` listing gets the
+# other keys of `files` as arguments (`hf_files`: the files of a Hugging Face folder).
 
 vars:
   ncbi: https://ftp.ncbi.nlm.nih.gov
@@ -191,6 +197,28 @@ vars:
   netztransparenz: https://www.netztransparenz.de/xspproxy/api/staticfiles/ntp-relaunch/dokumente/systemdienstleistungen/betriebsf%C3%BChrung/redispatch/archiv
   ga4_project: bigquery-public-data
   ga4_dataset: ga4_obfuscated_sample_ecommerce
+  hf_api: https://huggingface.co/api/datasets
+  stada: https://apis.deutschebahn.com/db-api-marketplace/apis/station-data/v2
+  openalex: https://api.openalex.org
+  # OpenAlex works: nine measured phrases and six keyword themes of the owner's list
+  # (title and abstract search); the filter below adds article, 2010 or later, abstract.
+  openalex_search: '("electricity price" OR "day-ahead electricity market" OR "rooftop solar adoption" OR "residential photovoltaic" OR "home battery storage" OR "uplift modeling" OR "online controlled experiments" OR "last-mile delivery" OR "FAERS disproportionality" OR (weather AND retail AND demand) OR ("loss aversion" AND price) OR (delivery AND delay AND weather) OR ("customer journey" AND (ecommerce OR "online shopping" OR "e-commerce")) OR (solar AND adoption AND household) OR ("electricity price" AND "demand response"))'
+  openalex_fields: id,doi,title,display_name,publication_year,abstract_inverted_index,cited_by_count,language,topics,authorships,primary_location,referenced_works
+  # Daily ERA5 values of the new weather rows (Open-Meteo archive, local day).
+  era5_city_daily: temperature_2m_mean,temperature_2m_max,temperature_2m_min,precipitation_sum,wind_speed_10m_max,wind_gusts_10m_max
+  # Cities of the weather rows (name,latitude,longitude), one API call per city and
+  # year: the five LaDe cities for 2022 and the 27 state capitals of Brazil for the
+  # Olist years (a choice of the assistant; the whole of 2022 because the LaDe year is
+  # not read from the data).
+  era5_city_groups:
+    - group: lade
+      start: "2022-01-01"
+      end: "2022-12-31"
+      cities: ["Shanghai,31.23,121.47", "Hangzhou,30.27,120.15", "Chongqing,29.56,106.55", "Yantai,37.46,121.45", "Jilin,43.84,126.55"]
+    - group: olist
+      start: "2016-01-01"
+      end: "2018-12-31"
+      cities: ["Rio Branco,-9.97,-67.81", "Maceio,-9.67,-35.74", "Macapa,0.03,-51.07", "Manaus,-3.12,-60.02", "Salvador,-12.97,-38.51", "Fortaleza,-3.73,-38.52", "Brasilia,-15.78,-47.93", "Vitoria,-20.32,-40.34", "Goiania,-16.68,-49.25", "Sao Luis,-2.53,-44.30", "Cuiaba,-15.60,-56.10", "Campo Grande,-20.47,-54.62", "Belo Horizonte,-19.92,-43.94", "Belem,-1.46,-48.50", "Joao Pessoa,-7.12,-34.86", "Curitiba,-25.43,-49.27", "Recife,-8.05,-34.88", "Teresina,-5.09,-42.80", "Rio de Janeiro,-22.91,-43.17", "Natal,-5.79,-35.21", "Porto Alegre,-30.03,-51.23", "Porto Velho,-8.76,-63.90", "Boa Vista,2.82,-60.67", "Florianopolis,-27.60,-48.55", "Sao Paulo,-23.55,-46.63", "Aracaju,-10.91,-37.07", "Palmas,-10.18,-48.33"]
 
 stages:
   # --- NCBI (ClinVar first: gnomAD, CADD, conservation and AlphaMissense read its positions)
@@ -824,7 +852,7 @@ stages:
     keep_manual: true
     refresh_when_files_added: true
   - source: aact
-    datasets: [studies, conditions, browse_conditions, interventions, browse_interventions, keywords, eligibilities]
+    datasets: [studies, conditions, browse_conditions, interventions, browse_interventions, keywords, designs, outcomes, outcome_analyses, eligibilities]
     # The AACT download page could not be read by script: save the newest
     # pipe-delimited flat-file zip by hand under this name. A field in double
     # quotes may hold a `|`, a line break or a quote: read it quoted.
@@ -850,6 +878,10 @@ stages:
           file: browse_interventions.txt
           usecols: [nct_id, mesh_term, mesh_type]
         keywords: {file: keywords.txt, usecols: [nct_id, name]}
+        # The three files of the trial design and results: all of their columns.
+        designs: designs.txt
+        outcomes: outcomes.txt
+        outcome_analyses: outcome_analyses.txt
         eligibilities:
           file: eligibilities.txt
           usecols:
@@ -915,6 +947,14 @@ stages:
     files: {from: era5_batches}
     parser: era5_daily
     pause_seconds: 10
+  - source: era5
+    ecosystem: energy
+    datasets: [city_daily]
+    # The same reanalysis, daily temperature, precipitation and wind of the cities of
+    # `era5_city_groups` (the LaDe and Olist places); same licence and attribution.
+    files: {from: era5_city_years}
+    parser: era5_city_daily
+    pause_seconds: 10
   - source: entsoe_observatory
     ecosystem: energy
     datasets: [zone_daily]
@@ -947,6 +987,33 @@ stages:
       dataset: retail_trade
       read: {sep: ",", quoted: true}
       usecols_in: [indic_bt, nace_r2, s_adj, unit, geo, TIME_PERIOD, OBS_VALUE, OBS_FLAG]
+  # Eurostat regional accounts (free re-use with source named): the average annual
+  # population and the gross domestic product of the German NUTS 3 regions (`geo` DE
+  # and three characters), all units, all columns.
+  - source: eurostat
+    ecosystem: commerce
+    datasets: [regional_population]
+    files:
+      - tag: "2000"
+        url: "{eurostat}/nama_10r_3popgdp?format=SDMX-CSV&startPeriod=2000"
+        file: nama_10r_3popgdp.csv
+    parser:
+      name: table
+      dataset: regional_population
+      keep: german_nuts3
+      read: {sep: ",", quoted: true}
+  - source: eurostat
+    ecosystem: commerce
+    datasets: [regional_gdp]
+    files:
+      - tag: "2000"
+        url: "{eurostat}/nama_10r_3gdp?format=SDMX-CSV&startPeriod=2000"
+        file: nama_10r_3gdp.csv
+    parser:
+      name: table
+      dataset: regional_gdp
+      keep: german_nuts3
+      read: {sep: ",", quoted: true}
   # BKG VG250 (edition 31.12): the point of every German municipality, the key `AGS` with
   # `LON_DEZ` and `LAT_DEZ` (decimal degrees, ETRS89/WGS84). Licence dl-de/by-2-0,
   # attribution "© BKG (year of the last data retrieval) dl-de/by-2-0". Silver reads
@@ -967,6 +1034,7 @@ stages:
     ecosystem: energy
     datasets: [energy_timeseries]
     files: {from: smard_series}
+    moving_window: true
     parser: smard_chart
     pause_seconds: 0.5
   # DWD open data: the recent, historical and solar zip of each station and category.
@@ -1106,3 +1174,329 @@ stages:
     fetch: bigquery
     jsonl: true
     parser: ga4_events
+  # Experiment data. Hillstrom (MineThatData e-mail challenge, 2008; 64,000 rows) has no
+  # stated licence: the data stays out of the repository. The file is served over plain
+  # http because the TLS certificate of the host is self-signed. ASOS Digital
+  # Experiments (OSF, CC BY 4.0) is the CSV file of the OSF node 64jsb.
+  - source: hillstrom
+    ecosystem: commerce
+    datasets: [email_campaign]
+    files:
+      - tag: ""
+        url: "http://www.minethatdata.com/Kevin_Hillstrom_MineThatData_E-MailAnalytics_DataMiningChallenge_2008.03.20.csv"
+        file: hillstrom_email.csv
+    parser: {name: table, dataset: email_campaign, read: {sep: ",", quoted: true}}
+  - source: asos_experiments
+    ecosystem: commerce
+    datasets: [experiment_results]
+    files:
+      - tag: ""
+        url: "https://osf.io/download/hq8sc/"
+        file: asos_experiments.csv
+    parser: {name: table, dataset: experiment_results, read: {sep: ",", quoted: true}}
+
+  # --- literature and logistics: Bronze files only; the Silver design follows the first
+  # Bronze run. Licences: OpenAlex CC0; LaDe non-commercial research (CC BY-NC 4.0 in
+  # the paper), the data stays out of the repository; Olist CC BY-NC-SA 4.0 (original
+  # dataset), same rule; the Hub sets CC BY 4.0 or CC0 as their cards state.
+  # OpenAlex works: the API with the free key `OPENALEX_API_KEY` of .env, cursor paging,
+  # one JSON lines file (15,841 works on 2026-12-21; the key allows $1 a day and the 159
+  # calls cost about $0.16).
+  - source: openalex
+    ecosystem: literature
+    datasets: [works]
+    files:
+      - tag: ""
+        url: "{openalex}/works?filter=title_and_abstract.search:{openalex_search},type:article,publication_year:>2009,has_abstract:true&select={openalex_fields}"
+        file: works.jsonl
+    fetch: openalex
+    parser: openalex
+  # LaDe (Cainiao-AI/LaDe): the per-city delivery and pickup files already hold a `city`
+  # column. The two five-city files repeat the per-city rows (the Bronze load compares
+  # them). The three `data_with_trajectory_20s/*.pkl.xz` files are not taken: a pickle
+  # runs code when it is read.
+  - source: lade
+    ecosystem: logistics
+    datasets: [delivery]
+    files:
+      - each: [cq, hz, jl, sh, yt]
+        tag: "{item}"
+        url: "{hf}/Cainiao-AI/LaDe/resolve/main/delivery/delivery_{item}.csv"
+        file: "delivery_{item}.csv"
+    parser: {name: table, dataset: delivery, read: {sep: ",", quoted: true}}
+  - source: lade
+    ecosystem: logistics
+    datasets: [pickup]
+    files:
+      - each: [cq, hz, jl, sh, yt]
+        tag: "{item}"
+        url: "{hf}/Cainiao-AI/LaDe/resolve/main/pickup/pickup_{item}.csv"
+        file: "pickup_{item}.csv"
+    parser: {name: table, dataset: pickup, read: {sep: ",", quoted: true}}
+  - source: lade
+    ecosystem: logistics
+    datasets: [delivery_five_cities]
+    files:
+      - tag: ""
+        url: "{hf}/Cainiao-AI/LaDe/resolve/main/delivery_five_cities.csv"
+        file: delivery_five_cities.csv
+    parser: {name: table, dataset: delivery_five_cities, read: {sep: ",", quoted: true}}
+  - source: lade
+    ecosystem: logistics
+    datasets: [pickup_five_cities]
+    files:
+      - tag: ""
+        url: "{hf}/Cainiao-AI/LaDe/resolve/main/pickup_five_cities.csv"
+        file: pickup_five_cities.csv
+    parser: {name: table, dataset: pickup_five_cities, read: {sep: ",", quoted: true}}
+  - source: lade
+    ecosystem: logistics
+    datasets: [roads]
+    # Tab-separated, with a WKT `geometry` column.
+    files:
+      - tag: ""
+        url: "{hf}/Cainiao-AI/LaDe/resolve/main/road-network/roads.csv"
+        file: roads.csv
+    parser: {name: table, dataset: roads, read: {sep: "\t"}}
+  - source: lade
+    ecosystem: logistics
+    datasets: [courier_detailed_trajectory]
+    # A zip with one CSV (785 MB): ds, postman_id, gps_time, lat, lng.
+    files:
+      - tag: ""
+        url: "{hf}/Cainiao-AI/LaDe/resolve/main/courier_detailed_trajectory.zip"
+        file: courier_detailed_trajectory.zip
+    parser:
+      name: zipped
+      read: {sep: ",", quoted: true}
+      members:
+        courier_detailed_trajectory: courier_detailed_trajectory.csv
+  # Olist (original dataset): the nine CSV files of the owner's copy of the payment
+  # project, as they are in data/raw/olist. A field in double quotes may hold a comma or
+  # a line break.
+  - source: olist
+    ecosystem: logistics
+    datasets: [customers, geolocation, order_items, order_payments, order_reviews, orders, products, sellers, category_translation]
+    files:
+      - each:
+          - {dataset: customers, name: olist_customers_dataset.csv}
+          - {dataset: geolocation, name: olist_geolocation_dataset.csv}
+          - {dataset: order_items, name: olist_order_items_dataset.csv}
+          - {dataset: order_payments, name: olist_order_payments_dataset.csv}
+          - {dataset: order_reviews, name: olist_order_reviews_dataset.csv}
+          - {dataset: orders, name: olist_orders_dataset.csv}
+          - {dataset: products, name: olist_products_dataset.csv}
+          - {dataset: sellers, name: olist_sellers_dataset.csv}
+          - {dataset: category_translation, name: product_category_name_translation.csv}
+        tag: "{dataset}"
+        url: "manual:{name} in data/raw/olist"
+        file: "{name}"
+    keep_manual: true
+    parser: {name: dataset_files, read: {sep: ",", quoted: true}}
+  # Deutsche Bahn train data (piebro/deutsche-bahn-data, CC BY 4.0): the three monthly
+  # folders, one Parquet file per month, copied unchanged (about 22.8 GB in all). Upload
+  # and delete the staged files of one stage before the next stage runs.
+  - source: deutsche_bahn
+    ecosystem: logistics
+    datasets: [monthly_processed_data]
+    files:
+      from: hf_files
+      repo: piebro/deutsche-bahn-data
+      folder: monthly_processed_data
+      match: "data-*.parquet"
+      tag_pattern: 'data-(?P<month>\d{4}-\d{2})\.parquet'
+      tag_format: "{month}"
+    copy: true
+    parser: {name: parquet, dataset: monthly_processed_data}
+  - source: deutsche_bahn
+    ecosystem: logistics
+    datasets: [monthly_processed_data_change]
+    files:
+      from: hf_files
+      repo: piebro/deutsche-bahn-data
+      folder: monthly_processed_data_change
+      match: "data-*.parquet"
+      tag_pattern: 'data-(?P<month>\d{4}-\d{2})\.parquet'
+      tag_format: "{month}"
+    copy: true
+    parser: {name: parquet, dataset: monthly_processed_data_change}
+  - source: deutsche_bahn
+    ecosystem: logistics
+    datasets: [monthly_processed_data_plan]
+    files:
+      from: hf_files
+      repo: piebro/deutsche-bahn-data
+      folder: monthly_processed_data_plan
+      match: "data-*.parquet"
+      tag_pattern: 'data-(?P<month>\d{4}-\d{2})\.parquet'
+      tag_format: "{month}"
+    copy: true
+    parser: {name: parquet, dataset: monthly_processed_data_plan}
+  # DB StaDa station list (DB API Marketplace, plan Free4All, ONE call a day): the keys
+  # `DB_STADA_CLIENT_ID` and `DB_STADA_API_KEY` of .env. At most one call a day; a short
+  # answer is kept and continued on a later day. The full list is kept (`keep_file`).
+  - source: db_stations
+    ecosystem: logistics
+    datasets: [stations]
+    files:
+      - tag: ""
+        url: "{stada}/stations?limit=10000"
+        file: stations.json
+    fetch: stada
+    keep_file: true
+    parser: db_stations
+  # Inland vessel AIS windows (kawihss/ais-inland-vessel-trajectories, CC BY 4.0): one
+  # Parquet file per day, series and site. The part folder holds the month, the site,
+  # the water area and the split of the file name, so none of them is lost.
+  - source: ais_inland_vessels
+    ecosystem: logistics
+    datasets: [windows]
+    files:
+      from: hf_files
+      repo: kawihss/ais-inland-vessel-trajectories
+      match: "*.parquet"
+      tag_pattern: '(?P<split>test|train|val)_(?P<area>[a-z]+)_processed_(?P<site>[a-z]+)_AIS-data-for-ship-emission-measurement-on-the-mesurementsite-[A-Za-z]+-(?P<month>\d{4}-\d{2})_\d{2}\.parquet'
+      tag_format: "{month}_{site}_{area}_{split}"
+    copy: true
+    parser: {name: parquet, dataset: windows}
+  # Freight rail data (ZanderL1337/freight-rail-data-pipeline, CC BY 4.0): one Parquet
+  # file per dataset. The card names USDA AgTransport and Freightos FBX; the origin of
+  # the `aar_weekly` rows is not stated on the card.
+  - source: freight_rail
+    ecosystem: logistics
+    datasets: [aar_weekly_traffic]
+    files:
+      - tag: ""
+        url: "{hf}/ZanderL1337/freight-rail-data-pipeline/resolve/main/aar_weekly_traffic.parquet"
+        file: aar_weekly_traffic.parquet
+    copy: true
+    parser: {name: parquet, dataset: aar_weekly_traffic}
+  - source: freight_rail
+    ecosystem: logistics
+    datasets: [fmc_containerized]
+    files:
+      - tag: ""
+        url: "{hf}/ZanderL1337/freight-rail-data-pipeline/resolve/main/fmc_containerized.parquet"
+        file: fmc_containerized.parquet
+    copy: true
+    parser: {name: parquet, dataset: fmc_containerized}
+  - source: freight_rail
+    ecosystem: logistics
+    datasets: [freight_indicators]
+    files:
+      - tag: ""
+        url: "{hf}/ZanderL1337/freight-rail-data-pipeline/resolve/main/freight_indicators.parquet"
+        file: freight_indicators.parquet
+    copy: true
+    parser: {name: parquet, dataset: freight_indicators}
+  - source: freight_rail
+    ecosystem: logistics
+    datasets: [grain_transport]
+    files:
+      - tag: ""
+        url: "{hf}/ZanderL1337/freight-rail-data-pipeline/resolve/main/grain_transport.parquet"
+        file: grain_transport.parquet
+    copy: true
+    parser: {name: parquet, dataset: grain_transport}
+  - source: freight_rail
+    ecosystem: logistics
+    datasets: [motor_carrier_census]
+    files:
+      - tag: ""
+        url: "{hf}/ZanderL1337/freight-rail-data-pipeline/resolve/main/motor_carrier_census.parquet"
+        file: motor_carrier_census.parquet
+    copy: true
+    parser: {name: parquet, dataset: motor_carrier_census}
+  - source: freight_rail
+    ecosystem: logistics
+    datasets: [rail_carloadings]
+    files:
+      - tag: ""
+        url: "{hf}/ZanderL1337/freight-rail-data-pipeline/resolve/main/rail_carloadings.parquet"
+        file: rail_carloadings.parquet
+    copy: true
+    parser: {name: parquet, dataset: rail_carloadings}
+  - source: freight_rail
+    ecosystem: logistics
+    datasets: [rail_eurostat_freight]
+    files:
+      - tag: ""
+        url: "{hf}/ZanderL1337/freight-rail-data-pipeline/resolve/main/rail_eurostat_freight.parquet"
+        file: rail_eurostat_freight.parquet
+    copy: true
+    parser: {name: parquet, dataset: rail_eurostat_freight}
+  - source: freight_rail
+    ecosystem: logistics
+    datasets: [rail_safety_incidents]
+    files:
+      - tag: ""
+        url: "{hf}/ZanderL1337/freight-rail-data-pipeline/resolve/main/rail_safety_incidents.parquet"
+        file: rail_safety_incidents.parquet
+    copy: true
+    parser: {name: parquet, dataset: rail_safety_incidents}
+  - source: freight_rail
+    ecosystem: logistics
+    datasets: [rail_service_metrics]
+    files:
+      - tag: ""
+        url: "{hf}/ZanderL1337/freight-rail-data-pipeline/resolve/main/rail_service_metrics.parquet"
+        file: rail_service_metrics.parquet
+    copy: true
+    parser: {name: parquet, dataset: rail_service_metrics}
+  - source: freight_rail
+    ecosystem: logistics
+    datasets: [rail_tariff_rates]
+    files:
+      - tag: ""
+        url: "{hf}/ZanderL1337/freight-rail-data-pipeline/resolve/main/rail_tariff_rates.parquet"
+        file: rail_tariff_rates.parquet
+    copy: true
+    parser: {name: parquet, dataset: rail_tariff_rates}
+  - source: freight_rail
+    ecosystem: logistics
+    datasets: [transborder_freight]
+    files:
+      - tag: ""
+        url: "{hf}/ZanderL1337/freight-rail-data-pipeline/resolve/main/transborder_freight.parquet"
+        file: transborder_freight.parquet
+    copy: true
+    parser: {name: parquet, dataset: transborder_freight}
+  - source: freight_rail
+    ecosystem: logistics
+    datasets: [transborder_legacy_1993_2006]
+    files:
+      - tag: ""
+        url: "{hf}/ZanderL1337/freight-rail-data-pipeline/resolve/main/transborder_legacy_1993_2006.parquet"
+        file: transborder_legacy_1993_2006.parquet
+    copy: true
+    parser: {name: parquet, dataset: transborder_legacy_1993_2006}
+  - source: freight_rail
+    ecosystem: logistics
+    datasets: [waybill_shipments]
+    files:
+      - tag: ""
+        url: "{hf}/ZanderL1337/freight-rail-data-pipeline/resolve/main/waybill_shipments.parquet"
+        file: waybill_shipments.parquet
+    copy: true
+    parser: {name: parquet, dataset: waybill_shipments}
+  # Supply chain relations (SAMPOQ/supply-chain-10k, CC BY 4.0): one dated CSV per
+  # snapshot; the date goes into a `snapshot` column, which names the part folders.
+  - source: supply_chain
+    ecosystem: logistics
+    datasets: [relations]
+    files:
+      from: hf_files
+      repo: SAMPOQ/supply-chain-10k
+      match: "sampoq-supply-chain-*.csv"
+      tag_pattern: 'sampoq-supply-chain-(?P<snapshot>\d{4}-\d{2}-\d{2})\.csv'
+      tag_format: "{snapshot}"
+    parser: {name: table, dataset: relations, tag_column: snapshot, read: {sep: ",", quoted: true}}
+  # The 50 largest inland freight hubs (dsfox/worlds-largest-inland-freight-hubs, CC0).
+  - source: inland_freight_hubs
+    ecosystem: logistics
+    datasets: [hubs]
+    files:
+      - tag: ""
+        url: "{hf}/dsfox/worlds-largest-inland-freight-hubs/resolve/main/hubs.csv"
+        file: hubs.csv
+    parser: {name: table, dataset: hubs, read: {sep: ",", quoted: true}}

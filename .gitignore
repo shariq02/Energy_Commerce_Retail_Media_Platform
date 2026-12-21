@@ -111,7 +111,6 @@ scripts/utilities/make_tool_tokens.py
 scripts/utilities/run_acquisition.py
 scripts/utilities/verify_energy_weather_deepening_acquisition.py
 scripts/utilities/verify_acquisition.py
-scripts/utilities/genomics_bronze_samples.py
 scripts/utilities/genomics_bronze_checks.py
 scripts/knowledge/local_sources.yml
 

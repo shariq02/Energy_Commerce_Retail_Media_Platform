@@ -3024,9 +3024,7 @@ _REGISTRY_DIR = _SCHEMAS / "bronze_registry"
 _MERGES = _MAPPINGS / "bronze_merges.yml"
 _SNAPSHOT = _REGISTRY_DIR / "bronze_schema_v005.md"
 _MAP_PATH = _SCHEMAS / "reference" / "source_ecosystem_map.yml"
-_ENERGY_LOADER = (
-    REPO_ROOT / "databricks" / "bronze" / "01_load_energy_commerce_bronze.py"
-)
+_ENERGY_LOADER = REPO_ROOT / "databricks" / "bronze" / "01_load_bronze.py"
 _SHARED_CONFORMED = REPO_ROOT / "databricks" / "setup" / "02_create_shared_conformed.py"
 
 ENERGY_WEATHER_SOURCES = ("dwd", "smard", "power_plant_list", "redispatch", "mastr")
@@ -3368,7 +3366,13 @@ def test_file_exists_and_parses(doc):
 
 def test_allowed_ecosystems_is_closed_vocabulary(doc):
     allowed = doc["allowed_ecosystems"]
-    assert allowed == ["energy", "commerce", "genomics"], (
+    assert allowed == [
+        "energy",
+        "commerce",
+        "genomics",
+        "literature",
+        "logistics",
+    ], (
         "allowed_ecosystems must only grow via a governed change -- if this "
         "fails because a new value was added, confirm an architecture "
         "decision backs it."
@@ -3402,6 +3406,17 @@ def test_expected_current_scope_sources_present(doc):
         "ga4",
         "eurostat",
         "vg250",
+        "hillstrom",
+        "asos_experiments",
+        "openalex",
+        "lade",
+        "olist",
+        "deutsche_bahn",
+        "db_stations",
+        "ais_inland_vessels",
+        "freight_rail",
+        "supply_chain",
+        "inland_freight_hubs",
     } | _genomics_sources()
     assert sources == expected
 
@@ -3431,6 +3446,22 @@ def test_current_scope_sources_map_to_the_expected_ecosystem(doc):
         "ga4": "commerce",
         "eurostat": "commerce",
         "vg250": "energy",
+        "hillstrom": "commerce",
+        "asos_experiments": "commerce",
+        "openalex": "literature",
+        **dict.fromkeys(
+            (
+                "lade",
+                "olist",
+                "deutsche_bahn",
+                "db_stations",
+                "ais_inland_vessels",
+                "freight_rail",
+                "supply_chain",
+                "inland_freight_hubs",
+            ),
+            "logistics",
+        ),
         **dict.fromkeys(_genomics_sources(), "genomics"),
     }
     for entry in doc["mappings"]:

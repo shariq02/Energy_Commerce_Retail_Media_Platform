@@ -1,7 +1,7 @@
 # Databricks notebook source
 # /// script
 # [tool.databricks.environment]
-# environment_version = "5"
+# environment_version = "6"
 # ///
 # MAGIC %md
 # MAGIC # CREATE UNITY CATALOG SCHEMAS
@@ -47,7 +47,6 @@ SCHEMAS = [
     "energy_gold",
     "shared_conformed",
     "quality",
-    "genomics_bronze",
 ]
 
 QUALITY_SCHEMA = "quality"

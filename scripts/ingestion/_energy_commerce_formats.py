@@ -22,12 +22,11 @@ from functools import cache
 from pathlib import Path
 
 import pandas as pd
-import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "download"))
 
-from _download_common import MANUAL
+from _download_common import MANUAL, get_url
 
 from config import DATA_RAW_DIR, get_logger
 
@@ -169,7 +168,7 @@ GA4_BATCH_ROWS = 50_000
 
 def listing_text(url: str) -> str | None:
     """The page at `url`; None when it does not exist."""
-    response = requests.get(url, timeout=REQUEST_TIMEOUT)
+    response = get_url(url, timeout=REQUEST_TIMEOUT)
     if response.status_code == 404:
         return None
     response.raise_for_status()
@@ -473,6 +472,7 @@ def dwd_zip():
                         chunk = new_rows(chunk, seen[dataset])
                     yield {dataset: chunk}, read
 
+    parse.needs_all_files = True  # the metadata rows are kept once over all files
     return parse
 
 

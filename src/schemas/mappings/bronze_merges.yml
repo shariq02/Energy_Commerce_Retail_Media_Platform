@@ -1,11 +1,14 @@
-# Bronze tables that hold several source datasets, one row set per part.
-# A part keeps its own columns; the columns of the other parts are empty on its rows.
+# Bronze tables that hold several source datasets, one value folder per part.
+# `schema` is the group name of `read_bronze`: `bronze` = the energy and commerce
+# folders, `genomics_bronze` = the genomics folders of the Bronze Volume (no schema
+# of these names exists in the catalog).
+# A merged table is one folder with a folder per value: <table>/<value>/.
 # `parts` maps the discriminator value to the table name the part had (or, with
 # `at_load`, the staged dataset table name). `at_load: true` = built by the loader
 # from the landing files; otherwise built by bronze/03_merge_bronze_tables.py from
-# the existing tables. `append: true` = the parts are added to an existing table
-# whose current rows carry the `kept` values; a `replace` value is a part whose rows
-# are deleted and added again from its part table. Silver reads a part through
+# the part folders. `kept` values are value folders that exist already (made by the
+# export of the old table); a value whose part folder exists is rebuilt (`replace`
+# lists the values that are always rebuilt). Silver reads a part through
 # `read_bronze` with its old name.
 version: 1
 merges:

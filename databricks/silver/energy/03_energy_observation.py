@@ -308,7 +308,16 @@ honda_components = honda_window(honda_components)
 # COMMAND ----------
 
 # DBTITLE 1,Read Bronze -- SMARD time series, deduplicated, with the five-sigma flag
-bronze_smard = read_bronze(SMARD_TABLE)
+# A later staging repeats weeks, with changed values: per key the newest staging wins
+# (the time in the folder name of a row; rows without one are the oldest).
+_staged_at = F.regexp_extract("_metadata.file_path", r"_chunk_\d{5}_(\d{12})\.", 1)
+bronze_smard = (
+    read_bronze(SMARD_TABLE)
+    .withColumn("_staged_at", _staged_at)
+    .withColumn("_newest", F.max("_staged_at").over(Window.partitionBy(*SMARD_KEY)))
+    .filter(F.col("_staged_at") == F.col("_newest"))
+    .drop("_staged_at", "_newest")
+)
 _kept, _q = resolve_conflicts(
     bronze_smard, SMARD_KEY, ["value"], bronze_table=SMARD_TABLE
 )

@@ -32,14 +32,14 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def genomics_bronze_sources() -> dict:
-    """The SOURCES dict of the genomics Bronze config: source -> datasets."""
-    path = REPO_ROOT / "databricks" / "bronze" / "02_load_genomics_bronze.py"
+    """The GENOMICS_SOURCES dict of the Bronze loader: source -> datasets."""
+    path = REPO_ROOT / "databricks" / "bronze" / "01_load_bronze.py"
     for node in ast.parse(path.read_text(encoding="utf-8")).body:
         if isinstance(node, ast.Assign) and any(
-            getattr(t, "id", None) == "SOURCES" for t in node.targets
+            getattr(t, "id", None) == "GENOMICS_SOURCES" for t in node.targets
         ):
             return ast.literal_eval(node.value)
-    message = "SOURCES not found in the genomics Bronze config"
+    message = "GENOMICS_SOURCES not found in the Bronze loader"
     raise AssertionError(message)
 
 
