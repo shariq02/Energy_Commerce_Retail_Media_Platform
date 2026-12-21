@@ -842,19 +842,34 @@ for source in selected:
                     print(f"NOTE  {table}: no count file, rows not compared")
                 if spec.get("format") == "parquet":
                     dataset = members[0][0]
-                    written, frames = [], []
-                    for part, part_paths in part_files(source, dataset, files).items():
-                        df = prepare_frame(source, dataset, None, part_paths)
-                        frames.append((part, df, df.count()))
-                    check_rows(expected, sum(rows for _, _, rows in frames))
-                    for part, df, rows in frames:
-                        folder_part = part or PART
-                        if folder_part:
-                            df = df.withColumn("part_dir", F.lit(folder_part))
+                    grouped = part_files(source, dataset, files)
+                    bare = grouped.pop(None, [])
+                    batches = []  # all files with a part: one frame, one write
+                    if grouped:
+                        part_of = {
+                            path.rsplit("/", 1)[-1]: part
+                            for part, part_paths in grouped.items()
+                            for path in part_paths
+                        }
+                        pairs = [F.lit(x) for item in part_of.items() for x in item]
+                        part_column = F.create_map(*pairs)[F.col("load_file")]
+                        with_part = [p for ps in grouped.values() for p in ps]
+                        batches.append((sorted(with_part), part_column))
+                    if bare:
+                        batches.append((bare, F.lit(PART) if PART else None))
+                    frames = []
+                    for batch_paths, part_column in batches:
+                        df = prepare_frame(source, dataset, None, batch_paths)
+                        if part_column is not None:
+                            df = df.withColumn("part_dir", part_column)
+                        frames.append((df, df.count()))
+                    check_rows(expected, sum(rows for _, rows in frames))
+                    written = []
+                    for df, rows in frames:
                         written += write_bronze_files(
                             df, spec["ecosystem"], table, rows, stale
                         )
-                        print(f"OK    {table}/{part or '-'}: {rows} rows added")
+                        print(f"OK    {table}: {rows} rows added")
                 else:
                     frames = [
                         prepare_frame(source, d, v, plan[source][d])
@@ -881,15 +896,18 @@ for result in load_results:
         continue
     result["gates"] = []
     error = None
-    for folder, rows in result["folders"]:
+    table_folder = bronze_folder(
+        SOURCES[result["source"]]["ecosystem"], result["table"]
+    )
+    gated = result["folders"]
+    if len(gated) > 1:  # many part folders: one gate over the table folder
+        gated = [(table_folder, None)]
+    for folder, rows in gated:
         gate = bronze_gate(folder, rows)
         result["gates"].append((folder, gate))
         print(f"GATE  {folder.removeprefix(bronze_root() + '/')}: {gate_line(gate)}")
         error = error or gate["error"]
     if not error and result["column"] and result["expected"]:
-        table_folder = bronze_folder(
-            SOURCES[result["source"]]["ecosystem"], result["table"]
-        )
         found_values = {
             row[0]
             for row in read_bronze_folder(table_folder)

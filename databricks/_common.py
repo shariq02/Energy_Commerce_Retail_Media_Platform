@@ -11911,7 +11911,20 @@ def write_bronze_files(
     dbutils.fs.rm(staged, True)
     if _bronze_tables is not None:
         _bronze_tables[table] = ecosystem
-    return [(folder, read_bronze_folder(folder).count()) for folder in written]
+    if len(written) < 2:
+        return [(folder, read_bronze_folder(folder).count()) for folder in written]
+    # many part folders: one job counts the files of all, not one job per folder
+    per_file = (
+        read_bronze_folder(*written)
+        .groupBy(F.col("_metadata.file_path").alias("file"))
+        .count()
+        .collect()
+    )
+    files = [(unquote(row["file"]), row["count"]) for row in per_file]
+    return [
+        (folder, sum(n for name, n in files if f"{folder}/" in name))
+        for folder in written
+    ]
 
 
 def bronze_gate(path: str, source_rows: int | None = None) -> dict:
