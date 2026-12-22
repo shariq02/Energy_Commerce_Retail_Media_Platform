@@ -1,21 +1,21 @@
-# Gold schema snapshot v012
+# Gold schema snapshot v015
 
-<!-- gold-schema-hash: 0b7a665c5c9cbfe2d0062a08d698f73ce2112fa56be0b0556c4ee06bb58f5ac3 -->
+<!-- gold-schema-hash: 71c98e1a25f5c9a3ec1a8fd2e0d9cb5d94da5e74cd0b33a66f6319d8679f9b2c -->
 
-**Captured:** 2026-11-25T13:08:46Z
+**Captured:** 2026-12-22T20:05:56Z
 **Catalog / schemas:** `energy_commerce_retail_media.{commerce_gold, energy_gold, genomics_gold, shared_conformed}`
-**Tables:** 64  |  **Columns:** 3909
+**Tables:** 67  |  **Columns:** 3957
 
 ## Change summary
 
-Compared with v011.
+Compared with v014.
 
 **Tables added:** (none)
 **Tables removed:** (none)
 
-**energy_gold.generation_unit**
-- column added: `nearest_station_basis` (string, nullable)
-- 3 column(s) changed ordinal position
+**shared_conformed.dim_date**
+- column added: `iso_year` (smallint, nullable)
+- 4 column(s) changed ordinal position
 
 ## Schema
 
@@ -1072,6 +1072,19 @@ Compared with v011.
 | energy_gold | market_price | 21 | ecosystem | string | true |
 | energy_gold | market_price | 22 | _gold_loaded_at | timestamp | true |
 | energy_gold | market_price | 23 | _gold_run_id | string | true |
+| energy_gold | market_zone_price_daily | 1 | zone_price_key | string | true |
+| energy_gold | market_zone_price_daily | 2 | market_area_code | string | true |
+| energy_gold | market_zone_price_daily | 3 | source_zone_key | string | true |
+| energy_gold | market_zone_price_daily | 4 | local_date | date | true |
+| energy_gold | market_zone_price_daily | 5 | interval_reference | string | true |
+| energy_gold | market_zone_price_daily | 6 | price_eur_per_mwh | double | true |
+| energy_gold | market_zone_price_daily | 7 | price_coverage | double | true |
+| energy_gold | market_zone_price_daily | 8 | source_system | string | true |
+| energy_gold | market_zone_price_daily | 9 | source_dataset | string | true |
+| energy_gold | market_zone_price_daily | 10 | source_record_id | string | true |
+| energy_gold | market_zone_price_daily | 11 | ecosystem | string | true |
+| energy_gold | market_zone_price_daily | 12 | _gold_loaded_at | timestamp | true |
+| energy_gold | market_zone_price_daily | 13 | _gold_run_id | string | true |
 | energy_gold | plant_sensor_observation | 1 | sample_key | string | true |
 | energy_gold | plant_sensor_observation | 2 | ambient_temperature_degc | double | true |
 | energy_gold | plant_sensor_observation | 3 | exhaust_vacuum_cm_of_mercury | double | true |
@@ -1601,6 +1614,27 @@ Compared with v011.
 | energy_gold | weather_observation | 206 | ecosystem | string | true |
 | energy_gold | weather_observation | 207 | _gold_loaded_at | timestamp | true |
 | energy_gold | weather_observation | 208 | _gold_run_id | string | true |
+| genomics_gold | article_lead_component | 1 | article_id | bigint | true |
+| genomics_gold | article_lead_component | 2 | component_01 | double | true |
+| genomics_gold | article_lead_component | 3 | component_02 | double | true |
+| genomics_gold | article_lead_component | 4 | component_03 | double | true |
+| genomics_gold | article_lead_component | 5 | component_04 | double | true |
+| genomics_gold | article_lead_component | 6 | component_05 | double | true |
+| genomics_gold | article_lead_component | 7 | component_06 | double | true |
+| genomics_gold | article_lead_component | 8 | component_07 | double | true |
+| genomics_gold | article_lead_component | 9 | component_08 | double | true |
+| genomics_gold | article_lead_component | 10 | component_09 | double | true |
+| genomics_gold | article_lead_component | 11 | component_10 | double | true |
+| genomics_gold | article_lead_component | 12 | component_11 | double | true |
+| genomics_gold | article_lead_component | 13 | component_12 | double | true |
+| genomics_gold | article_lead_component | 14 | component_13 | double | true |
+| genomics_gold | article_lead_component | 15 | component_14 | double | true |
+| genomics_gold | article_lead_component | 16 | component_15 | double | true |
+| genomics_gold | article_lead_component | 17 | component_16 | double | true |
+| genomics_gold | article_lead_component | 18 | source_system | string | true |
+| genomics_gold | article_lead_component | 19 | source_dataset | string | true |
+| genomics_gold | article_lead_component | 20 | _knowledge_loaded_at | timestamp | true |
+| genomics_gold | article_lead_component | 21 | _knowledge_run_id | string | true |
 | genomics_gold | benchmark_variant | 1 | wild_type_aa | string | true |
 | genomics_gold | benchmark_variant | 2 | mutant_aa | string | true |
 | genomics_gold | benchmark_variant | 3 | benchmark_set | string | true |
@@ -2177,6 +2211,19 @@ Compared with v011.
 | genomics_gold | embedding_split | 11 | ecosystem | string | true |
 | genomics_gold | embedding_split | 12 | _gold_loaded_at | timestamp | true |
 | genomics_gold | embedding_split | 13 | _gold_run_id | string | true |
+| genomics_gold | entity_article_link | 1 | entity_type | string | true |
+| genomics_gold | entity_article_link | 2 | entity_key | string | true |
+| genomics_gold | entity_article_link | 3 | match_method | string | true |
+| genomics_gold | entity_article_link | 4 | matched_name | string | true |
+| genomics_gold | entity_article_link | 5 | article_id | int | true |
+| genomics_gold | entity_article_link | 6 | article_title | string | true |
+| genomics_gold | entity_article_link | 7 | lead_text | string | true |
+| genomics_gold | entity_article_link | 8 | lead_word_count | int | true |
+| genomics_gold | entity_article_link | 9 | type_check_passed | boolean | true |
+| genomics_gold | entity_article_link | 10 | source_system | string | true |
+| genomics_gold | entity_article_link | 11 | ecosystem | string | true |
+| genomics_gold | entity_article_link | 12 | _gold_loaded_at | timestamp | true |
+| genomics_gold | entity_article_link | 13 | _gold_run_id | string | true |
 | genomics_gold | entity_identity_record | 1 | record_kind | string | true |
 | genomics_gold | entity_identity_record | 2 | record_key | string | true |
 | genomics_gold | entity_identity_record | 3 | entity_type | string | true |
@@ -3797,10 +3844,11 @@ Compared with v011.
 | shared_conformed | dim_date | 6 | month_name | string | true |
 | shared_conformed | dim_date | 7 | day_of_month | smallint | true |
 | shared_conformed | dim_date | 8 | day_of_year | smallint | true |
-| shared_conformed | dim_date | 9 | iso_week | smallint | true |
-| shared_conformed | dim_date | 10 | day_of_week | smallint | true |
-| shared_conformed | dim_date | 11 | day_name | string | true |
-| shared_conformed | dim_date | 12 | is_weekend | boolean | true |
+| shared_conformed | dim_date | 9 | iso_year | smallint | true |
+| shared_conformed | dim_date | 10 | iso_week | smallint | true |
+| shared_conformed | dim_date | 11 | day_of_week | smallint | true |
+| shared_conformed | dim_date | 12 | day_name | string | true |
+| shared_conformed | dim_date | 13 | is_weekend | boolean | true |
 | shared_conformed | dim_geography | 1 | ags_code | string | true |
 | shared_conformed | dim_geography | 2 | ars_code | string | true |
 | shared_conformed | dim_geography | 3 | level | string | true |
