@@ -608,8 +608,10 @@ def paralogue_labels(pairs):
     return pd.DataFrame(sorted(labels.items()), columns=["gene_key", "group_key"])
 
 
-# one Python worker holds the pairs, not the driver
-groups = edges.groupBy(F.lit(0)).applyInPandas(
+# One Python worker holds the pairs, not the driver. The group needs a named column:
+# `groupBy` reads a literal number as a column position.
+one_group = edges.withColumn("pair_group", F.lit(0))
+groups = one_group.groupBy("pair_group").applyInPandas(
     paralogue_labels, "gene_key string, group_key string"
 )
 sizes = groups.groupBy("group_key").agg(F.count(F.lit(1)).alias("members"))
