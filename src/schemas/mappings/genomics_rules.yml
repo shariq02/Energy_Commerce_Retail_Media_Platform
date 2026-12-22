@@ -6,7 +6,11 @@
 # Read by databricks/_common.py. Precedence entries are
 # "<source>.<dataset>.<column>"; the first wins, later ones only fill nulls.
 
-version: 7
+version: 8
+
+# Reference day of the ages and date distances (`YYYY-MM-DD`); empty = the day of the
+# run. Set it to repeat an earlier run with the same result.
+as_of_date: ""
 
 # entity_id_crosswalk keeps one row per entity, id and source column. When one id is
 # found by several methods, the first method of this list wins; a method that is not in

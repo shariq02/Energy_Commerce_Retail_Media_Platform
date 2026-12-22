@@ -34,12 +34,13 @@ from pyspark.sql import functions as F
 SOURCE = "genomics"
 COMPONENT = "silver/genomics/10_claim_attributes"
 RID = run_id()
+start_log_batch()  # the log rows are appended once, in the last cell or on a failure
 FINDINGS = "genomics"
 RULES = load_genomics_rules()
 ATTRIBUTES = RULES["claim_attributes"]
 MUTATION = RULES["cancer_mutation"]
 VERSION = genomics_rule_version(RULES)
-AS_OF = F.to_date(F.lit(RID.split("-")[1][:8]), "yyyyMMdd")
+AS_OF = F.to_date(F.lit(as_of_text(RULES, RID)), "yyyyMMdd")
 OPEN_TARGETS = "opentargets.target"
 CLINVAR = "clinvar.variant_summary"
 WRITTEN_RULES = set()
@@ -596,23 +597,20 @@ edges = (
     )
     .select("gene_a_key", "gene_b_key")
     .distinct()
-    .collect()
 )
-parent = {}
 
 
-def find(gene):
-    while parent.setdefault(gene, gene) != gene:
-        parent[gene] = parent[parent[gene]]
-        gene = parent[gene]
-    return gene
+def paralogue_labels(pairs):
+    """Every gene of the pairs with the smallest gene key of its group."""
+    labels = connected_labels(
+        zip(pairs["gene_a_key"], pairs["gene_b_key"], strict=True)
+    )
+    return pd.DataFrame(sorted(labels.items()), columns=["gene_key", "group_key"])
 
 
-for first, second in edges:
-    low_root, high_root = sorted((find(first), find(second)))
-    parent[high_root] = low_root
-groups = spark.createDataFrame(
-    [(gene, find(gene)) for gene in parent], "gene_key string, group_key string"
+# one Python worker holds the pairs, not the driver
+groups = edges.groupBy(F.lit(0)).applyInPandas(
+    paralogue_labels, "gene_key string, group_key string"
 )
 sizes = groups.groupBy("group_key").agg(F.count(F.lit(1)).alias("members"))
 group_rows = groups.join(sizes, "group_key").join(gene_keys, "gene_key", "left_semi")
@@ -846,3 +844,4 @@ write_inspect_export(
 
 # DBTITLE 1,Check and export -- rejected values of the lenient reads
 export_rejected_values(FINDINGS, COMPONENT, read_genomics_bronze)
+stop_log_batch()

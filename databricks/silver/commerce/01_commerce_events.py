@@ -18,7 +18,11 @@
 # MAGIC three columns. The GA4 event parameters and transaction fields are columns.
 # MAGIC The sessions, users and products (`commerce_session`, `commerce_user`,
 # MAGIC `commerce_product`) carry their counts, sums and first and last event. The
-# MAGIC German retail trade volume index is `retail_trade_index` (one row per month).
+# MAGIC German retail trade volume index is `retail_trade_index` (one row per month). The
+# MAGIC e-mail experiment is `email_experiment_customer` (one row per customer), the
+# MAGIC product experiments are `product_experiment_result` (one row per test, variant,
+# MAGIC metric and time), the regional statistics are `region_statistic` (one row per
+# MAGIC region, unit and year).
 
 # COMMAND ----------
 
@@ -37,6 +41,7 @@ from pyspark.sql.window import Window
 COMPONENT = "silver/commerce/01_commerce_events"
 FINDINGS = "commerce"
 RID = run_id()
+start_log_batch()  # the log rows are appended once, in the last cell or on a failure
 
 REES46 = "rees46"
 REES46_BT = "rees46_events"
@@ -58,7 +63,7 @@ PARAMS = {
     "page_location": ("page_location", "string_value"),
     "page_title": ("page_title", "string_value"),
     "search_term": ("search_term", "string_value"),
-    "unique_search_term": ("unique_search_term", "string_value"),
+    "unique_search_term": ("unique_search_term", "int_value"),
 }
 
 # COMMAND ----------
@@ -78,7 +83,10 @@ _typed = (
 _kept, _q = resolve_conflicts(
     _typed, REES46_KEY, REES46_CONTENT, bronze_table=REES46_BT
 )
-write_quarantine(_q.withColumn("source_system", F.lit(REES46)), RID)
+write_quarantine(_q.withColumn("source_system", F.lit(REES46)), RID, REES46_BT)
+# The kept rows are read three times below: store them once.
+_kept = store_temporary(_kept, f"{REES46_BT}_deduplicated")
+_q = spark.table(QUARANTINE_TABLE).filter(quarantine_filter(REES46_BT))
 rees46_reconciliation = reconciliation_stats(rees46_bronze, _kept, _q)
 
 # COMMAND ----------
@@ -96,6 +104,7 @@ rees46_events = (
         F.from_utc_timestamp("event_timestamp_utc", PROJECT_TZ),
     )
     .withColumn("local_date", F.to_date("event_timestamp_project"))
+    .withColumn("utc_date", F.to_date("event_timestamp_utc"))
     .withColumn("currency_unknown", F.lit(True))
     .withColumn("category_l1", F.get(_path, 0))
     .withColumn("category_l2", F.get(_path, 1))
@@ -131,7 +140,7 @@ _kept_ga4, _q_ga4 = resolve_conflicts(
     bronze_table=GA4_BT,
 )
 _ecommerce_fields = {f.name for f in ga4_bronze.schema["ecommerce"].dataType.fields}
-write_quarantine(_q_ga4.withColumn("source_system", F.lit(GA4)), RID)
+write_quarantine(_q_ga4.withColumn("source_system", F.lit(GA4)), RID, GA4_BT)
 ga4_reconciliation = reconciliation_stats(ga4_bronze, _kept_ga4, _q_ga4)
 
 # COMMAND ----------
@@ -150,6 +159,7 @@ base = (
         F.from_utc_timestamp("event_timestamp_utc", PROJECT_TZ),
     )
     .withColumn("local_date", F.to_date("event_timestamp_project"))
+    .withColumn("utc_date", F.to_date("event_timestamp_utc"))
 )
 _int_params = F.map_from_entries(
     F.transform("event_params", lambda x: F.struct(x["key"], x["value"]["int_value"]))
@@ -272,6 +282,12 @@ def name_counts(name_col):
     ]
 
 
+def earliest(column, *order):
+    """The first value of a column that is not empty, in a fixed order."""
+    keys = F.struct(*(order or ("event_timestamp_utc", "event_key")))
+    return F.min_by(column, F.when(F.col(column).isNotNull(), keys)).alias(column)
+
+
 def with_row_provenance(df, key):
     """Provenance that keeps the per-row source_system of the events."""
     df = df.withColumnRenamed("source_system", "_origin")
@@ -307,10 +323,9 @@ SHARED_SUMS = [
     F.max(F.coalesce(F.col("currency_unknown"), F.lit(False))).alias(
         "currency_unknown"
     ),
-    F.first("geo_country", ignorenulls=True).alias("geo_country"),
-    *[F.first(c, ignorenulls=True).alias(c) for c in GA4_CONTEXT],
-    F.first("measurement_basis", ignorenulls=True).alias("measurement_basis"),
-    F.first("source_dataset", ignorenulls=True).alias("source_dataset"),
+    *[earliest(c) for c in dict.fromkeys(("geo_country", *GA4_CONTEXT))],
+    F.min("measurement_basis").alias("measurement_basis"),
+    F.min("source_dataset").alias("source_dataset"),
 ]
 sessions = (
     events.groupBy("source_system", "source_user_id", "source_session_id")
@@ -330,6 +345,7 @@ sessions = (
         *SHARED_SUMS,
     )
     .withColumn("local_date", F.to_date("_first_project"))
+    .withColumn("utc_date", F.to_date("first_event_utc"))
     .withColumn(
         "duration_seconds",
         F.col("last_event_utc").cast("double")
@@ -358,7 +374,7 @@ sessions = conform(
 # COMMAND ----------
 
 # DBTITLE 1,Write, inspect and export -- commerce_session
-write_inspect_export(
+written_sessions = write_inspect_export(
     sessions,
     "commerce_session",
     source=REES46,
@@ -375,7 +391,7 @@ write_inspect_export(
 # DBTITLE 1,Transform -- commerce_user and commerce_product (REES46 events, GA4 items)
 # The mean gap between the starts of the sessions of a user is (last start - first
 # start) / (sessions - 1); the data end is the last event of the source.
-session_starts = sessions.groupBy("user_key").agg(
+session_starts = written_sessions.groupBy("user_key").agg(
     F.min("first_event_utc").alias("_first_start"),
     F.max("first_event_utc").alias("_last_start"),
 )
@@ -441,7 +457,7 @@ rees46_products = (
     .groupBy("source_system", F.col("product_id").alias("source_product_id"))
     .agg(
         *[
-            F.first(c, ignorenulls=True).alias(c)
+            earliest(c)
             for c in (
                 "category_id",
                 "category_code",
@@ -459,18 +475,19 @@ rees46_products = (
         *PRICE_STATS,
         F.sum("_revenue").alias("revenue"),
         F.lit(True).alias("currency_unknown"),
-        F.first("measurement_basis", ignorenulls=True).alias("measurement_basis"),
-        F.first("source_dataset", ignorenulls=True).alias("source_dataset"),
+        F.min("measurement_basis").alias("measurement_basis"),
+        F.min("source_dataset").alias("source_dataset"),
     )
 )
+ITEM_ORDER = ("event_timestamp_utc", "event_key", "item_ordinal")
 ga4_products = (
     written_items.filter(
         (F.col("item_context") == "product") & F.col("item_id").isNotNull()
     )
     .groupBy("source_system", F.col("item_id").alias("source_product_id"))
     .agg(
-        F.first("item_name", ignorenulls=True).alias("item_name"),
-        F.first("item_category", ignorenulls=True).alias("item_category"),
+        earliest("item_name", *ITEM_ORDER),
+        earliest("item_category", *ITEM_ORDER),
         F.min("event_timestamp_utc").alias("first_event_utc"),
         F.max("event_timestamp_utc").alias("last_event_utc"),
         F.count(F.lit(1)).alias("event_count"),
@@ -479,7 +496,7 @@ ga4_products = (
         *PRICE_STATS,
         F.sum("quantity").alias("total_quantity"),
         F.sum("item_revenue").alias("revenue"),
-        F.first("source_dataset", ignorenulls=True).alias("source_dataset"),
+        F.min("source_dataset").alias("source_dataset"),
     )
     .withColumn("measurement_basis", F.lit("web_analytics_event_item"))
 )
@@ -588,5 +605,256 @@ write_inspect_export(
 
 # COMMAND ----------
 
+# DBTITLE 1,Transform -- email_experiment_customer (one row per customer of the e-mail test)
+EMAIL = "hillstrom"
+EMAIL_BT = "hillstrom_email_campaign"
+AREA_TYPES = {"Surburban": "suburban", "Rural": "rural", "Urban": "urban"}
+TREATMENTS = {
+    "Mens E-Mail": "mens_email",
+    "Womens E-Mail": "womens_email",
+    "No E-Mail": "no_email",
+}
+email_bronze = read_bronze(EMAIL_BT)
+
+
+def is_one(column):
+    return F.col(column).cast("int") == 1
+
+
+# The source has no customer id: equal rows are different customers, so they stay.
+customers = within_group_ordinal(
+    email_bronze, email_bronze.columns, email_bronze.columns
+)
+customers = customers.select(
+    sha_key(F.lit(EMAIL), *email_bronze.columns, "_source_id_ordinal").alias(
+        "customer_key"
+    ),
+    F.col("_source_id_ordinal").alias("customer_ordinal"),
+    F.col("recency").alias("months_since_last_purchase"),
+    F.col("history_segment").alias("past_year_spend_segment"),
+    F.col("history").alias("past_year_spend_usd"),
+    is_one("mens").alias("bought_mens_merchandise"),
+    is_one("womens").alias("bought_womens_merchandise"),
+    F.col("zip_code").alias("area_type_native"),
+    lit_map(AREA_TYPES)[F.col("zip_code")].alias("area_type"),
+    is_one("newbie").alias("is_new_customer"),
+    F.lower("channel").alias("purchase_channel"),
+    F.col("segment").alias("email_segment"),
+    lit_map(TREATMENTS)[F.col("segment")].alias("treatment_group"),
+    is_one("visit").alias("visited_after_email"),
+    is_one("conversion").alias("purchased_after_email"),
+    F.col("spend").alias("spend_after_email_usd"),
+).withColumn("source_record_id", F.col("customer_key"))
+customers = conform(
+    add_semantic_provenance(customers, EMAIL, EMAIL_BT, RID),
+    EMAIL_EXPERIMENT_CUSTOMER_COLUMNS,
+)
+
+# COMMAND ----------
+
+# DBTITLE 1,Write, inspect and export -- email_experiment_customer
+written_customers = write_inspect_export(
+    customers,
+    "email_experiment_customer",
+    source=EMAIL,
+    component=COMPONENT,
+    rid=RID,
+    findings=FINDINGS,
+    key_cols=["customer_key"],
+    writer=write_semantic,
+    strict=True,
+    expected_rows=email_bronze.count(),
+)
+
+# COMMAND ----------
+
+# DBTITLE 1,Transform -- product_experiment_result (one row per test, variant, metric, time)
+EXPERIMENT = "asos_experiments"
+EXPERIMENT_BT = "asos_experiments_experiment_results"
+# two-sided 95 percent interval of the normal distribution
+NORMAL_QUANTILE_95 = 1.959964
+EXPERIMENT_KEY = ["experiment_id", "variant_id", "metric_id", "time_since_start_days"]
+experiment_bronze = read_bronze(EXPERIMENT_BT)
+experiments = experiment_bronze.select(
+    "experiment_id",
+    "variant_id",
+    "metric_id",
+    F.col("time_since_start").cast("double").alias("time_since_start_days"),
+    F.col("count_c").alias("control_count"),
+    F.col("count_t").alias("treatment_count"),
+    F.col("mean_c").alias("control_mean"),
+    F.col("mean_t").alias("treatment_mean"),
+    F.col("variance_c").alias("control_variance"),
+    F.col("variance_t").alias("treatment_variance"),
+).withColumn("source_record_id", sha_key(F.lit(EXPERIMENT), *EXPERIMENT_KEY))
+(
+    control_count,
+    treatment_count,
+    control_mean,
+    treatment_mean,
+    control_variance,
+    treatment_variance,
+) = (
+    F.col(f"{group}_{value}").cast("double")
+    for value in ("count", "mean", "variance")
+    for group in ("control", "treatment")
+)
+mean_difference = treatment_mean - control_mean
+# the standard error of two groups with unequal variances (Welch)
+standard_error = F.sqrt(
+    control_variance / F.nullif(control_count, F.lit(0.0))
+    + treatment_variance / F.nullif(treatment_count, F.lit(0.0))
+)
+# the difference in units of the mean standard deviation of the two groups
+common_deviation = F.sqrt((control_variance + treatment_variance) / 2)
+experiments = experiments.withColumns(
+    {
+        "mean_difference": mean_difference,
+        "relative_mean_difference": (
+            mean_difference / F.nullif(F.abs(control_mean), F.lit(0.0))
+        ),
+        "standardized_effect_size": (
+            mean_difference / F.nullif(common_deviation, F.lit(0.0))
+        ),
+        "difference_standard_error": standard_error,
+        "difference_confidence_lower": (
+            mean_difference - NORMAL_QUANTILE_95 * standard_error
+        ),
+        "difference_confidence_upper": (
+            mean_difference + NORMAL_QUANTILE_95 * standard_error
+        ),
+    }
+)
+experiments = conform(
+    add_semantic_provenance(experiments, EXPERIMENT, EXPERIMENT_BT, RID),
+    PRODUCT_EXPERIMENT_RESULT_COLUMNS,
+)
+
+# COMMAND ----------
+
+# DBTITLE 1,Write, inspect and export -- product_experiment_result
+write_inspect_export(
+    experiments,
+    "product_experiment_result",
+    source=EXPERIMENT,
+    component=COMPONENT,
+    rid=RID,
+    findings=FINDINGS,
+    key_cols=EXPERIMENT_KEY,
+    writer=write_semantic,
+    strict=True,
+    expected_rows=experiment_bronze.count(),
+)
+
+# COMMAND ----------
+
+# DBTITLE 1,Transform -- region_statistic (regional gross domestic product and population)
+REGION_TABLES = {
+    "gross_domestic_product": "eurostat_regional_gdp",
+    "population": "eurostat_regional_population",
+}
+REGION_KEY = ["indicator", "region_code", "unit_code", "year"]
+region_bronze = {name: read_bronze(bt) for name, bt in REGION_TABLES.items()}
+regions = None
+for indicator, bt in REGION_TABLES.items():
+    value_text = F.trim("OBS_VALUE")
+    # `:` = no value
+    value = F.when(value_text != ":", value_text).cast("double")
+    part = region_bronze[indicator].select(
+        F.lit(indicator).alias("indicator"),
+        F.col("geo").alias("region_code"),
+        F.when(F.length("geo") == 5, F.lit("nuts3")).alias("region_level"),
+        F.substring("geo", 1, 2).alias("country_code"),
+        F.col("TIME_PERIOD").alias("year"),
+        F.col("unit").alias("unit_code"),
+        value.alias("value"),
+        F.col("OBS_FLAG").alias("observation_flag"),
+        F.coalesce(F.col("OBS_FLAG").contains("p"), F.lit(False)).alias(
+            "is_provisional"
+        ),
+        F.col("LAST_UPDATE").alias("source_updated_native"),
+        F.lit(bt).alias("source_dataset"),
+    )
+    regions = part if regions is None else regions.unionByName(part)
+regions = conform(
+    add_semantic_provenance(
+        regions.withColumn("source_record_id", sha_key(F.lit(RETAIL), *REGION_KEY)),
+        RETAIL,
+        None,
+        RID,
+    ),
+    REGION_STATISTIC_COLUMNS,
+)
+
+# COMMAND ----------
+
+# DBTITLE 1,Write, inspect and export -- region_statistic
+write_inspect_export(
+    regions,
+    "region_statistic",
+    source=RETAIL,
+    component=COMPONENT,
+    rid=RID,
+    findings=FINDINGS,
+    key_cols=REGION_KEY,
+    writer=write_semantic,
+    strict=True,
+    expected_rows=sum(df.count() for df in region_bronze.values()),
+    extra_checks={
+        "regions_without_a_level": lambda t: t.filter(
+            F.col("region_level").isNull()
+        ).count(),
+        "rows_without_a_value": lambda t: t.filter(F.col("value").isNull()).count(),
+    },
+)
+
+# COMMAND ----------
+
+# DBTITLE 1,Check -- event keys, item parents, session and user totals, decoded texts
+_events = written_events.agg(
+    F.count(F.lit(1)).alias("rows"),
+    F.countDistinct("event_key").alias("event_keys"),
+    F.count(F.when(F.col("event_timestamp_utc").isNull(), 1)).alias("no_time"),
+).first()
+report(
+    "commerce_event event_key unique",
+    _events["rows"] == _events["event_keys"],
+    f"{_events['rows']} rows, {_events['event_keys']} keys",
+)
+report(
+    "every event has a time", _events["no_time"] == 0, f"without {_events['no_time']}"
+)
+_no_parent = written_items.join(written_events, "event_key", "left_anti").count()
+report("every GA4 item has its event", _no_parent == 0, f"without {_no_parent}")
+for name, frame in (
+    ("commerce_session", written_sessions),
+    ("commerce_user", read_silver("commerce_user")),
+):
+    _total = frame.agg(F.sum("event_count")).first()[0]
+    report(
+        f"{name} event counts add up to the events",
+        _total == _events["rows"],
+        f"{_total} of {_events['rows']}",
+    )
+_undecoded = written_customers.filter(
+    F.col("treatment_group").isNull() | F.col("area_type").isNull()
+).count()
+report("every e-mail test text is decoded", _undecoded == 0, f"without {_undecoded}")
+write_silver_findings(
+    FINDINGS,
+    f"{COMPONENT.split('/')[-1]}__validation",
+    "commerce validation",
+    checks_blocks(),
+)
+
+# COMMAND ----------
+
 # DBTITLE 1,Check and export -- rejected values of the lenient reads
 export_rejected_values(FINDINGS, COMPONENT)
+
+# COMMAND ----------
+
+# DBTITLE 1,Drop the temporary table and stop the run when a check failed
+drop_temporary_tables()
+stop_log_batch()
+stop_on_failed_checks()

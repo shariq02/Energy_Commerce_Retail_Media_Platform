@@ -591,6 +591,14 @@ def parse_openalex(path: Path, tag: str):
         yield {"works": text_frame(records)}, len(records)
 
 
+def parse_openalex_topics(path: Path, tag: str):
+    """One row per topic (id and name) from the JSON lines file of `fetch_openalex`."""
+    with path.open(encoding="utf-8") as handle:
+        topics = [json.loads(line) for line in handle]
+    rows = [{"id": t.get("id"), "display_name": t.get("display_name")} for t in topics]
+    yield {"topics": text_frame(rows)}, len(rows)
+
+
 def parse_db_stations(path: Path, tag: str):
     """One row per EVA number of a station of the StaDa answer: the scalar fields of
     the station (nested ones flattened or kept as JSON text) with the EVA number, its
@@ -1068,6 +1076,7 @@ PLAIN_PARSERS = {
     "era5_daily": parse_era5_daily,
     "era5_city_daily": parse_era5_city_daily,
     "openalex": parse_openalex,
+    "openalex_topics": parse_openalex_topics,
     "db_stations": parse_db_stations,
     "acmg": parse_acmg,
     "tcga_site_codes": parse_tcga_site_codes,
@@ -1358,10 +1367,10 @@ def fetch_stada(url: str, dest: Path, timeout: float) -> dict:
 
 
 def fetch_openalex(url: str, dest: Path, timeout: float) -> dict:
-    """Every work of the filter in `url` as one JSON lines file, by cursor paging
-    (100 works a call). The free key `OPENALEX_API_KEY` of `.env` goes in a header,
+    """Every record (work or topic) of `url` as one JSON lines file, by cursor paging
+    (100 records a call). The free key `OPENALEX_API_KEY` of `.env` goes in a header,
     so no log line shows it. The pages go to `<file>.partial`; the file is renamed
-    only when the number of works equals the count of the answer."""
+    only when the number of records equals the count of the answer."""
     if dest.exists():
         logger.info(f"{dest.name}: already in data/raw, not fetched again")
         return {"bytes": dest.stat().st_size, "last_modified": ""}
@@ -1396,11 +1405,11 @@ def fetch_openalex(url: str, dest: Path, timeout: float) -> dict:
             response.raise_for_status()
             resumed = False
             payload = response.json()
-            works = payload["results"]
+            records = payload["results"]
             total = payload["meta"]["count"]
-            out.writelines(json.dumps(w, ensure_ascii=False) + "\n" for w in works)
-            got += len(works)
-            cursor = payload["meta"].get("next_cursor") if works else None
+            out.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in records)
+            got += len(records)
+            cursor = payload["meta"].get("next_cursor") if records else None
             if cursor:
                 out.flush()
                 position = {
@@ -1411,12 +1420,14 @@ def fetch_openalex(url: str, dest: Path, timeout: float) -> dict:
                     "size": partial.stat().st_size,
                 }
                 write_json(saved_at, position)
-            logger.info(f"{dest.name}: {got:,} of {total:,} works")
+            logger.info(f"{dest.name}: {got:,} of {total:,} records")
     if resumed:
         return fetch_openalex(url, dest, timeout)
     saved_at.unlink(missing_ok=True)
     if got != total:
-        raise RuntimeError(f"OpenAlex gave {got} of {total} works (kept as {partial})")
+        raise RuntimeError(
+            f"OpenAlex gave {got} of {total} records (kept as {partial})"
+        )
     partial.replace(dest)
     return {"bytes": dest.stat().st_size, "last_modified": ""}
 

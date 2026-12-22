@@ -35,6 +35,7 @@ from pyspark.sql import functions as F
 COMPONENT = "silver/energy/06_energy_validation"
 FINDINGS = "energy"
 RID = run_id()
+start_log_batch()  # the log rows are appended once, in the last cell or on a failure
 # Table -> its carrier value columns (the rows of energy_carrier_map).
 CARRIER_SOURCES = {
     "generation_unit": (
@@ -427,7 +428,7 @@ def ids_of(name):
     return _ids.filter(F.col("entity_type") == name).select("id")
 
 
-_flag_mismatch = (
+_resolved = (
     links.join(
         _ids.select(
             F.col("entity_type").alias("parent_type"),
@@ -446,31 +447,33 @@ _flag_mismatch = (
         ["linked_type", "linked_id"],
         "left",
     )
-    .filter(
-        (F.col("parent_resolved") != F.coalesce("_parent_found", F.lit(False)))
-        | (F.col("linked_resolved") != F.coalesce("_linked_found", F.lit(False)))
+    .fillna(False, ["_parent_found", "_linked_found"])
+    .withColumn(
+        "_mismatch",
+        (F.col("parent_resolved") != F.col("_parent_found"))
+        | (F.col("linked_resolved") != F.col("_linked_found")),
     )
-    .count()
+    .groupBy("relationship_type")
+    .agg(
+        F.count("*").alias("links"),
+        F.avg(F.col("_parent_found").cast("int")).alias("parent_found"),
+        F.avg(F.col("_linked_found").cast("int")).alias("linked_found"),
+        F.sum(F.col("_mismatch").cast("int")).alias("mismatches"),
+    )
+    .collect()
 )
+_flag_mismatch = sum(r["mismatches"] for r in _resolved)
 report(
     "register_link resolved flags match the structures",
     _flag_mismatch == 0,
     f"mismatches {_flag_mismatch}",
 )
-_rows = []
-for rel, parent_type, linked_type in (
-    links.select("relationship_type", "parent_type", "linked_type").distinct().collect()
-):
-    _l = links.filter(F.col("relationship_type") == rel)
-    _n = _l.count()
-    _parent = _l.join(ids_of(parent_type), _l.parent_id == F.col("id"), "left_semi")
-    _linked = _l.join(ids_of(linked_type), _l.linked_id == F.col("id"), "left_semi")
-    _rows.append((rel, _n, _parent.count() / max(_n, 1), _linked.count() / max(_n, 1)))
 keep(
     "register_link: share of parent and linked ids found in their structures",
     spark.createDataFrame(
-        _rows,
-        "relationship_type string, links long, parent_found double, linked_found double",
+        [tuple(r) for r in _resolved],
+        "relationship_type string, links long, parent_found double, "
+        "linked_found double, mismatches long",
     ),
 )
 _with_id = plants.filter(F.col("mastr_unit_id").isNotNull())
@@ -533,6 +536,7 @@ report(
 # distance (haversine, Earth radius 6371.0088 km). A unit without coordinates uses the
 # VG250 point of its municipality (`source_municipality_key` is the 8-digit AGS).
 EARTH_RADIUS_KM = 6371.0088
+FAR_STATION_KM = 100.0
 LINK_UNIT = "unit_coordinates"
 LINK_MUNICIPALITY = "municipality_point"
 stations = (
@@ -547,6 +551,12 @@ stations = (
         F.col("latitude").cast("double").alias("station_latitude"),
         F.col("longitude").cast("double").alias("station_longitude"),
     )
+)
+stations_with_values = (
+    weather.filter(F.col("source_system") == "dwd")
+    .select(F.col("location_key").alias("weather_station_key"))
+    .distinct()
+    .withColumn("_has_values", F.lit(True))
 )
 units = spark.table(semantic_table("generation_unit"))
 has_coordinates = F.col("latitude").isNotNull() & F.col("longitude").isNotNull()
@@ -608,6 +618,10 @@ nearest = (
         "link_basis",
         sha_key("unit_type", "unit_id").alias("_srid"),
     )
+    .join(F.broadcast(stations_with_values), "weather_station_key", "left")
+    .withColumn("station_is_far", F.col("distance_km") > FAR_STATION_KM)
+    .withColumn("station_without_observations", F.col("_has_values").isNull())
+    .drop("_has_values")
 )
 nearest = add_semantic_provenance(
     nearest,
@@ -658,3 +672,9 @@ write_silver_findings(
     "energy validation",
     checks_blocks(),
 )
+
+# COMMAND ----------
+
+# DBTITLE 1,Stop the run when a check failed
+stop_log_batch()
+stop_on_failed_checks()

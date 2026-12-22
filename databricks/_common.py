@@ -23,6 +23,7 @@
 # COMMAND ----------
 
 # DBTITLE 1,Imports
+import concurrent.futures as _futures
 import contextlib as _contextlib
 import datetime as _dt
 import os
@@ -531,61 +532,77 @@ def _example(value, count) -> str:
     return f"`{str(value)[:40].replace('|', '/')}` ({count})"
 
 
-def rejected_values_blocks(reader=None, examples: int = 5) -> list:
+def _rejected_values(source, reads: dict, open_table, examples: int) -> tuple:
+    """(findings lines, messages) of the registered reads of one source."""
+    lines, messages = [], []
+    try:
+        frame = open_table(source) if isinstance(source, str) else source
+        columns = frame.columns  # resolves the table now
+    except Exception as exc:  # a table that cannot be read is a failed check
+        reason = (str(exc).splitlines() or [""])[0][:80].replace("|", "/")
+        messages.append(f"FAIL  rejected values  {source}: {reason}")
+        return [f"| {label} | | {reason} | FAIL |" for label in reads], messages
+    checks = {}
+    for label, (text, parsed, column) in reads.items():
+        if column is not None and column not in columns:
+            messages.append(f"SKIP  rejected values  {label}: column not in {source}")
+            lines.append(f"| {label} | | column not in `{source}` | SKIP |")
+            continue
+        present = F.trim(text.cast("string"))
+        cond = present.isNotNull() & (present != "") & parsed.isNull()
+        checks[label] = (present, cond)
+    if not checks:
+        return lines, messages
+    counts = frame.agg(*[F.sum(c.cast("int")) for _, c in checks.values()]).first()
+    for position, (label, (present, cond)) in enumerate(checks.items()):
+        rejected = counts[position] or 0
+        shown = ""
+        if rejected:
+            top = (
+                frame.filter(cond)
+                .groupBy(present.alias("value"))
+                .count()
+                .orderBy(F.desc("count"))
+                .limit(examples)
+                .collect()
+            )
+            shown = ", ".join(_example(r["value"], r["count"]) for r in top)
+            messages.append(f"FAIL  rejected values  {label}: {rejected} rows  {shown}")
+        status = "FAIL" if rejected else "PASS"
+        lines.append(f"| {label} | {rejected} | {shown} | {status} |")
+    return lines, messages
+
+
+def rejected_values_blocks(reader=None, examples: int = 5, parallel: int = 4) -> list:
     """Findings block of every registered read: rejected rows and up to `examples`
-    rejected texts; FAIL when a read rejects a row. `reader` opens a table name."""
+    rejected texts; FAIL when a read rejects a row. `reader` opens a table name;
+    `parallel` sources are checked at the same time, the order of the lines stays."""
     open_table = reader or read_bronze
     groups: dict = {}
     for label, source, text, parsed, column in LENIENT_READS:
         key = source if isinstance(source, str) else id(source)
         groups.setdefault(key, (source, {}))[1][label] = (text, parsed, column)
     lines = ["| read | rejected rows | examples | status |", "|---|---|---|---|"]
-    for source, reads in groups.values():
-        try:
-            frame = open_table(source) if isinstance(source, str) else source
-            columns = frame.columns  # resolves the table now
-        except Exception as exc:  # a table that cannot be read is a failed check
-            reason = (str(exc).splitlines() or [""])[0][:80].replace("|", "/")
-            print(f"FAIL  rejected values  {source}: {reason}")
-            lines += [f"| {label} | | {reason} | FAIL |" for label in reads]
-            continue
-        checks = {}
-        for label, (text, parsed, column) in reads.items():
-            if column is not None and column not in columns:
-                print(f"SKIP  rejected values  {label}: column not in {source}")
-                lines.append(f"| {label} | | column not in `{source}` | SKIP |")
-                continue
-            present = F.trim(text.cast("string"))
-            cond = present.isNotNull() & (present != "") & parsed.isNull()
-            checks[label] = (present, cond)
-        if not checks:
-            continue
-        counts = frame.agg(*[F.sum(c.cast("int")) for _, c in checks.values()]).first()
-        for position, (label, (present, cond)) in enumerate(checks.items()):
-            rejected = counts[position] or 0
-            shown = ""
-            if rejected:
-                top = (
-                    frame.filter(cond)
-                    .groupBy(present.alias("value"))
-                    .count()
-                    .orderBy(F.desc("count"))
-                    .limit(examples)
-                    .collect()
-                )
-                shown = ", ".join(_example(r["value"], r["count"]) for r in top)
-                print(f"FAIL  rejected values  {label}: {rejected} rows  {shown}")
-            status = "FAIL" if rejected else "PASS"
-            lines.append(f"| {label} | {rejected} | {shown} | {status} |")
+    with _futures.ThreadPoolExecutor(max_workers=parallel) as pool:
+        results = pool.map(
+            lambda group: _rejected_values(*group, open_table, examples),
+            groups.values(),
+        )
+        for found, messages in results:
+            lines += found
+            for message in messages:
+                print(message)
     if len(lines) == 2:
         lines.append("| (no lenient read) | | | PASS |")
     return [("rejected values", "\n".join(lines))]
 
 
-def export_rejected_values(findings: str, component: str, reader=None) -> None:
+def export_rejected_values(
+    findings: str, component: str, reader=None, parallel: int = 4
+) -> None:
     """Write the rejected-values check of a notebook to its findings file."""
     name = component.split("/")[-1]
-    blocks = rejected_values_blocks(reader)
+    blocks = rejected_values_blocks(reader, parallel=parallel)
     write_silver_findings(
         findings, f"{name}__rejected_values", f"{name} -- rejected values", blocks
     )
@@ -793,6 +810,9 @@ def ags_from_gemeindeschluessel(colname: str):
 # DBTITLE 1,Silver -- Conflict resolution (byte-identical / revision / contradiction)
 
 
+QUARANTINE_VALUE_LENGTH = 1000
+
+
 def resolve_conflicts(
     df: DataFrame,
     key_cols: list[str],
@@ -851,7 +871,8 @@ def resolve_conflicts(
     multi = d.filter(F.col("_grp_n") > 1)
 
     if qn_col is not None:
-        valid = F.trim(F.col(qn_col)).isin(list(valid_qn))
+        # an empty quality level is not a valid one (a null test would drop the row)
+        valid = F.coalesce(F.trim(F.col(qn_col)).isin(list(valid_qn)), F.lit(False))
         multi = multi.withColumn("_qn_valid", valid)
         multi = multi.withColumn(
             "_valid_n", F.sum(F.col("_qn_valid").cast("int")).over(grp)
@@ -870,7 +891,7 @@ def resolve_conflicts(
             contradiction.drop("_qn_valid", "_valid_n")
         )
         reasons = F.when(
-            F.trim(F.col(qn_col)).isin(list(valid_qn)),
+            valid,
             F.lit("unresolved_key_conflict"),
         ).otherwise(F.lit("invalid_qn_flag"))
     else:
@@ -878,6 +899,9 @@ def resolve_conflicts(
         quarantined = multi
         reasons = F.lit(rule_id)
 
+    content = F.concat_ws(
+        "¦", *[F.coalesce(F.col(c).cast("string"), F.lit("")) for c in content_cols]
+    )
     q = quarantined.drop("_grp_n").select(
         F.lit("").alias("source_system"),
         F.lit(bronze_table).alias("bronze_table"),
@@ -887,7 +911,7 @@ def resolve_conflicts(
         reasons.alias("rule_id"),
         reasons.alias("reason"),
         F.lit(",".join(content_cols)).alias("field_name"),
-        F.col("_ch").alias("offending_value"),
+        F.substring(content, 1, QUARANTINE_VALUE_LENGTH).alias("offending_value"),
     )
     return kept, q
 
@@ -981,15 +1005,30 @@ def _q_rows(
     )
 
 
-def write_quarantine(q: DataFrame, rid: str) -> None:
+# The two rules of `resolve_conflicts`.
+CONFLICT_RULES = ("unresolved_key_conflict", "invalid_qn_flag")
+
+
+def quarantine_filter(bronze_table: str, rules=CONFLICT_RULES) -> str:
+    """The quarantine rows of one table and its rules, as a SQL condition."""
+    names = ", ".join(f"'{rule}'" for rule in rules)
+    return f"bronze_table = '{bronze_table}' AND rule_id IN ({names})"
+
+
+def write_quarantine(
+    q: DataFrame, rid: str, bronze_table: str, rules=CONFLICT_RULES
+) -> None:
+    """Replace the quarantine rows of `bronze_table` and `rules` in one commit, also
+    with zero rows: a rerun does not add the same rows again. Call it once per run
+    for a table and its rules."""
     if q is None:
         return
     out = q.withColumn("run_id", F.lit(rid)).withColumn(
         "quarantined_at", F.current_timestamp()
     )
-    out.select(*_Q_COLS).write.format("delta").mode("append").saveAsTable(
-        QUARANTINE_TABLE
-    )
+    out.select(*_Q_COLS).write.format("delta").mode("overwrite").option(
+        "replaceWhere", quarantine_filter(bronze_table, rules)
+    ).saveAsTable(QUARANTINE_TABLE)
 
 
 # COMMAND ----------
@@ -1054,8 +1093,9 @@ def flush_logs() -> None:
             rows.clear()
 
 
-# A later layer (ML) writes every audit row at once. Inside `batched_logs()` the rows
-# wait in the buffers above and one `flush_logs` appends them when the block ends.
+# Each append of log rows is a commit. Inside `batched_logs()`, or between
+# `start_log_batch()` and `stop_log_batch()`, the rows wait in the buffers above and
+# one `flush_logs` appends them at the end.
 _LOG_BATCH = {"open": False}
 
 
@@ -1097,6 +1137,36 @@ def batched_logs():
         yield
     finally:
         stop_log_batch()
+
+
+def save_table(writer, table: str) -> None:
+    """Save a prepared Delta write; a failed write stores the held log rows first."""
+    try:
+        writer.saveAsTable(table)
+    except Exception:
+        flush_log_batch()
+        raise
+
+
+_TEMPORARY_TABLES = []
+
+
+def store_temporary(df: DataFrame, name: str) -> DataFrame:
+    """Write a frame that several steps read to a temporary table and return the
+    table: serverless has no cache. `drop_temporary_tables` ends the notebook."""
+    table = f"{CATALOG}.{QUALITY_SCHEMA}.temporary_{name}"
+    writer = df.write.format("delta").mode("overwrite")
+    save_table(writer.option("overwriteSchema", "true"), table)
+    if table not in _TEMPORARY_TABLES:
+        _TEMPORARY_TABLES.append(table)
+    print(f"TEMPORARY  {table}")
+    return spark.table(table)
+
+
+def drop_temporary_tables() -> None:
+    """Drop every table that `store_temporary` wrote in this session."""
+    while _TEMPORARY_TABLES:
+        spark.sql(f"DROP TABLE IF EXISTS {_TEMPORARY_TABLES.pop()}")
 
 
 def delta_write_result(table: str) -> tuple[int | None, int | None]:
@@ -1160,7 +1230,7 @@ def write_silver(
     the matching rows of an existing table. Detects unclassified columns
     (non-blocking -- see validate_field_classes), prints the Delta rollback
     line, records rows_written from Delta metrics (no pre-write count), writes
-    a watermark row and flushes the log rows. A brand-new table (no
+    a watermark row and stores the log rows (`log_now`). A brand-new table (no
     field_class_registry entry at all) defaults to its ecosystem's schema via
     `source` rather than failing -- see target_schema_for."""
     started = now_utc()
@@ -1172,7 +1242,7 @@ def write_silver(
         writer = writer.option("replaceWhere", replace_where)
     else:
         writer = writer.option("overwriteSchema", "true")
-    writer.saveAsTable(full)
+    save_table(writer, full)
     n, previous = delta_write_result(full)
     print_rollback(full, previous)
     watermark(component, source, n, "COMPLETE", rid, started)
@@ -1187,7 +1257,7 @@ def write_silver(
             error=",".join(unclassified),
             rid=rid,
         )
-    flush_logs()
+    log_now()
     print(f"OK  {full}: {n if n is not None else '?'} rows")
     return n
 
@@ -1395,6 +1465,7 @@ def mastr_standardise(
     coordinate columns. Column names come out aligned with the registry.
     `table` names the Bronze table in the rejected-values check."""
     df = mastr_not_available(df, name_map)
+    undecoded = apply_renames(df.drop(*coded_map), name_map)
     decoded = []
     for raw, category in coded_map.items():
         if raw not in df.columns:
@@ -1440,9 +1511,11 @@ def mastr_standardise(
     )
     df = apply_renames(df, name_map)
     dates = [c for c in df.columns if _is_mastr_date(c)]
+    # The date checks read the frame without the code lookups: a short plan.
     for c in dates:
         parsed = parse_ts(c, GERMAN_TS_FORMATS, "Europe/Berlin")
-        register_lenient(f"{table or source}.{c}", df, F.col(c), parsed)
+        frame = undecoded if c in undecoded.columns else df
+        register_lenient(f"{table or source}.{c}", frame, F.col(c), parsed)
     for c in df.columns:
         if c in dates:
             df = df.withColumn(c, parse_ts(c, GERMAN_TS_FORMATS, "Europe/Berlin"))
@@ -1622,6 +1695,33 @@ def check_blocks(items: list[tuple]) -> list:
 # DBTITLE 1,Silver -- Common inspection
 
 
+def repeated_keys(df: DataFrame, key_cols: list[str]) -> int:
+    """Number of keys with more than one row. The first pass groups a 64-bit hash;
+    the full keys are grouped only when a hash repeats."""
+
+    def repeated(frame, *keys):
+        return frame.groupBy(*keys).count().filter(F.col("count") > 1).count()
+
+    if not repeated(df.select(F.xxhash64(*key_cols).alias("key_hash")), "key_hash"):
+        return 0
+    return repeated(df, *key_cols)
+
+
+def status_value_counts(df: DataFrame, columns: list[str]) -> dict:
+    """{column: [(value, rows)]} of several text columns from one grouped pass."""
+    counts: dict = {column: {} for column in columns}
+    if not columns:
+        return {}
+    for row in df.groupBy(*columns).agg(F.count(F.lit(1)).alias("_rows")).collect():
+        for column in columns:
+            found = counts[column]
+            found[row[column]] = found.get(row[column], 0) + row["_rows"]
+    return {
+        column: sorted(found.items(), key=lambda item: -item[1])
+        for column, found in counts.items()
+    }
+
+
 def inspect_table(
     df_after: DataFrame,
     silver_table: str,
@@ -1634,6 +1734,7 @@ def inspect_table(
     extra_checks: dict | None = None,
     full_name: str | None = None,
     skip_distinct: frozenset | None = None,
+    totals: dict | None = None,
 ) -> list:
     """Run the common post-Silver checks on `df_after` and RETURN the findings
     as `blocks` ready for `write_silver_findings()` -- does not write anything
@@ -1650,6 +1751,7 @@ def inspect_table(
     `full_name` -- the table's full name when it is not a Silver table (Gold).
     `skip_distinct` -- more column names without a distinct count (free text,
     vectors) than `HIGH_CARDINALITY_SKIP`.
+    `totals` -- a dict that takes the row count and the repeated key count.
     """
     ts = now_utc()
     rows: list[tuple] = []
@@ -1689,7 +1791,7 @@ def inspect_table(
     numeric_types = {"double", "float", "int", "bigint", "smallint", "decimal"}
     numeric_cols = [c for c in cols if dtypes.get(c) in numeric_types]
     flag_cols = [c for c in cols if _FLAG_COL_PATTERN.search(c)]
-    bool_flag_cols = [c for c in flag_cols if dtypes.get(c) == "boolean"]
+    bool_flag_cols = [c for c in cols if dtypes.get(c) == "boolean"]
     exprs = [F.count(F.lit(1)).alias("_rows")]
     exprs += [
         F.sum(F.col(c).isNull().cast("int")).alias(f"_null_{i}")
@@ -1713,6 +1815,8 @@ def inspect_table(
     # Volume
     n_after = stats["_rows"]
     add("volume", "row_count", "rows", float(n_after), None, "INFO", "INFO")
+    if totals is not None:
+        totals["rows"] = n_after
     if df_before is not None:
         n_before = df_before.count()
         delta = n_after - n_before
@@ -1734,15 +1838,18 @@ def inspect_table(
     # Completeness
     if n_after:
         for i, c in enumerate(cols):
-            rate = (stats[f"_null_{i}"] or 0) / n_after
+            nulls = stats[f"_null_{i}"] or 0
+            # a column that is empty in all rows is a gap in the source or in the code
+            severity = "WARN" if nulls == n_after else "INFO"
             add(
                 "completeness",
                 f"null_rate:{c}",
                 "null_rate",
-                rate,
+                nulls / n_after,
                 None,
-                "INFO",
-                "INFO",
+                severity,
+                severity,
+                "empty in all rows" if nulls == n_after else "",
             )
 
     # Cardinality (known-high-cardinality columns skipped)
@@ -1759,7 +1866,9 @@ def inspect_table(
 
     # Grain / duplicate-key check
     if key_cols:
-        dup_n = df_after.groupBy(*key_cols).count().filter(F.col("count") > 1).count()
+        dup_n = repeated_keys(df_after, key_cols)
+        if totals is not None:
+            totals["duplicate_keys"] = dup_n
         grain_status = "WARN" if dup_n else "PASS"
         add(
             "grain",
@@ -1793,8 +1902,7 @@ def inspect_table(
             "INFO",
         )
 
-    # DQ / semantic-status flag counts (recognised by name, not forced on tables
-    # that carry none)
+    # Every boolean column with its count of true, and the text status columns
     for i, c in enumerate(bool_flag_cols):
         add(
             "dq",
@@ -1805,11 +1913,10 @@ def inspect_table(
             "INFO",
             "INFO",
         )
-    for c in flag_cols:
-        if dtypes.get(c) == "string":
-            vc = df_after.groupBy(c).count().collect()
-            details = ", ".join(f"{r[c]}={r['count']}" for r in vc)
-            add("dq", f"value_counts:{c}", "count", None, None, "INFO", "INFO", details)
+    status_cols = [c for c in flag_cols if dtypes.get(c) == "string"]
+    for c, counts in status_value_counts(df_after, status_cols).items():
+        details = ", ".join(f"{value}={count}" for value, count in counts)
+        add("dq", f"value_counts:{c}", "count", None, None, "INFO", "INFO", details)
 
     # Source-specific checks the caller already computed -- never invented here
     if extra_checks:
@@ -1839,6 +1946,17 @@ def inspect_table(
 # DBTITLE 1,Silver -- Write, inspect and export one table
 
 
+def strict_faults(totals: dict, expected_rows: int | None = None) -> list[str]:
+    """What is wrong with a written table: repeated keys, or a row count that is not
+    the expected one."""
+    faults = []
+    if totals.get("duplicate_keys"):
+        faults.append(f"{totals['duplicate_keys']} repeated key(s)")
+    if expected_rows is not None and totals.get("rows") != expected_rows:
+        faults.append(f"{totals.get('rows')} rows, expected {expected_rows}")
+    return faults
+
+
 def write_inspect_export(
     df: DataFrame,
     table: str,
@@ -1855,6 +1973,9 @@ def write_inspect_export(
     replace_where: str | None = None,
     link_method_counts: bool = False,
     section: str | None = None,
+    skip_distinct: frozenset | None = None,
+    strict: bool = False,
+    expected_rows: int | None = None,
 ) -> DataFrame:
     """Write `df` as Silver table `table`, inspect what was written and export
     the findings section; returns the written table. One call replaces the
@@ -1864,7 +1985,9 @@ def write_inspect_export(
     needs `write_semantic`. `extra_checks` is a dict (a value may be a function
     of the written table) or a function of the written table that returns one. `link_method_counts` adds the counts of every
     `*_link_method` column. `findings` is the findings file (the ecosystem);
-    `extra_blocks` are findings blocks the caller already built."""
+    `extra_blocks` are findings blocks the caller already built. `skip_distinct`
+    names free-text and id columns without a distinct count. `strict` stops the run
+    after the export when a key repeats or the table does not hold `expected_rows`."""
     write = writer or write_silver
     options = {"replace_where": replace_where} if replace_where else {}
     write(df, table, source=source, component=component, rid=rid, **options)
@@ -1884,6 +2007,7 @@ def write_inspect_export(
                 checks[f"{column}_counts"] = str(
                     {row[column]: row["count"] for row in counts}
                 )
+    totals: dict = {}
     blocks = inspect_table(
         written,
         table,
@@ -1893,6 +2017,8 @@ def write_inspect_export(
         key_cols=key_cols,
         df_before=df_before,
         extra_checks=checks,
+        skip_distinct=SEMANTIC_HIGH_CARDINALITY | (skip_distinct or frozenset()),
+        totals=totals,
     )
     write_silver_findings(
         findings,
@@ -1900,6 +2026,12 @@ def write_inspect_export(
         section or table,
         [*blocks, *(extra_blocks or [])],
     )
+    if strict:
+        faults = strict_faults(totals, expected_rows)
+        if faults:
+            flush_log_batch()  # the held rows are stored before the stop
+            message = f"{full}: {'; '.join(faults)}"
+            raise RuntimeError(message)
     return written
 
 
@@ -2129,7 +2261,15 @@ WEATHER_FAMILY_MEASUREMENTS = {
 }
 WEATHER_FAMILIES = list(WEATHER_FAMILY_MEASUREMENTS)
 # Data-quality flags of every family; a flag a source does not check stays NULL.
-WEATHER_FLAG_NAMES = ("key_conflict_resolved", "qn_missing", "stuck_reading")
+WEATHER_FLAG_NAMES = ("key_conflict_resolved", "qn_missing")
+# The families with a stuck-reading check (the Honda site sensors).
+STUCK_READING_FAMILIES = ("temperature", "solar_radiation")
+
+
+def weather_flag_names(family: str) -> tuple:
+    """The flag names of one family, without the family prefix."""
+    checked = family in STUCK_READING_FAMILIES
+    return (*WEATHER_FLAG_NAMES, "stuck_reading") if checked else WEATHER_FLAG_NAMES
 
 
 def _weather_family_block(family: str) -> list:
@@ -2138,7 +2278,7 @@ def _weather_family_block(family: str) -> list:
         (f"{family}_quality_code", "string"),
         (f"{family}_quality_label", "string"),
         (f"{family}_source_dataset", "string"),
-        *[(f"{family}_{flag}", "boolean") for flag in WEATHER_FLAG_NAMES],
+        *[(f"{family}_{flag}", "boolean") for flag in weather_flag_names(family)],
     ]
 
 
@@ -2187,7 +2327,10 @@ WEATHER_DAILY_COLUMNS = [
     ("unit", "string"),
     ("value_origin", "string"),
     ("derivation_rule", "string"),
+    # hours of the local day with a value, and the hours that the day has
     ("observation_count", "int"),
+    ("expected_observation_count", "int"),
+    ("is_incomplete_day", "boolean"),
     ("measurement_basis", "string"),
     *_PROVENANCE_HEAD,
     ("source_column", "string"),
@@ -2207,6 +2350,7 @@ WEATHER_LOCATION_COLUMNS = [
     ("region", "string"),
     ("city", "string"),
     ("official_municipality_key", "string"),
+    ("official_municipality_key_level", "string"),
     ("geography_basis", "string"),
     *_PROVENANCE_HEAD,
     *_PROVENANCE_TAIL,
@@ -2320,7 +2464,9 @@ _EVENT_TIME = [
     ("event_timestamp_native", "string"),
     ("event_timestamp_utc", "timestamp"),
     ("event_timestamp_project", "timestamp"),
+    # the Europe/Berlin day and the UTC day of the event
     ("local_date", "date"),
+    ("utc_date", "date"),
 ]
 # GA4 event context besides the country (REES46 has none of it); a session or user
 # takes the first value of its events.
@@ -2413,6 +2559,7 @@ COMMERCE_SESSION_COLUMNS = [
     ("session_number", "bigint"),
     *_FIRST_LAST,
     ("local_date", "date"),
+    ("utc_date", "date"),
     ("event_count", "bigint"),
     *_EVENT_NAME_COUNTS,
     ("distinct_product_count", "bigint"),
@@ -2544,7 +2691,8 @@ THERMAL_COLUMNS = (
 PRICE_COLUMN = "price_eur_per_mwh"
 METER_COLUMNS = [f"{channel}_kwh" for channel in HONDA_METER_CHANNELS]
 # Flag columns of energy_observation: five-sigma outlier and stuck reading per
-# thermal channel, outlier for the price, four checks per meter register.
+# thermal channel, outlier for the price, four checks per meter register. The
+# five-sigma column of a cumulative register stays NULL (no such check).
 ENERGY_FLAG_COLUMNS = [
     f"{PRICE_COLUMN}_outlier_five_sigma",
     *[
@@ -2659,7 +2807,8 @@ DEVICE_TELEMETRY_SNAPSHOT_COLUMNS = [
     ("device_key", "string"),
     ("source_device_id", "string"),
     ("device_name", "string"),
-    ("ip_address", "string"),
+    # a hash of the source address, never the address
+    ("ip_address_hash", "string"),
     ("latitude", "double"),
     ("longitude", "double"),
     ("country_code", "string"),
@@ -2690,6 +2839,7 @@ ENERGY_CARRIER_MAP_COLUMNS = [
 UNIT_WEATHER_STATION_LINK_COLUMNS = [
     *_texts("unit_type", "unit_id", "weather_station_key", "link_basis"),
     ("distance_km", "double"),
+    *_booleans("station_is_far", "station_without_observations"),
     *_PROVENANCE_HEAD,
     *_PROVENANCE_TAIL,
 ]
@@ -2704,6 +2854,843 @@ MARKET_ZONE_PRICE_DAILY_COLUMNS = [
     *_PROVENANCE_HEAD,
     *_PROVENANCE_TAIL,
 ]
+
+# COMMAND ----------
+
+# DBTITLE 1,Commerce Silver -- Structures -- experiments and region statistics
+# One row per customer of the e-mail experiment (the source has no customer id).
+EMAIL_EXPERIMENT_CUSTOMER_COLUMNS = [
+    ("customer_key", "string"),
+    ("customer_ordinal", "int"),
+    ("months_since_last_purchase", "int"),
+    ("past_year_spend_segment", "string"),
+    ("past_year_spend_usd", "double"),
+    *_booleans("bought_mens_merchandise", "bought_womens_merchandise"),
+    *_texts("area_type_native", "area_type"),
+    *_booleans("is_new_customer"),
+    *_texts("purchase_channel", "email_segment", "treatment_group"),
+    *_booleans("visited_after_email", "purchased_after_email"),
+    ("spend_after_email_usd", "double"),
+    *_PROVENANCE_HEAD,
+    *_PROVENANCE_TAIL,
+]
+# One row per experiment, variant, metric and time since the start.
+PRODUCT_EXPERIMENT_RESULT_COLUMNS = [
+    *_texts("experiment_id", "variant_id", "metric_id"),
+    ("time_since_start_days", "double"),
+    *_doubles(
+        "control_count",
+        "treatment_count",
+        "control_mean",
+        "treatment_mean",
+        "control_variance",
+        "treatment_variance",
+        "mean_difference",
+        "relative_mean_difference",
+        "standardized_effect_size",
+        "difference_standard_error",
+        "difference_confidence_lower",
+        "difference_confidence_upper",
+    ),
+    *_PROVENANCE_HEAD,
+    *_PROVENANCE_TAIL,
+]
+# One row per region, year, indicator and unit (Eurostat regional accounts).
+REGION_STATISTIC_COLUMNS = [
+    *_texts("indicator", "region_code", "region_level", "country_code"),
+    ("year", "int"),
+    ("unit_code", "string"),
+    ("value", "double"),
+    ("observation_flag", "string"),
+    ("is_provisional", "boolean"),
+    ("source_updated_native", "string"),
+    *_PROVENANCE_HEAD,
+    *_PROVENANCE_TAIL,
+]
+
+# COMMAND ----------
+
+# DBTITLE 1,Literature Silver -- Structures -- works and their links
+# The themes of the OpenAlex search of `sources.yml`: theme -> groups of terms. A work
+# has the theme when its title or abstract holds a term of every group. The words are
+# stems, as in the search (`pric` finds price, prices and pricing).
+LITERATURE_SEARCH_THEMES = {
+    "electricity_price": [["electricity pric"]],
+    "day_ahead_electricity_market": [["day-ahead electricity market"]],
+    "rooftop_solar_adoption": [["rooftop solar adopt"]],
+    "residential_photovoltaic": [["residential photovolta"]],
+    "home_battery_storage": [["home battery storage"]],
+    "uplift_modeling": [["uplift model"]],
+    "online_controlled_experiments": [["online controlled experiment"]],
+    "last_mile_delivery": [["last-mile deliver"]],
+    "adverse_event_disproportionality": [["faers disproportional"]],
+    "weather_and_retail_demand": [["weather"], ["retail"], ["demand"]],
+    "loss_aversion_and_price": [["loss avers"], ["pric"]],
+    "delivery_delay_and_weather": [["deliver"], ["delay"], ["weather"]],
+    "customer_journey_in_online_shopping": [
+        ["customer journey"],
+        ["ecommerce", "online shopping", "e-commerce"],
+    ],
+    "household_solar_adoption": [["solar"], ["adopt"], ["household"]],
+    "electricity_price_and_demand_response": [
+        ["electricity pric"],
+        ["demand respon"],
+    ],
+}
+LITERATURE_STRUCTURES = {
+    "literature_work": [
+        *_texts("work_id", "doi", "title", "abstract", "language", "journal_name"),
+        ("publication_year", "int"),
+        ("cited_by_count", "bigint"),
+        ("author_count", "int"),
+        ("topic_count", "int"),
+        ("reference_count", "int"),
+        ("search_theme_count", "int"),
+        ("citations_per_year", "double"),
+        ("citations_from_collection_count", "bigint"),
+        ("abstract_length", "int"),
+        *_PROVENANCE_HEAD,
+        *_PROVENANCE_TAIL,
+    ],
+    # one row per author, topic, referenced work or search theme of a work
+    "literature_work_link": [
+        *_texts("work_id", "link_type"),
+        ("link_ordinal", "int"),
+        *_texts("linked_id", "linked_name"),
+        ("linked_work_is_in_collection", "boolean"),
+        *_PROVENANCE_HEAD,
+        *_PROVENANCE_TAIL,
+    ],
+}
+
+# COMMAND ----------
+
+# DBTITLE 1,Logistics Silver -- Structures -- marketplace orders
+MARKETPLACE_ORDER_COLUMNS = [
+    *_texts("order_id", "customer_id", "customer_unique_id"),
+    *_texts("customer_postal_code_prefix", "customer_city", "customer_state_code"),
+    ("order_status", "string"),
+    # the source gives local wall-clock times without a time zone
+    *[
+        (f"{event}_timestamp_local", "timestamp")
+        for event in (
+            "purchase",
+            "payment_approved",
+            "handed_to_carrier",
+            "delivered_to_customer",
+        )
+    ],
+    ("estimated_delivery_date", "date"),
+    ("purchase_to_delivery_days", "double"),
+    ("is_delivered_late", "boolean"),
+    ("purchase_to_approval_hours", "double"),
+    *_doubles("approval_to_handover_days", "handover_to_delivery_days"),
+    # negative: delivered before the estimated date
+    ("days_after_estimated_delivery", "int"),
+    # sums over the items, payments and reviews of the order
+    ("item_count", "int"),
+    *_doubles("item_price_total", "item_freight_total", "order_value"),
+    *_doubles("freight_share", "payment_value_total"),
+    ("currency_code", "string"),
+    ("mean_review_score", "double"),
+    *_PROVENANCE_HEAD,
+    *_PROVENANCE_TAIL,
+]
+# `detail_type`: item (with its product and seller), payment or review.
+MARKETPLACE_ORDER_DETAIL_COLUMNS = [
+    *_texts("detail_key", "order_id", "detail_type", "detail_id"),
+    *_texts("product_id", "product_category_native", "product_category"),
+    ("product_name_length", "int"),
+    ("product_description_length", "int"),
+    ("product_photo_count", "int"),
+    *_doubles(
+        "product_weight_g",
+        "product_length_cm",
+        "product_height_cm",
+        "product_width_cm",
+        "product_volume_cubic_cm",
+    ),
+    *_texts("seller_id", "seller_postal_code_prefix", "seller_city"),
+    ("seller_state_code", "string"),
+    ("shipping_limit_timestamp_local", "timestamp"),
+    *_doubles("item_price", "item_freight_value", "item_freight_share"),
+    # between the median points of the two postal code prefixes
+    ("seller_to_customer_distance_km", "double"),
+    ("payment_type", "string"),
+    ("payment_installment_count", "int"),
+    ("payment_value", "double"),
+    ("currency_code", "string"),
+    ("review_score", "int"),
+    *_texts("review_comment_title", "review_comment_message"),
+    ("review_creation_date", "date"),
+    ("review_answer_timestamp_local", "timestamp"),
+    *_PROVENANCE_HEAD,
+    *_PROVENANCE_TAIL,
+]
+
+# COMMAND ----------
+
+# DBTITLE 1,Logistics Silver -- Structures -- places, roads, parcel tasks, positions
+WEEKDAYS = (
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+)
+# StaDa flag -> Silver column (the source writes True and False).
+STATION_FLAGS = {
+    "hasParking": "has_parking",
+    "hasBicycleParking": "has_bicycle_parking",
+    "hasLocalPublicTransport": "has_local_public_transport",
+    "hasPublicFacilities": "has_public_facilities",
+    "hasLockerSystem": "has_locker_system",
+    "hasTaxiRank": "has_taxi_rank",
+    "hasTravelNecessities": "has_travel_necessities",
+    "hasWiFi": "has_wireless_network",
+    "hasTravelCenter": "has_travel_center",
+    "hasRailwayMission": "has_railway_mission",
+    "hasDBLounge": "has_lounge",
+    "hasLostAndFound": "has_lost_and_found",
+    "hasCarRental": "has_car_rental",
+    "eva_is_main": "is_main_railway_station_number",
+    "mobilityServiceStaff_staffOnSite": "mobility_staff_is_on_site",
+    "mobilityServiceStaff_serviceOnBehalf": "mobility_service_is_on_behalf",
+}
+# StaDa text -> Silver column.
+STATION_TEXTS = {
+    "number": "station_number",
+    "ifopt": "stop_point_identifier",
+    "category": "station_category",
+    "priceCategory": "station_price_category",
+    "hasSteplessAccess": "stepless_access",
+    "hasMobilityService": "mobility_service",
+    "federalStateCode": "region_code",
+    "regionalbereich_number": "regional_division_number",
+    "regionalbereich_name": "regional_division_name",
+    "regionalbereich_shortName": "regional_division_short_name",
+    "aufgabentraeger_shortName": "transport_authority_short_name",
+    "aufgabentraeger_name": "transport_authority_name",
+    "mobilityServiceStaff_meetingPoint": "mobility_staff_meeting_point",
+    "timeTableOffice_email": "timetable_office_email",
+    "timeTableOffice_name": "timetable_office_name",
+    "szentrale_number": "service_center_number",
+    "szentrale_publicPhoneNumber": "service_center_phone_number",
+    "szentrale_name": "service_center_name",
+    "stationManagement_number": "station_management_number",
+    "stationManagement_name": "station_management_name",
+    "productLine_productLine": "station_product_line",
+    "productLine_segment": "station_product_segment",
+    "DBinformation_floorType": "information_desk_floor",
+    "DBinformation_location": "information_desk_location",
+    "localizedNames_dsb": "name_lower_sorbian",
+    "localizedNames_hsb": "name_upper_sorbian",
+    "localizedNames_frr": "name_north_frisian",
+    "localizedNames_dan": "name_danish",
+    "localizedNames_nds": "name_low_german",
+    "wirelessLan_product": "wireless_network_product",
+}
+# Opening hours: Silver prefix -> (StaDa prefix, StaDa day suffix, days). A cell holds
+# one window, `06:00-22:00`.
+STATION_HOURS = {
+    "local_staff_hours": (
+        "localServiceStaff_availability",
+        "",
+        (*WEEKDAYS, "holiday"),
+    ),
+    "mobility_staff_first_hours": (
+        "mobilityServiceStaff_availability",
+        "1",
+        WEEKDAYS,
+    ),
+    "mobility_staff_second_hours": (
+        "mobilityServiceStaff_availability",
+        "2",
+        WEEKDAYS,
+    ),
+    "information_desk_hours": (
+        "DBinformation_availability",
+        "",
+        (*WEEKDAYS, "holiday"),
+    ),
+}
+# `place_type`: railway_station, inland_freight_hub or postal_code_area.
+LOGISTICS_PLACE_COLUMNS = [
+    *_texts("place_key", "place_type", "source_place_id", "name"),
+    *_doubles("latitude", "longitude"),
+    *_texts("country_code", "country_name", "continent_name"),
+    *_texts("region_name", "city", "postal_code", "street_address"),
+    ("official_municipality_key", "string"),
+    # inland freight hubs
+    ("hub_rank", "int"),
+    ("un_location_code", "string"),
+    ("annual_container_volume_teu", "double"),
+    ("annual_growth_percent", "double"),
+    *_texts("operator_name", "website"),
+    # postal code areas: the source points behind the median coordinate
+    ("source_point_count", "bigint"),
+    # railway stations
+    ("railway_station_number", "string"),
+    ("operating_point_code", "string"),
+    ("primary_location_code", "string"),
+    ("operating_point_count", "int"),
+    *_texts(*STATION_TEXTS.values()),
+    *_booleans(*STATION_FLAGS.values()),
+    *_doubles("information_desk_latitude", "information_desk_longitude"),
+    ("wireless_access_point_count", "int"),
+    ("wireless_network_installation_date", "date"),
+    *[
+        (f"{prefix}_{day}", "string")
+        for prefix, (_, _, days) in STATION_HOURS.items()
+        for day in days
+    ],
+    # open hours from Monday to Sunday, without the holiday window
+    *_doubles(*[f"{prefix}_per_week" for prefix in STATION_HOURS]),
+    *_PROVENANCE_HEAD,
+    *_PROVENANCE_TAIL,
+]
+ROAD_SEGMENT_COLUMNS = [
+    *_texts("road_segment_id", "road_class_code", "road_class", "name"),
+    *_texts("road_reference", "direction_code"),
+    ("maximum_speed_km_per_h", "double"),
+    ("layer", "int"),
+    *_booleans("is_bridge", "is_tunnel"),
+    *_texts("city", "city_native"),
+    # a line in Web Mercator metres; the start point also in degrees
+    *_texts("geometry_wkt", "coordinate_reference_system"),
+    ("point_count", "int"),
+    ("length_m", "double"),
+    *_doubles("start_latitude", "start_longitude"),
+    *_PROVENANCE_HEAD,
+    *_PROVENANCE_TAIL,
+]
+# `task_type`: delivery or pickup. The source gives month, day and time without a
+# year, so the times stay text. The five-city files give projected coordinates of an
+# undocumented system (`projected_*`), the city files give degrees.
+_TASK_POINTS = ("task", "acceptance", "completion")
+# distance name -> its two points; `_km` from degrees, `_projected` in source units
+TASK_DISTANCES = {
+    "acceptance_to_task_distance": ("acceptance", "task"),
+    "acceptance_to_completion_distance": ("acceptance", "completion"),
+    "completion_to_task_distance": ("completion", "task"),
+}
+PARCEL_TASK_COLUMNS = [
+    *_texts("task_key", "task_type", "order_id", "city", "city_native"),
+    *_texts("region_id", "depot_id", "courier_id"),
+    *_texts("area_of_interest_id", "area_of_interest_type"),
+    *_texts("month_day_native", "accept_time_native", "accept_position_time_native"),
+    *_texts("window_start_time_native", "window_end_time_native"),
+    *_texts("completion_time_native", "completion_position_time_native"),
+    ("accept_to_completion_minutes", "double"),
+    ("is_completed_after_window", "boolean"),
+    ("accept_hour", "int"),
+    ("window_length_minutes", "double"),
+    # negative: completed before the end of the window
+    ("minutes_after_window_end", "double"),
+    *_doubles(*[f"{name}_km" for name in TASK_DISTANCES]),
+    *_doubles(*[f"{name}_projected" for name in TASK_DISTANCES]),
+    *[
+        (f"{point}_{axis}", "double")
+        for point in _TASK_POINTS
+        for axis in ("latitude", "longitude")
+    ],
+    *[
+        (f"{point}_projected_{axis}", "double")
+        for point in _TASK_POINTS
+        for axis in ("x", "y")
+    ],
+    *_PROVENANCE_HEAD,
+    *_PROVENANCE_TAIL,
+]
+# `track_type`: courier or inland_vessel. Coordinates are metres of a projected or
+# relative system of the source, never degrees.
+TRACKED_POSITION_COLUMNS = [
+    *_texts("position_key", "track_type", "tracked_object_id", "track_id"),
+    *_texts("record_role", "position_time_native"),
+    ("position_timestamp_utc", "timestamp"),
+    ("month_day_native", "string"),
+    *_doubles("projected_x", "projected_y"),
+    *_doubles("speed_over_ground_native", "course_over_ground_degrees"),
+    *_doubles("rate_of_turn_native", "seconds_to_source_message"),
+    # from the previous position of the same track, in units of the source system
+    *_doubles("seconds_since_previous_position"),
+    *_doubles("distance_since_previous_position", "speed_since_previous_position"),
+    ("has_gap_before", "boolean"),
+    *_texts("water_area_type", "measurement_site", "data_split"),
+    *_PROVENANCE_HEAD,
+    *_PROVENANCE_TAIL,
+]
+
+# COMMAND ----------
+
+# DBTITLE 1,Logistics Silver -- Structures -- train stops and their messages
+# The source times are German local time; `has_repeated_hour_time` marks a row with a
+# time of the repeated autumn hour (its first instant is stored).
+TRAIN_STOP_COLUMNS = [
+    *_texts("train_stop_id", "railway_station_number", "station_name"),
+    *_texts("station_name_native", "train_type", "train_number", "line_number"),
+    ("final_destination_station_name", "string"),
+    ("train_ride_id", "string"),
+    ("stop_number_on_ride", "int"),
+    ("event_timestamp_utc", "timestamp"),
+    ("local_date", "date"),
+    ("arrival_planned_timestamp_utc", "timestamp"),
+    ("arrival_changed_timestamp_utc", "timestamp"),
+    ("departure_planned_timestamp_utc", "timestamp"),
+    ("departure_changed_timestamp_utc", "timestamp"),
+    ("delay_minutes", "int"),
+    # changed minus planned time; the change is the departure minus the arrival delay
+    *_doubles("arrival_delay_minutes", "departure_delay_minutes"),
+    ("delay_change_minutes", "double"),
+    *_doubles("planned_stop_minutes", "changed_stop_minutes"),
+    # German local time of the planned event; weekday 1 = Monday
+    ("planned_hour", "int"),
+    ("planned_weekday", "int"),
+    # the place of the station in `logistics_place`
+    ("place_key", "string"),
+    *_booleans(
+        "arrival_is_canceled",
+        "departure_is_canceled",
+        "is_additional_stop",
+        "is_replacement_train",
+        "has_plan_record",
+        "has_repeated_hour_time",
+    ),
+    *_texts("replaced_train_type", "replaced_train_number"),
+    *_PROVENANCE_HEAD,
+    *_PROVENANCE_TAIL,
+]
+
+
+def _stop_event_columns(event: str) -> list:
+    """The columns of one side (arrival or departure) of a train message. A path is
+    its first and last station and its station count."""
+    return [
+        (f"{event}_planned_timestamp_utc", "timestamp"),
+        (f"{event}_changed_timestamp_utc", "timestamp"),
+        (f"{event}_cancellation_timestamp_utc", "timestamp"),
+        *[
+            column
+            for state in ("planned", "changed")
+            for column in (
+                (f"{event}_{state}_path_first_station", "string"),
+                (f"{event}_{state}_path_last_station", "string"),
+                (f"{event}_{state}_path_station_count", "int"),
+            )
+        ],
+        *_texts(
+            f"{event}_planned_platform",
+            f"{event}_changed_platform",
+            f"{event}_planned_status",
+            f"{event}_changed_status",
+            f"{event}_line_number",
+            f"{event}_planned_distant_endpoint",
+            f"{event}_transition",
+            f"{event}_coupled_train_id",
+        ),
+        (f"{event}_coupled_train_count", "int"),
+        # filled when the message itself gives both values
+        (f"{event}_announced_delay_minutes", "double"),
+        (f"{event}_minutes_before_planned_time", "double"),
+        (f"{event}_platform_is_changed", "boolean"),
+        (f"{event}_path_station_count_change", "int"),
+    ]
+
+
+# `message_type`: plan or change.
+TRAIN_STOP_MESSAGE_COLUMNS = [
+    *_texts("message_type", "train_stop_id", "railway_station_number"),
+    *_texts("station_name", "station_name_native"),
+    ("snapshot_timestamp_utc", "timestamp"),
+    *_texts("train_type", "train_number", "train_label_type", "train_owner_code"),
+    ("train_filter_flags", "string"),
+    *_stop_event_columns("arrival"),
+    *_stop_event_columns("departure"),
+    *_texts("replaced_train_type", "replaced_train_number"),
+    *_texts("replaced_train_label_type", "replaced_train_owner_code"),
+    ("replaced_train_filter_flags", "string"),
+    ("has_repeated_hour_time", "boolean"),
+    *_PROVENANCE_HEAD,
+    *_PROVENANCE_TAIL,
+]
+
+# COMMAND ----------
+
+# DBTITLE 1,Logistics Silver -- Structures -- freight statistics, waybill sample, carriers, company relations
+# One row per published number: `series` is the source table (and its series), `metric`
+# the measured quantity. The other columns are the dimensions a series gives.
+FREIGHT_STATISTIC_COLUMNS = [
+    *_texts("series", "metric"),
+    ("value", "double"),
+    ("unit", "string"),
+    ("period_date", "date"),
+    ("year", "int"),
+    ("quarter", "int"),
+    ("month", "int"),
+    ("week_number", "int"),
+    *_texts("region", "country_code", "country_name", "state_code", "location"),
+    *_texts("origin", "destination", "origin_state_code", "destination_state_code"),
+    *_texts("railroad_code", "entity_type", "entity_name"),
+    *_texts("commodity", "commodity_code"),
+    *_texts("grain_class", "grain_subclass", "grain_grade"),
+    *_texts("traffic_type", "trade_direction", "transport_mode"),
+    *_texts("transport_mode_code", "container_type", "train_type"),
+    ("is_containerized", "boolean"),
+    *_texts("segment", "sub_segment"),
+    *_texts("carrier_name", "carrier_type", "shipment_type", "field_office"),
+    *_texts("inspection_region", "marketing_region"),
+    *_texts("source_record_label", "underlying_source"),
+    ("distance_miles", "double"),
+    # border trade: the weight and the charges beside the value of the goods
+    *_doubles("ship_weight_kg", "freight_charges_usd", "import_charges_usd"),
+    ("aggregated_record_count", "bigint"),
+    *_texts("district_port_code", "canadian_province_code", "mexican_state_code"),
+    *_texts("mexican_region_code", "united_states_region_code"),
+    *_texts("district_group_code", "distribution_code", "tariff_treatment_code"),
+    *_texts("container_code", "table_emphasis", "source_table", "source_file"),
+    *_booleans("is_revision", "is_supplement"),
+    *_PROVENANCE_HEAD,
+    *_PROVENANCE_TAIL,
+]
+# Waybill sample (Surface Transportation Board): source column -> (column, type).
+# Codes and expansion factors stay as published.
+WAYBILL_COLUMNS = {
+    "snapshot_date": ("waybill_date", "date"),
+    "accounting_period": ("accounting_period", "string"),
+    "carloads": ("carload_count", "bigint"),
+    "car_ownership": ("car_ownership_code", "string"),
+    "aar_equipment_type": ("equipment_type_code", "string"),
+    "aar_mechanical_designation": ("mechanical_designation_code", "string"),
+    "stb_car_type": ("car_type_code", "string"),
+    "tofc_cofc_service_code": ("trailer_container_service_code", "string"),
+    "tofc_cofc_units": ("trailer_container_count", "double"),
+    "tcu_ownership": ("trailer_container_ownership_code", "string"),
+    "tcu_type": ("trailer_container_type_code", "string"),
+    "hazardous_boxcar_flag": ("hazardous_boxcar_code", "string"),
+    "stcc": ("commodity_code", "string"),
+    "billed_tons": ("billed_tons", "double"),
+    "actual_tons": ("actual_tons", "double"),
+    "freight_revenue": ("freight_revenue_usd", "double"),
+    "transit_charges": ("transit_charges_usd", "double"),
+    "miscellaneous_charges": ("miscellaneous_charges_usd", "double"),
+    "inter_intra_state_code": ("interstate_code", "string"),
+    "type_of_move": ("move_type_code", "string"),
+    "all_rail_intermodal_code": ("all_rail_intermodal_code", "string"),
+    "type_of_move_via_water": ("water_move_type_code", "string"),
+    "transit_code": ("transit_code", "string"),
+    "substituted_truck_for_rail": ("truck_for_rail_code", "string"),
+    "rebill_code": ("rebill_code", "string"),
+    "estimated_shortline_miles": ("estimated_short_line_miles", "bigint"),
+    "stratum_id": ("stratum_id", "bigint"),
+    "subsample_id": ("subsample_id", "bigint"),
+    "exact_expansion_factor": ("exact_expansion_factor", "double"),
+    "theoretical_expansion_factor": ("theoretical_expansion_factor", "bigint"),
+    "num_interchanges": ("interchange_count", "bigint"),
+    "origin_bea_area": ("origin_economic_area_code", "bigint"),
+    "origin_freight_territory": ("origin_freight_territory_code", "string"),
+    "interchange_states": ("interchange_states", "string"),
+    "termination_bea_area": ("termination_economic_area_code", "bigint"),
+    "termination_freight_territory": ("termination_freight_territory_code", "string"),
+    "reporting_period_length": ("reporting_period_length_code", "string"),
+    "car_capacity": ("car_capacity", "double"),
+    "nominal_car_capacity": ("nominal_car_capacity", "double"),
+    "tare_weight": ("tare_weight", "double"),
+    "outside_length": ("outside_length", "double"),
+    "outside_width": ("outside_width", "double"),
+    "outside_height": ("outside_height", "double"),
+    "extreme_outside_height": ("extreme_outside_height", "double"),
+    "wheel_bearings_type": ("wheel_bearing_type_code", "string"),
+    "num_axles": ("axle_count", "double"),
+    "draft_gear": ("draft_gear_code", "string"),
+    "num_articulated_units": ("articulated_unit_count", "bigint"),
+    "aar_error_codes": ("error_codes", "string"),
+    "routing_error_flag": ("routing_error_code", "string"),
+    "expanded_carloads": ("expanded_carload_count", "bigint"),
+    "expanded_tons": ("expanded_tons", "bigint"),
+    "expanded_freight_revenue": ("expanded_freight_revenue_usd", "double"),
+    "expanded_trailer_container_count": (
+        "expanded_trailer_container_count",
+        "bigint",
+    ),
+}
+# Label column -> (code column, code list of rail_waybill_codes.yml).
+WAYBILL_LABELS = {
+    "car_ownership": ("car_ownership_code", "car_ownership"),
+    "car_type": ("car_type_code", "car_type"),
+    "trailer_container_ownership": (
+        "trailer_container_ownership_code",
+        "trailer_container_ownership",
+    ),
+    "trailer_container_type": (
+        "trailer_container_type_code",
+        "trailer_container_type",
+    ),
+    "hazardous_boxcar": ("hazardous_boxcar_code", "hazardous_boxcar"),
+    "commodity": ("commodity_code", "commodity"),
+    "interstate_type": ("interstate_code", "interstate"),
+    "move_type": ("move_type_code", "move_type"),
+    "all_rail_intermodal": ("all_rail_intermodal_code", "all_rail_intermodal"),
+    "water_move_type": ("water_move_type_code", "water_move_type"),
+    "transit_type": ("transit_code", "transit"),
+    "truck_for_rail": ("truck_for_rail_code", "truck_for_rail"),
+    "rebill_type": ("rebill_code", "rebill"),
+    "stratum": ("stratum_id", "stratum"),
+    "origin_economic_area": ("origin_economic_area_code", "economic_area"),
+    "termination_economic_area": ("termination_economic_area_code", "economic_area"),
+    "origin_freight_territory": (
+        "origin_freight_territory_code",
+        "freight_territory",
+    ),
+    "termination_freight_territory": (
+        "termination_freight_territory_code",
+        "freight_territory",
+    ),
+    "reporting_period_length": (
+        "reporting_period_length_code",
+        "reporting_period_length",
+    ),
+    "wheel_bearing_type": ("wheel_bearing_type_code", "wheel_bearing_type"),
+}
+RAIL_WAYBILL_SAMPLE_COLUMNS = [
+    *WAYBILL_COLUMNS.values(),
+    *_texts(*WAYBILL_LABELS, "commodity_group"),
+    # the service code has two positions: termination, then origination
+    *_texts("termination_service", "origination_service"),
+    *_doubles("revenue_per_ton_usd", "revenue_per_carload_usd"),
+    *_PROVENANCE_HEAD,
+    *_PROVENANCE_TAIL,
+]
+MOTOR_CARRIER_COLUMNS = [
+    ("carrier_number", "string"),
+    ("snapshot_date", "date"),
+    *_texts("operation_code", "operation", "state_code"),
+    *_doubles("power_unit_count", "driver_count"),
+    ("annual_mileage", "bigint"),
+    ("mileage_year", "int"),
+    *_PROVENANCE_HEAD,
+    *_PROVENANCE_TAIL,
+]
+COMPANY_RELATION_COLUMNS = [
+    ("snapshot_date", "date"),
+    *_texts("company_register_id", "company_ticker", "company_name"),
+    *_texts("relation_type", "related_company_name", "related_company_ticker"),
+    ("filing_date", "date"),
+    ("filing_accession_number", "string"),
+    ("collected_timestamp_utc", "timestamp"),
+    *_PROVENANCE_HEAD,
+    *_PROVENANCE_TAIL,
+]
+
+# COMMAND ----------
+
+# DBTITLE 1,Logistics Silver -- Structure -- rail incidents (accidents and crossing collisions)
+# Silver column -> (type, key of an accident record, key of a crossing record). Not
+# taken: codes that repeat a label, date parts, railroad names and groupings beside
+# the codes, the record address and fields with almost no value.
+RAIL_INCIDENT_FIELDS = {
+    "incident_number": ("string", "accidentnumber", "incidentnumber"),
+    "local_time_native": ("string", "time", "time"),
+    "station_name": ("string", "station", "neareststation"),
+    "subdivision": ("string", "subdivision", "subdivision"),
+    "grade_crossing_id": ("string", "gxid", "gradecrossingid"),
+    "other_railroad_code": ("string", "otherrailroadcode", "otherrailroadcode"),
+    "maintenance_railroad_code": (
+        "string",
+        "maintenancerailroadcode",
+        "maintenancerailroadcode",
+    ),
+    "parent_railroad_code": (
+        "string",
+        "reporting_parent_railroad_code",
+        "reporting_parent_railroad_code",
+    ),
+    "railroad_class": (
+        "string",
+        "reporting_railroad_class",
+        "reporting_railroad_class",
+    ),
+    "temperature_fahrenheit": ("double", "temperature", "temperature"),
+    "visibility": ("string", "visibility", "visibility"),
+    "weather_condition": ("string", "weathercondition", "weathercondition"),
+    "track_type": ("string", "tracktype", "tracktype"),
+    "track_name": ("string", "trackname", "trackname"),
+    "track_class": ("string", "trackclass", "trackclass"),
+    "train_direction": ("string", "traindirection", "traindirection"),
+    "train_speed_miles_per_hour": ("double", "trainspeed", "trainspeed"),
+    "train_speed_basis": (
+        "string",
+        "recordedestimatedspeed",
+        "estimatedrecordedspeedcode",
+    ),
+    "equipment_type": ("string", "equipmenttype", "equipmenttype"),
+    "passengers_killed": ("int", "passengerskilled", "passengerskilled"),
+    "passengers_injured": ("int", "passengersinjured", "passengersinjured"),
+    "employees_killed": ("int", "railroademployeeskilled", "employeeskilled"),
+    "employees_injured": ("int", "railroademployeesinjured", "employeesinjured"),
+    # accident records
+    "milepost": ("string", "milepost", None),
+    "accident_cause_code": ("string", "accidentcausecode", None),
+    "accident_cause": ("string", "accidentcause", None),
+    "contributing_accident_cause": ("string", "contributingaccidentcause", None),
+    "hazardous_material_cars": ("int", "hazmatcars", None),
+    "hazardous_material_cars_damaged": ("int", "hazmatcarsdamaged", None),
+    "hazardous_material_cars_released": ("int", "hazmatreleasedcars", None),
+    "persons_evacuated": ("int", "personsevacuated", None),
+    "track_density_million_gross_tons": ("double", "trackdensity", None),
+    "equipment_attended": ("string", "equipmentattended", None),
+    "train_symbol": ("string", "trainnumber", None),
+    "maximum_speed_miles_per_hour": ("double", "maximumspeed", None),
+    "gross_tonnage": ("double", "grosstonnage", None),
+    "signalization": ("string", "signalization", None),
+    "method_of_operation": ("string", "methodofoperation", None),
+    "operation_adjunct_1": ("string", "adjunctname1", None),
+    "operation_adjunct_2": ("string", "adjunctname2", None),
+    "remote_control_locomotive": ("string", "remotecontrollocomotive", None),
+    "first_car_initials": ("string", "firstcarinitials", None),
+    "first_car_number": ("string", "firstcarnumber", None),
+    "first_car_position": ("int", "firstcarposition", None),
+    "first_car_loaded": ("string", "firstcarloaded", None),
+    "causing_car_initials": ("string", "causingcarinitials", None),
+    "causing_car_number": ("string", "causingcarnumber", None),
+    "causing_car_position": ("int", "causingcarposition", None),
+    "causing_car_loaded": ("string", "causingcarloaded", None),
+    "passengers_transported": ("string", "passengerstransported", None),
+    "positive_alcohol_tests": ("int", "positivealcoholtests", None),
+    "positive_drug_tests": ("int", "positivedrugtests", None),
+    "head_end_locomotives": ("int", "headendlocomotives", None),
+    "mid_train_manual_locomotives": ("int", "midtrainmanuallocomotives", None),
+    "mid_train_remote_locomotives": ("int", "midtrainremotelocomotives", None),
+    "rear_end_manual_locomotives": ("int", "rearendmanuallocomotives", None),
+    "rear_end_remote_locomotives": ("int", "rearendremotelocomotives", None),
+    "derailed_head_end_locomotives": ("int", "derailedheadendlocomotives", None),
+    "derailed_mid_train_manual_locomotives": (
+        "int",
+        "derailedmidtrainmanuallo",
+        None,
+    ),
+    "derailed_mid_train_remote_locomotives": (
+        "int",
+        "derailedmidtrainremotelo",
+        None,
+    ),
+    "derailed_rear_end_manual_locomotives": (
+        "int",
+        "derailedrearendmanualloc",
+        None,
+    ),
+    "derailed_rear_end_remote_locomotives": (
+        "int",
+        "derailedrearendremoteloc",
+        None,
+    ),
+    "loaded_freight_cars": ("int", "loadedfreightcars", None),
+    "loaded_passenger_cars": ("int", "loadedpassengercars", None),
+    "empty_freight_cars": ("int", "emptyfreightcars", None),
+    "empty_passenger_cars": ("int", "emptypassengercars", None),
+    "cabooses": ("int", "cabooses", None),
+    "derailed_loaded_freight_cars": ("int", "derailedloadedfreightcars", None),
+    "derailed_loaded_passenger_cars": ("int", "derailedloadedpassengercars", None),
+    "derailed_empty_freight_cars": ("int", "derailedemptyfreightcars", None),
+    "derailed_empty_passenger_cars": ("int", "derailedemptypassengercars", None),
+    "derailed_cabooses": ("int", "derailedcabooses", None),
+    "equipment_damage_cost_usd": ("double", "equipmentdamagecost", None),
+    "track_damage_cost_usd": ("double", "trackdamagecost", None),
+    "engineers_on_duty": ("int", "engineersonduty", None),
+    "firemen_on_duty": ("int", "firemenonduty", None),
+    "conductors_on_duty": ("int", "conductorsonduty", None),
+    "brakemen_on_duty": ("int", "brakemenonduty", None),
+    "others_killed": ("int", "otherskilled", None),
+    "others_injured": ("int", "othersinjured", None),
+    # crossing records
+    "city": ("string", None, "cityname"),
+    "highway_name": ("string", None, "highwayname"),
+    "crossing_ownership": ("string", None, "publicprivate"),
+    "highway_user": ("string", None, "highwayuser"),
+    "highway_user_action": ("string", None, "highwayuseraction"),
+    "highway_user_position": ("string", None, "highwayuserposition"),
+    "vehicle_speed_miles_per_hour": ("double", None, "estimatedvehiclespeed"),
+    "vehicle_direction": ("string", None, "vehicledirection"),
+    "equipment_struck": ("string", None, "equipmentstruck"),
+    "hazardous_material_involvement": ("string", None, "hazmatinvolvement"),
+    "hazardous_material_released_by": ("string", None, "hazmatreleasedby"),
+    "locomotive_unit_count": ("int", None, "numberoflocomotiveunits"),
+    "car_count": ("int", None, "numberofcars"),
+    **{
+        f"crossing_warning_{number}": (
+            "string",
+            None,
+            f"crossingwarningexpanded{number}",
+        )
+        for number in range(1, 7)
+    },
+    "crossing_warning_location": ("string", None, "crossingwarninglocation"),
+    "warning_connected_to_signal": ("string", None, "warningconnectedtosignal"),
+    "crossing_illuminated": ("string", None, "crossingilluminated"),
+    "roadway_condition": ("string", None, "roadwaycondition"),
+    "view_obstruction": ("string", None, "viewobstruction"),
+    "driver_condition": ("string", None, "drivercondition"),
+    "whistle_ban": ("string", None, "whistleban"),
+    "driver_in_vehicle": ("string", None, "driverinvehicle"),
+    "driver_passed_vehicle": ("string", None, "driverpassedvehicle"),
+    "driver_age": ("int", None, "userage"),
+    "driver_gender": ("string", None, "usergender"),
+    "crossing_users_killed": ("int", None, "crossinguserskilled"),
+    "crossing_users_injured": ("int", None, "crossingusersinjured"),
+    "vehicle_occupant_count": ("int", None, "numbervehicleoccupants"),
+    "people_on_train_count": ("int", None, "numberpeopleontrain"),
+}
+# Highest speed (miles per hour) of a freight and a passenger train by federal track
+# class (49 CFR 213.9 and 213.307); X is excepted track, freight only.
+TRACK_CLASS_SPEEDS = {
+    "X": (10, None),
+    "1": (10, 15),
+    "2": (25, 30),
+    "3": (40, 60),
+    "4": (60, 80),
+    "5": (80, 90),
+    "6": (110, 110),
+    "7": (125, 125),
+    "8": (160, 160),
+    "9": (220, 220),
+}
+RAIL_INCIDENT_COLUMNS = [
+    *_texts("incident_type", "incident_id"),
+    ("incident_ordinal", "int"),
+    ("incident_date", "date"),
+    *_texts("railroad_code", "railroad_name", "state_name", "county_name"),
+    ("incident_category", "string"),
+    ("total_killed", "int"),
+    ("total_injured", "int"),
+    ("damage_cost_usd", "double"),
+    *_doubles("latitude", "longitude"),
+    *[(name, kind) for name, (kind, _, _) in RAIL_INCIDENT_FIELDS.items()],
+    ("engineer_minutes_on_duty", "int"),
+    ("conductor_minutes_on_duty", "int"),
+    ("incident_hour", "int"),
+    ("severity_class", "string"),
+    ("derailed_car_count", "int"),
+    ("train_speed_is_above_track_limit", "boolean"),
+    ("narrative", "string"),
+    *_PROVENANCE_HEAD,
+    *_PROVENANCE_TAIL,
+]
+LOGISTICS_STRUCTURES = {
+    "marketplace_order": MARKETPLACE_ORDER_COLUMNS,
+    "marketplace_order_detail": MARKETPLACE_ORDER_DETAIL_COLUMNS,
+    "logistics_place": LOGISTICS_PLACE_COLUMNS,
+    "road_segment": ROAD_SEGMENT_COLUMNS,
+    "parcel_task": PARCEL_TASK_COLUMNS,
+    "tracked_position": TRACKED_POSITION_COLUMNS,
+    "train_stop": TRAIN_STOP_COLUMNS,
+    "train_stop_message": TRAIN_STOP_MESSAGE_COLUMNS,
+    "freight_statistic": FREIGHT_STATISTIC_COLUMNS,
+    "rail_waybill_sample": RAIL_WAYBILL_SAMPLE_COLUMNS,
+    "rail_incident": RAIL_INCIDENT_COLUMNS,
+    "motor_carrier": MOTOR_CARRIER_COLUMNS,
+    "company_relation": COMPANY_RELATION_COLUMNS,
+}
 
 # COMMAND ----------
 
@@ -2733,6 +3720,11 @@ SEMANTIC_STRUCTURES = {
     "energy_carrier_map": ENERGY_CARRIER_MAP_COLUMNS,
     "unit_weather_station_link": UNIT_WEATHER_STATION_LINK_COLUMNS,
     "market_zone_price_daily": MARKET_ZONE_PRICE_DAILY_COLUMNS,
+    "email_experiment_customer": EMAIL_EXPERIMENT_CUSTOMER_COLUMNS,
+    "product_experiment_result": PRODUCT_EXPERIMENT_RESULT_COLUMNS,
+    "region_statistic": REGION_STATISTIC_COLUMNS,
+    **LITERATURE_STRUCTURES,
+    **LOGISTICS_STRUCTURES,
 }
 
 # Register structures whose wide column set comes from the MaStR / plant-list
@@ -2770,6 +3762,8 @@ SEMANTIC_MEMBER_STRUCTURES = {
             "unit_type",
             "carrier_key",
             "lifecycle_state",
+            "operator_person_type",
+            "nuts_region_code",
             "support_registration_count",
             "authorisation_count",
             "repowering_count",
@@ -2823,8 +3817,8 @@ SEMANTIC_MEMBER_STRUCTURES = {
 }
 
 # Schema per structure (per-schema table quota): reference and master data
-# in energy_silver_reference, Commerce in commerce_silver, the rest in
-# SEMANTIC_SCHEMA.
+# in energy_silver_reference; commerce, literature and logistics each in their own
+# schema; the rest in SEMANTIC_SCHEMA.
 REFERENCE_STRUCTURES = {
     "weather_location",
     "weather_station_period",
@@ -2846,6 +3840,9 @@ COMMERCE_STRUCTURES = {
     "commerce_user",
     "commerce_product",
     "retail_trade_index",
+    "email_experiment_customer",
+    "product_experiment_result",
+    "region_statistic",
 }
 
 
@@ -2854,6 +3851,10 @@ def semantic_target_schema(table: str) -> str:
         return f"{SEMANTIC_SCHEMA}_reference"
     if table in COMMERCE_STRUCTURES:
         return "commerce_silver"
+    if table in LITERATURE_STRUCTURES:
+        return "literature_silver"
+    if table in LOGISTICS_STRUCTURES:
+        return "logistics_silver"
     return SEMANTIC_SCHEMA
 
 
@@ -2921,12 +3922,49 @@ def add_project_time(df, utc_col: str = "observation_timestamp_utc"):
     )
 
 
+def nanoseconds_to_timestamp(column):
+    """A timestamp from whole nanoseconds since 1970 (a wall clock stays one)."""
+    source = F.col(column) if isinstance(column, str) else column
+    return F.timestamp_micros(F.floor(source.cast("decimal(20,0)") / 1000).cast("long"))
+
+
+def local_to_utc(local, zone: str = PROJECT_TZ):
+    """(UTC instant, is_repeated_hour) of a local wall-clock timestamp Column. A time
+    of the repeated autumn hour gets its first instant; the second is one hour
+    later."""
+    hour = F.expr("INTERVAL 1 HOUR")
+    instant = F.to_utc_timestamp(local, zone)
+    before = instant - hour
+    first = F.when(F.from_utc_timestamp(before, zone) == local, before).otherwise(
+        instant
+    )
+    repeated = F.from_utc_timestamp(first + hour, zone) == local
+    return first, F.coalesce(repeated, F.lit(False))
+
+
+def hours_of_local_day(local_date, zone: str = PROJECT_TZ):
+    """23, 24 or 25: the hours of a local day (a date Column)."""
+    start = F.to_utc_timestamp(local_date.cast("timestamp"), zone)
+    end = F.to_utc_timestamp(F.date_add(local_date, 1).cast("timestamp"), zone)
+    return ((F.unix_timestamp(end) - F.unix_timestamp(start)) / 3600).cast("int")
+
+
 def local_time_to_utc(local_ts_col: str, offset_hours_col: str):
     """UTC instant from a local wall-clock timestamp and its GMT offset (hours)."""
     return (
         F.col(local_ts_col).cast("timestamp").cast("long")
         - (F.col(offset_hours_col) * 3600).cast("long")
     ).cast("timestamp")
+
+
+def great_circle_km(latitude, longitude, other_latitude, other_longitude):
+    """Haversine distance of two points in degrees (Earth radius 6371.0088 km)."""
+    half_sines = F.pow(F.sin(F.radians(other_latitude - latitude) / 2), 2) + F.cos(
+        F.radians(latitude)
+    ) * F.cos(F.radians(other_latitude)) * F.pow(
+        F.sin(F.radians(other_longitude - longitude) / 2), 2
+    )
+    return 2 * 6371.0088 * F.asin(F.sqrt(half_sines))
 
 
 def location_key(source_system: str, source_location_id):
@@ -3154,7 +4192,7 @@ def write_semantic(
         writer = writer.option("replaceWhere", replace_where)
     else:
         writer = writer.option("overwriteSchema", "true")
-    writer.saveAsTable(full)
+    save_table(writer, full)
     n, previous = delta_write_result(full)
     print_rollback(full, previous)
     watermark(component, source, n, "COMPLETE", rid, started)
@@ -3169,7 +4207,7 @@ def write_semantic(
             error=",".join(unclassified),
             rid=rid,
         )
-    flush_logs()
+    log_now()
     print(f"OK  {full}: {n if n is not None else '?'} rows written")
     return n
 
@@ -3190,7 +4228,7 @@ SEMANTIC_HIGH_CARDINALITY = {
     "device_key",
     "source_device_id",
     "device_name",
-    "ip_address",
+    "ip_address_hash",
 }
 
 # COMMAND ----------
@@ -3201,7 +4239,6 @@ SEMANTIC_HIGH_CARDINALITY = {
 def structure_extra_checks(df) -> dict:
     """`extra_checks` for `inspect_table`: row counts by the semantic columns the
     frame carries, plus the time span. One grouped pass and one aggregate."""
-    HIGH_CARDINALITY_SKIP.update(SEMANTIC_HIGH_CARDINALITY)
     group_cols = [
         c
         for c in (
@@ -3343,6 +4380,14 @@ def keep(heading: str, df) -> None:
     FINDINGS_BLOCKS.append((heading, rows_to_markdown(df)))
 
 
+def stop_on_failed_checks() -> None:
+    """Stop the run when a `report` check failed; call it after the findings."""
+    failed = [f"{n} ({d})" for n, s, d in CHECK_RESULTS if s == "FAIL"]
+    if failed:
+        message = f"{len(failed)} checks failed: {'; '.join(failed)}"
+        raise RuntimeError(message)
+
+
 def checks_blocks() -> list:
     """The check table followed by every kept result table."""
     table = "\n".join(
@@ -3381,7 +4426,7 @@ def keep_real_stations(df, id_col, bronze_table):
         source_system=SOURCE,
         bronze_table=bronze_table,
     )
-    write_quarantine(q, RID)
+    write_quarantine(q, RID, bronze_table, ("metadata_trailer_row",))
     return kept.drop(id_col)
 
 
@@ -3430,37 +4475,42 @@ def quarantine_out_of_bbox(df, bronze_table: str) -> None:
             bronze_table,
         ),
         RID,
+        bronze_table,
+        ("coord_outside_de_bbox",),
     )
 
 
 # COMMAND ----------
 
-# DBTITLE 1,Energy and commerce Silver -- Helper -- Honda data-quality flags (five-sigma outlier, stuck reading)
+# DBTITLE 1,Energy and commerce Silver -- Helper -- data-quality flags (five-sigma outlier, stuck reading)
 
 
-def add_5sigma_outlier_flags(df, value_cols):
-    """Add `_{c}_5sigma_outlier` per value column, from that column's own
-    mean/sd (per-source profiling data-quality section)."""
-    if not value_cols:
+def five_sigma_flags(df, flags: dict, by: str | None = None):
+    """Add one boolean column per item of `flags` (value column -> flag column): the
+    value is more than five standard deviations from the mean of its series. `by`
+    names the series column; without it the frame is one series. Not for a
+    cumulative register: its mean says nothing about one reading."""
+    if not flags:
         return df
-    stat_exprs = []
-    for c in value_cols:
-        stat_exprs += [F.mean(c).alias(f"{c}__mean"), F.stddev(c).alias(f"{c}__sd")]
-    stats = df.agg(*stat_exprs).first()
-    for c in value_cols:
-        mean_c, sd_c = stats[f"{c}__mean"], stats[f"{c}__sd"]
-        df = df.withColumn(
-            f"_{c}_5sigma_outlier",
-            F.when(
-                F.lit(sd_c).isNotNull() & (F.lit(sd_c) > 0) & F.col(c).isNotNull(),
-                F.abs(F.col(c) - F.lit(mean_c)) > (F.lit(5.0) * F.lit(sd_c)),
-            ).otherwise(F.lit(False)),
-        )
-    return df
+    stats = []
+    for i, c in enumerate(flags):
+        stats += [F.mean(c).alias(f"_mean_{i}"), F.stddev(c).alias(f"_sd_{i}")]
+    if by is None:
+        df = df.crossJoin(F.broadcast(df.agg(*stats)))
+    else:
+        df = df.join(F.broadcast(df.groupBy(by).agg(*stats)), by)
+    for i, (c, name) in enumerate(flags.items()):
+        sd = F.col(f"_sd_{i}")
+        far = F.abs(F.col(c) - F.col(f"_mean_{i}")) > 5 * sd
+        df = df.withColumn(name, F.coalesce((sd > 0) & far, F.lit(False)))
+    return df.drop(
+        *[f"_{kind}_{i}" for i in range(len(flags)) for kind in ("mean", "sd")]
+    )
 
 
 def add_stuck_reading_flags(df, value_cols, lookback_by_freq, w):
-    """Add `_{c}_stuck_reading_flag` per value column -- flat for the window
+    """Add `_{c}_stuck_reading_flag` per value column -- not zero (no sun, no
+    demand) and flat for the window
     `lookback_by_freq` names per frequency (matching profiling's "value ==
     value N steps back" definition, scaled to the same ~10h window per
     frequency). `w` is the caller's own `Window.partitionBy("frequency").
@@ -3474,6 +4524,7 @@ def add_stuck_reading_flags(df, value_cols, lookback_by_freq, w):
             cond = (
                 (F.col("frequency") == freq)
                 & F.col(c).isNotNull()
+                & (F.col(c) != 0)
                 & (F.col(c) == lag1)
                 & (F.col(c) == lagN)
             )
@@ -3531,6 +4582,8 @@ GENOMICS_MAIN_TABLES = {
     "faers_case_drug",
     "faers_case_item",
     "clinical_trial",
+    "clinical_trial_outcome",
+    "clinical_trial_outcome_analysis",
     "protein_residue_score",
     "gene_dependency",
     "regulatory_element_gene_link",
@@ -3577,6 +4630,8 @@ GENOMICS_TABLE_GRAIN = {
     "faers_case_drug": "case version, drug sequence, dose record",
     "faers_case_item": "case version, drug sequence, item kind, item",
     "clinical_trial": "study",
+    "clinical_trial_outcome": "outcome",
+    "clinical_trial_outcome_analysis": "analysis of an outcome",
     "protein_residue_score": "protein, fragment, residue, score name",
     "gene_dependency": "cell line, gene",
     "regulatory_element_gene_link": "element, target gene, biosample, cell type, score",
@@ -4077,6 +5132,9 @@ GENOMICS_STRUCTURES.update(
             ("sequence_length", "int"),
             ("stars", "int"),
             *_text("cluster", "shuffle_rank", "split_file", "source_dataset"),
+            # the benchmark sets that hold the variant key of the record
+            ("benchmark_set_count", "int"),
+            ("is_in_several_benchmark_sets", "boolean"),
         ],
         "embedding_split": [
             ("split_file", "string"),
@@ -4130,6 +5188,7 @@ GENOMICS_STRUCTURES.update(
             *_text("member_link_method", "pathway_key", "pathway_evidence", "species"),
             # protein interaction
             *_text("interaction_id", "interactor_a_id", "interactor_b_id"),
+            *_text("interactor_a_protein_id", "interactor_b_protein_id"),
             *_text("protein_a_key", "protein_b_key", "gene_a_key", "gene_b_key"),
             *_text("experimental_system", "experimental_system_type", "throughput"),
             ("interaction_score", "double"),
@@ -4570,13 +5629,80 @@ IEDB_ASSAY_COLUMNS = {
     "MHC_Restriction_Class": "mhc_restriction_class",
     "MHC_Restriction_Evidence_Code": "mhc_restriction_evidence_code",
 }
+# The 1:1 study design (AACT designs).
+TRIAL_DESIGN_COLUMNS = {
+    "allocation": ("allocation", "string"),
+    "intervention_model": ("intervention_model", "string"),
+    "observational_model": ("observational_model", "string"),
+    "primary_purpose": ("primary_purpose", "string"),
+    "time_perspective": ("time_perspective", "string"),
+    "masking": ("masking", "string"),
+    "masking_description": ("masking_description", "string"),
+    "intervention_model_description": ("intervention_model_description", "string"),
+    "subject_masked": ("is_subject_masked", "boolean"),
+    "caregiver_masked": ("is_caregiver_masked", "boolean"),
+    "investigator_masked": ("is_investigator_masked", "boolean"),
+    "outcomes_assessor_masked": ("is_outcomes_assessor_masked", "boolean"),
+}
+TRIAL_OUTCOME_COLUMNS = {
+    "outcome_type": ("outcome_type", "string"),
+    "title": ("title", "string"),
+    "description": ("description", "string"),
+    "time_frame": ("time_frame", "string"),
+    "population": ("analysis_population", "string"),
+    "anticipated_posting_date": ("anticipated_posting_date", "string"),
+    "anticipated_posting_month_year": ("anticipated_posting_month_year", "string"),
+    "units": ("unit", "string"),
+    "units_analyzed": ("units_analyzed", "string"),
+    "dispersion_type": ("dispersion_type", "string"),
+    "param_type": ("parameter_type", "string"),
+}
+TRIAL_OUTCOME_ANALYSIS_COLUMNS = {
+    "outcome_id": ("outcome_id", "string"),
+    "non_inferiority_type": ("non_inferiority_type", "string"),
+    "non_inferiority_description": ("non_inferiority_description", "string"),
+    "param_type": ("parameter_type", "string"),
+    "param_value": ("parameter_value", "double"),
+    "dispersion_type": ("dispersion_type", "string"),
+    "dispersion_value": ("dispersion_value", "double"),
+    "p_value_modifier": ("p_value_modifier", "string"),
+    "p_value": ("p_value", "double"),
+    "p_value_raw": ("p_value_native", "string"),
+    "p_value_description": ("p_value_description", "string"),
+    "ci_n_sides": ("confidence_interval_sides", "string"),
+    "ci_percent": ("confidence_interval_percent", "double"),
+    "ci_lower_limit": ("confidence_interval_lower_limit", "double"),
+    "ci_lower_limit_raw": ("confidence_interval_lower_limit_native", "string"),
+    "ci_upper_limit": ("confidence_interval_upper_limit", "double"),
+    "ci_upper_limit_raw": ("confidence_interval_upper_limit_native", "string"),
+    "ci_upper_limit_na_comment": (
+        "confidence_interval_upper_limit_missing_comment",
+        "string",
+    ),
+    "method": ("method", "string"),
+    "method_description": ("method_description", "string"),
+    "estimate_description": ("estimate_description", "string"),
+    "groups_description": ("groups_description", "string"),
+    "other_analysis_description": ("other_analysis_description", "string"),
+}
 GENOMICS_STRUCTURES.update(
     {
-        # One wide row per registered study, with its eligibility.
+        # One wide row per registered study, with its eligibility and its design.
         "clinical_trial": [
             ("nct_id", "string"),
             *[(name, "string") for name in TRIAL_STUDY_COLUMNS.values()],
             *[(name, "string") for name in TRIAL_ELIGIBILITY_COLUMNS.values()],
+            *TRIAL_DESIGN_COLUMNS.values(),
+            ("source_dataset", "string"),
+        ],
+        "clinical_trial_outcome": [
+            *_text("outcome_id", "nct_id"),
+            *TRIAL_OUTCOME_COLUMNS.values(),
+            ("source_dataset", "string"),
+        ],
+        "clinical_trial_outcome_analysis": [
+            *_text("analysis_id", "nct_id"),
+            *TRIAL_OUTCOME_ANALYSIS_COLUMNS.values(),
             ("source_dataset", "string"),
         ],
         # A per-residue score of a protein model (AlphaFold pLDDT and its band).
@@ -4678,6 +5804,8 @@ GENOMICS_DERIVED_COLUMNS = {
     "distinct_index_values",
     "distinct_mean_embedding_values",
     "mutation_records",
+    "benchmark_set_count",
+    "is_in_several_benchmark_sets",
     *VARIANT_SOURCE_FLAGS.values(),
 }
 
@@ -4834,6 +5962,14 @@ def load_genomics_rules() -> dict:
 
 def genomics_rule_version(rules: dict) -> str:
     return str(rules["version"])
+
+
+def as_of_text(rules: dict, rid: str) -> str:
+    """The reference day (`yyyyMMdd`) of ages and date distances: `as_of_date` of the
+    rules file, or the day of the run id when it is empty. One value for all
+    notebooks, so a rerun on a later day can give the same result."""
+    day = str(rules.get("as_of_date") or rid.split("-")[1][:8])
+    return _dt.date.fromisoformat(day).strftime("%Y%m%d")
 
 
 def _source_dataset_known(text: str, bronze_sources: dict, parts: int) -> bool:
@@ -5424,6 +6560,21 @@ def label_number(column, labels: dict, rules: dict, qualified: str):
     return parsed
 
 
+# (entity type, field, source dataset) of every claim field that the code builds.
+EXPECTED_CLAIMS = set()
+
+
+def claim_fields_without_rows(claims) -> str:
+    """The fields of `EXPECTED_CLAIMS` that have no row in the written claims."""
+    found = {
+        tuple(row)
+        for row in claims.select("entity_type", "field", "source_dataset")
+        .distinct()
+        .collect()
+    }
+    return str(sorted(EXPECTED_CLAIMS - found))
+
+
 def claims_frame(
     df,
     *,
@@ -5443,6 +6594,7 @@ def claims_frame(
     snapshot = F.col(snapshot_col) if snapshot_col else F.lit(None).cast("string")
     parts = []
     for field, column in fields.items() if isinstance(fields, dict) else fields:
+        EXPECTED_CLAIMS.add((entity_type, field, source_dataset))
         value = clean_placeholders(column, rules, f"{source_dataset}.{column}")
         numeric = field in numeric_fields
         rank = precedence_rank(rules, entity_type, field, source_dataset, column)
@@ -5715,6 +6867,7 @@ def typed_pairs(pairs, rules: dict):
 
 def array_claims(df, *, entity_type, key_col, field, array, dataset, source_field):
     """Claim rows from an array column (a Column): one row per element."""
+    EXPECTED_CLAIMS.add((entity_type, field, dataset))
     return df.select(
         F.lit(entity_type).alias("entity_type"),
         F.col(key_col).cast("string").alias("entity_key"),
@@ -6313,7 +7466,28 @@ def _rsid(column, rules, dataset):
     return F.when(digits.rlike(r"^\d+$"), F.concat(F.lit("rs"), digits))
 
 
+# The stored ClinVar frame of the running notebook (`store_clinvar_frame`).
+_CLINVAR_STORE = {}
+
+
+def store_clinvar_frame(rules):
+    """Build the ClinVar frame once; every later `clinvar_frame` call of the session
+    reads the temporary table."""
+    _CLINVAR_STORE.clear()
+    _CLINVAR_STORE["frame"] = store_temporary(
+        clinvar_frame(rules), "clinvar_variant_rows"
+    )
+
+
 def clinvar_frame(rules):
+    """The ClinVar rows with their variant key, from the stored table if there is
+    one."""
+    if "frame" in _CLINVAR_STORE:
+        return _CLINVAR_STORE["frame"]
+    return _built_clinvar_frame(rules)
+
+
+def _built_clinvar_frame(rules):
     """ClinVar rows with their variant key. A row without VCF alleles (the 2019
     and 2020 snapshots) takes the real key of the newest snapshot that has one
     for the same allele, assembly and contig; the fallback key stays only when
@@ -6425,6 +7599,50 @@ def alphamissense_frame(rules):
         ids=[],
         method="vcf_alleles",
     )
+
+
+def info_value(column, key):
+    """One value of a VCF `INFO` text (`KEY=value;...`), without quotes and percent
+    codes; NULL without the key."""
+    text = F.regexp_extract(column, rf"(?:^|;){key}=([^;]*)", 1)
+    decoded = F.url_decode(F.regexp_replace(text, r'^"|"$', ""))
+    return F.nullif(F.trim(decoded), F.lit(""))
+
+
+# Claim field of a dbVar variant -> key of the `INFO` text.
+DBVAR_INFO_FIELDS = {
+    "clinical_significance": "CLNSIG",
+    "phenotype_ids": "PHENO",
+    "clinvar_accession": "CLNACC",
+    "origin": "ORIGIN",
+    "description": "DESC",
+    "start_position_uncertainty": "CIPOS",
+    "end_position_uncertainty": "CIEND",
+}
+
+
+def dbvar_info_claims(dbvar, **base):
+    """Claims of the dbVar `INFO` text: its values, the imprecise flag and one row
+    per PubMed link."""
+    is_imprecise = F.col("INFO").rlike(r"(^|;)IMPRECISE(;|$)")
+    frame = dbvar.withColumns(
+        {f"INFO_{key}": info_value("INFO", key) for key in DBVAR_INFO_FIELDS.values()}
+    ).withColumn("INFO_IMPRECISE", F.when(is_imprecise, F.lit("true")))
+    fields = {field: f"INFO_{key}" for field, key in DBVAR_INFO_FIELDS.items()}
+    fields["position_is_imprecise"] = "INFO_IMPRECISE"
+    links = F.regexp_extract_all(info_value("INFO", "LINKS"), F.lit(r"PubMed:(\d+)"), 1)
+    return [
+        claims_frame(frame, fields=fields, source_dataset=DBVAR, **base),
+        array_claims(
+            dbvar,
+            entity_type=base["entity_type"],
+            key_col=base["key_col"],
+            field="pubmed_id",
+            array=F.array_distinct(links),
+            dataset=DBVAR,
+            source_field="INFO_LINKS",
+        ),
+    ]
 
 
 def dbvar_frame(rules):
@@ -6877,7 +8095,10 @@ def variant_crosswalk(rules):
     rsIDs that one variant of the other sources holds."""
     frames = variant_frames(rules)
     rows = _union([_variant_id_rows(frame, dataset) for dataset, frame in frames])
-    rows = rows.unionByName(clinvar_other_ids(rules))
+    # read twice: for the rsID map and for the result
+    rows = store_temporary(
+        rows.unionByName(clinvar_other_ids(rules)), "crosswalk_variant_rows"
+    )
     id_map = unique_id_map(finish_crosswalk(rows), ["rsid"])
     pharmgkb = pharmgkb_variant_frame(rules, id_map)
     return rows.unionByName(_variant_id_rows(pharmgkb, PHARMGKB_VARIANTS))
@@ -7033,6 +8254,7 @@ def variant_claims(rules, id_map, transcript_genes, gene_map):
                 source_dataset=DBVAR,
                 **base,
             ),
+            *dbvar_info_claims(dbvar, **base),
             claims_frame(
                 pharmgkb,
                 fields=[
@@ -7149,6 +8371,23 @@ def link_entities(df, specs, id_map, key_out, method_out):
         ),
     )
     return out.drop(*[c for c in out.columns if c.startswith("_le_")])
+
+
+def connected_labels(pairs) -> dict:
+    """Member -> the smallest member of its group, for (first, second) pairs that
+    connect their two members."""
+    parent: dict = {}
+
+    def root(member):
+        while parent.setdefault(member, member) != member:
+            parent[member] = parent[parent[member]]
+            member = parent[member]
+        return member
+
+    for first, second in pairs:
+        low, high = sorted((root(first), root(second)))
+        parent[high] = low
+    return {member: root(member) for member in list(parent)}
 
 
 def split_curie(column, rules):

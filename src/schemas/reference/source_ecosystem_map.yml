@@ -86,7 +86,7 @@ mappings:
   - source_system: asos_experiments
     ecosystem: commerce
     first_mapped: "2026-12-21"
-  # literature and logistics: Bronze files only (no Silver table yet)
+  # literature and logistics
   - source_system: openalex
     ecosystem: literature
     first_mapped: "2026-12-21"

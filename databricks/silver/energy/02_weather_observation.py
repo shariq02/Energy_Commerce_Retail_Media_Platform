@@ -37,6 +37,7 @@ SOURCE = "weather"
 COMPONENT = "silver/energy/02_weather_observation"
 FINDINGS = "energy"
 RID = run_id()
+start_log_batch()  # the log rows are appended once, in the last cell or on a failure
 
 STATION_IDS = [
     str(s) for s in load_contract("dwd")["conventions"]["station_set"]["ids"]
@@ -104,8 +105,9 @@ def family_frame(
         else dataset,
         f"{family}_key_conflict_resolved": conflict,
         f"{family}_qn_missing": qn_missing,
-        f"{family}_stuck_reading": stuck,
     }
+    if family in STUCK_READING_FAMILIES:
+        quality[f"{family}_stuck_reading"] = stuck
     kinds = {
         name: (
             NO_FLAG if name.endswith(("resolved", "missing", "reading")) else NO_TEXT
@@ -146,19 +148,13 @@ def _prep(table):
     kept, q = resolve_conflicts(
         df, ["STATIONS_ID", "MESS_DATUM"], data_cols, qn_col=qn, bronze_table=table
     )
-    started = now_utc()
     temporary = f"{CATALOG}.{QUALITY_SCHEMA}.{table}_deduplicated"
     kept.write.format("delta").mode("overwrite").option(
         "overwriteSchema", "true"
     ).saveAsTable(temporary)
     kept = spark.table(temporary)
-    write_quarantine(q.withColumn("source_system", F.lit("dwd")), RID)
-    since = F.lit(started) - F.expr("INTERVAL 30 SECONDS")
-    quarantined = spark.table(QUARANTINE_TABLE).filter(
-        (F.col("run_id") == RID)
-        & (F.col("bronze_table") == table)
-        & (F.col("quarantined_at") >= since)
-    )
+    write_quarantine(q.withColumn("source_system", F.lit("dwd")), RID, table)
+    quarantined = spark.table(QUARANTINE_TABLE).filter(quarantine_filter(table))
     RECONCILIATION[table] = reconciliation_stats(
         df, kept, quarantined, raw_bronze_df=bronze_df
     )
@@ -564,7 +560,9 @@ honda_kept, honda_q = resolve_conflicts(
     ["WeatherStation_Weather_Ta", "WeatherStation_Weather_Igm"],
     bronze_table=HONDA_TABLE,
 )
-write_quarantine(honda_q.withColumn("source_system", F.lit("honda_iot")), RID)
+write_quarantine(
+    honda_q.withColumn("source_system", F.lit("honda_iot")), RID, HONDA_TABLE
+)
 RECONCILIATION[HONDA_TABLE] = reconciliation_stats(honda_bronze, honda_kept, honda_q)
 
 # COMMAND ----------
@@ -674,8 +672,10 @@ imperial_kept, imperial_q = resolve_conflicts(
     [c for c in imperial_src.columns if c not in AW_KEY],
     bronze_table=IMPERIAL_DATASET,
 )
-write_quarantine(metric_q.withColumn("source_system", F.lit(ACCU)), RID)
-write_quarantine(imperial_q.withColumn("source_system", F.lit(ACCU)), RID)
+write_quarantine(metric_q.withColumn("source_system", F.lit(ACCU)), RID, METRIC_DATASET)
+write_quarantine(
+    imperial_q.withColumn("source_system", F.lit(ACCU)), RID, IMPERIAL_DATASET
+)
 RECONCILIATION[METRIC_DATASET] = reconciliation_stats(metric_src, metric_kept, metric_q)
 RECONCILIATION[IMPERIAL_DATASET] = reconciliation_stats(
     imperial_src, imperial_kept, imperial_q
@@ -873,7 +873,7 @@ seattle_src = (
 seattle_kept, seattle_q = resolve_conflicts(
     seattle_src, ["_file", "date"], ["temp"], bronze_table=SEATTLE
 )
-write_quarantine(seattle_q.withColumn("source_system", F.lit(SEATTLE)), RID)
+write_quarantine(seattle_q.withColumn("source_system", F.lit(SEATTLE)), RID, SEATTLE)
 seattle_stats = reconciliation_stats(seattle_src, seattle_kept, seattle_q)
 statistic = lit_map(FILE_STATISTIC)
 seattle_daily = (
@@ -900,6 +900,15 @@ seattle_daily = conform(
     add_semantic_provenance(seattle_daily, SEATTLE, "weather", RID),
     WEATHER_DAILY_COLUMNS,
 )
+
+
+def add_day_completeness(df):
+    """The hours of the Europe/Berlin local day and whether the row has fewer."""
+    hours = hours_of_local_day(F.col("local_date"))
+    return df.withColumn("expected_observation_count", hours).withColumn(
+        "is_incomplete_day", F.col("observation_count") < hours
+    )
+
 
 # The DWD day statistics come from the wide observation table just written.
 STATISTICS = {"min": F.min, "max": F.max, "mean": F.avg}
@@ -950,7 +959,9 @@ derived_daily = (
     )
 )
 derived_daily = conform(
-    add_semantic_provenance(derived_daily, "dwd", "weather_observation", RID),
+    add_semantic_provenance(
+        add_day_completeness(derived_daily), "dwd", "weather_observation", RID
+    ),
     WEATHER_DAILY_COLUMNS,
 )
 
@@ -973,7 +984,7 @@ era5_kept, era5_q = resolve_conflicts(
     [column for column, _ in ERA5_STATISTICS.values()],
     bronze_table=ERA5_TABLE,
 )
-write_quarantine(era5_q.withColumn("source_system", F.lit("era5")), RID)
+write_quarantine(era5_q.withColumn("source_system", F.lit("era5")), RID, ERA5_TABLE)
 era5_stats = reconciliation_stats(era5_src, era5_kept, era5_q)
 era5_stack = ", ".join(
     f"'{name}', cast({column} as double)"
@@ -1015,10 +1026,76 @@ era5_daily = (
     )
 )
 era5_daily = conform(
-    add_semantic_provenance(era5_daily, "era5", ERA5_TABLE, RID),
+    add_semantic_provenance(add_day_completeness(era5_daily), "era5", ERA5_TABLE, RID),
     WEATHER_DAILY_COLUMNS,
 )
-daily = seattle_daily.unionByName(derived_daily).unionByName(era5_daily)
+
+# COMMAND ----------
+
+# DBTITLE 1,Transform -- ERA5 daily values per city (temperature, precipitation, wind)
+# The day is the local day of the city. Wind is km/h in the source, m/s here.
+ERA5_CITY_TABLE = "era5_city_daily"
+# source column -> (variable, statistic, level, native unit, unit, factor)
+ERA5_CITY_VALUES = {
+    "temperature_2m_mean": ("air_temperature", "mean", "2m", "degC", "degC", 1.0),
+    "temperature_2m_max": ("air_temperature", "max", "2m", "degC", "degC", 1.0),
+    "temperature_2m_min": ("air_temperature", "min", "2m", "degC", "degC", 1.0),
+    "precipitation_sum": ("precipitation", "sum", "surface", "mm", "mm", 1.0),
+    "wind_speed_10m_max": ("wind_speed_10m", "max", "10m", "km/h", "m/s", 1 / 3.6),
+    "wind_gusts_10m_max": ("wind_gust_10m", "max", "10m", "km/h", "m/s", 1 / 3.6),
+}
+city_src = read_bronze(ERA5_CITY_TABLE)
+city_kept, city_q = resolve_conflicts(
+    city_src, ["city", "date"], list(ERA5_CITY_VALUES), bronze_table=ERA5_CITY_TABLE
+)
+write_quarantine(
+    city_q.withColumn("source_system", F.lit("era5")), RID, ERA5_CITY_TABLE
+)
+city_stats = reconciliation_stats(city_src, city_kept, city_q)
+city_values = [
+    F.struct(
+        F.lit(column).alias("source_column"),
+        F.lit(variable).alias("variable"),
+        F.lit(name).alias("statistic"),
+        F.lit(level).alias("level"),
+        F.col(column).cast("double").alias("value_native"),
+        F.lit(native).alias("unit_native"),
+        (F.col(column).cast("double") * factor).alias("value"),
+        F.lit(unit).alias("unit"),
+        F.lit("source" if native == unit else "converted").alias("value_origin"),
+    )
+    for column, (variable, name, level, native, unit, factor) in (
+        ERA5_CITY_VALUES.items()
+    )
+]
+city_daily = (
+    city_kept.select("city", "date", F.inline(F.array(*city_values)))
+    .filter(F.col("value").isNotNull())
+    .withColumn("source_location_id", F.col("city"))
+    .withColumn("location_key", location_key("era5", "source_location_id"))
+    .withColumn("local_date", F.to_date(F.col("date"), "yyyy-MM-dd"))
+    .withColumn("date_native", F.col("date"))
+    .withColumn("is_primary", F.lit(True))
+    .withColumn(
+        "derivation_rule",
+        F.when(F.col("value_origin") == "converted", F.lit("km/h -> m/s (/ 3.6)")),
+    )
+    .withColumn("time_basis", F.lit("local_day_of_city"))
+    .withColumn("measurement_basis", F.lit("reanalysis_city"))
+    .withColumn(
+        "daily_key", sha_key("location_key", "local_date", "variable", "statistic")
+    )
+    .withColumn("source_record_id", F.col("daily_key"))
+)
+city_daily = conform(
+    add_semantic_provenance(city_daily, "era5", ERA5_CITY_TABLE, RID),
+    WEATHER_DAILY_COLUMNS,
+)
+daily = (
+    seattle_daily.unionByName(derived_daily)
+    .unionByName(era5_daily)
+    .unionByName(city_daily)
+)
 
 # COMMAND ----------
 
@@ -1042,6 +1119,10 @@ write_inspect_export(
             f"dedup/conflict reconciliation -- {ERA5_TABLE}",
             dict_to_markdown_row(era5_stats),
         ),
+        (
+            f"dedup/conflict reconciliation -- {ERA5_CITY_TABLE}",
+            dict_to_markdown_row(city_stats),
+        ),
     ],
 )
 
@@ -1055,3 +1136,4 @@ export_rejected_values(FINDINGS, COMPONENT)
 # DBTITLE 1,Drop the temporary deduplicated DWD tables
 for _table in _PREPPED:
     spark.sql(f"DROP TABLE IF EXISTS {CATALOG}.{QUALITY_SCHEMA}.{_table}_deduplicated")
+stop_log_batch()

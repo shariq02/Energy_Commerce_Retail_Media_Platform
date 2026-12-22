@@ -29,6 +29,7 @@ from pyspark.sql import functions as F
 SOURCE = "genomics"
 COMPONENT = "silver/genomics/02_entities"
 RID = run_id()
+start_log_batch()  # the log rows are appended once, in the last cell or on a failure
 FINDINGS = "genomics"
 RULES = load_genomics_rules()
 
@@ -620,22 +621,37 @@ reactome = read_genomics_bronze("reactome_pathway_relations").select(
     F.lit("parent_pathway_id,child_pathway_id").alias("source_field"),
 )
 
-# -- Transform -- MedGen relations (direction not stated)
+# -- Transform -- MedGen relations: a relation reads "CUI2 is the REL (RELA) of CUI1"
+SECOND_IS_PARENT = ("PAR", "inverse_isa", "has_ctcae_5_parent")
+SECOND_IS_CHILD = ("CHD", "isa", "ctcae_5_parent_of")
+medgen_relation = F.coalesce(F.nullif(F.col("RELA"), F.lit("")), F.col("REL"))
+second_is_parent = medgen_relation.isin(*SECOND_IS_PARENT)
+has_direction = medgen_relation.isin(*SECOND_IS_PARENT, *SECOND_IS_CHILD)
+
+
+def parent_side_of(first, second):
+    """The value of the parent (or first) side of a MedGen relation."""
+    return F.when(second_is_parent, F.col(second)).otherwise(F.col(first))
+
+
 medgen = (
     read_genomics_bronze("medgen_relations")
     .filter(F.col("SUPPRESS") == "N")
     .select(
         F.col("SAB").alias("ontology"),
-        F.col("CUI1").alias("parent_key"),
-        F.col("CUI2").alias("child_key"),
-        F.coalesce(F.nullif(F.col("RELA"), F.lit("")), F.col("REL")).alias("relation"),
-        F.lit("source_order").alias("direction"),
+        parent_side_of("CUI1", "CUI2").alias("parent_key"),
+        parent_side_of("CUI2", "CUI1").alias("child_key"),
+        medgen_relation.alias("relation"),
+        F.when(has_direction, F.lit("parent_child"))
+        .otherwise(F.lit("source_order"))
+        .alias("direction"),
         F.lit("medgen.relations").alias("source_dataset"),
         F.lit("CUI1,CUI2,REL,RELA").alias("source_field"),
         F.col("RUI").alias("relation_id"),
-        F.col("AUI1").alias("parent_atom_id"),
-        F.col("AUI2").alias("child_atom_id"),
-        F.col("STYPE1").alias("parent_source_type"),
+        parent_side_of("AUI1", "AUI2").alias("parent_atom_id"),
+        parent_side_of("AUI2", "AUI1").alias("child_atom_id"),
+        # the source has the type of the first atom only
+        F.when(~second_is_parent, F.col("STYPE1")).alias("parent_source_type"),
     )
 )
 
@@ -695,3 +711,4 @@ write_inspect_export(
 
 # DBTITLE 1,Check and export -- rejected values of the lenient number reads
 export_rejected_values(FINDINGS, COMPONENT, read_genomics_bronze)
+stop_log_batch()

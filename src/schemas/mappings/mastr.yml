@@ -512,6 +512,8 @@ coded_value_labels:
     ArtDerWasserkraftanlage: "Art der Wasserkraftanlage"
     Art: Sparte
     Einsatzort: Einsatzort
+    Nutzungsbereich: Nutzungsbereich
+    ArtDerSolaranlage: "Art der Solaranlage"
   status_label_hint:   # decoded meaning of the most common operating-status codes (confirm against the pinned catalog)
     "31": planned
     "35": in_operation

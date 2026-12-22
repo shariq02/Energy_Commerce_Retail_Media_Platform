@@ -461,7 +461,7 @@ def test_redispatch_archive_gets_the_regime_column_first(formats, tmp_path):
     assert read == 1
 
 
-def _vg250_zip(tmp_path, rows):
+def _vg250_zip(tmp_path, rows, regions=(("01001000", "DEF01"), ("02000000", "DE600"))):
     openpyxl = pytest.importorskip("openpyxl")
     workbook = openpyxl.Workbook()
     sheet = workbook.active
@@ -470,6 +470,10 @@ def _vg250_zip(tmp_path, rows):
     sheet.append(["LKZ", "AGS", "GEN", "LON_DEZ", "LAT_DEZ"])
     for row in rows:
         sheet.append(row)
+    region_sheet = workbook.create_sheet("VGTB_VZ_GEM")
+    region_sheet.append(["AGS_G", "NUTS3_CODE"])
+    for row in regions:
+        region_sheet.append(row)
     workbook_path = tmp_path / "v.xlsx"
     workbook.save(workbook_path)
     return _write_zip(
@@ -486,10 +490,18 @@ def test_vg250_points_keep_the_key_padded_and_the_coordinates(formats, tmp_path)
     path = _vg250_zip(tmp_path, rows)
     batches, read = _first(formats.parse_vg250_points, path, "12-31")[0]
     frame = batches["municipality_point"]
-    assert list(frame.columns) == ["AGS", "LON_DEZ", "LAT_DEZ"]
+    assert list(frame.columns) == ["AGS", "LON_DEZ", "LAT_DEZ", "NUTS3_CODE"]
+    assert frame["NUTS3_CODE"].tolist() == ["DEF01", "DE600"]
     assert frame["AGS"].tolist() == ["01001000", "02000000"]
     assert frame["LON_DEZ"].tolist() == ["9.43", "10"]
     assert read == 2
+
+
+def test_vg250_municipality_without_a_nuts_code_stops_the_stage(formats, tmp_path):
+    rows = [["DE", "01001000", "A", 9.43, 54.78]]
+    path = _vg250_zip(tmp_path, rows, regions=[("02000000", "DE600")])
+    with pytest.raises(RuntimeError, match="NUTS 3"):
+        _first(formats.parse_vg250_points, path, "12-31")
 
 
 def test_vg250_point_with_a_coordinate_that_is_no_number_stops_the_stage(
@@ -700,6 +712,12 @@ def test_a_quoted_field_keeps_its_separator_and_loses_its_quotes(tmp_path):
     assert quoted.loc[0, "brief_title"] == 'Trial A | B "x"'
     assert quoted.loc[0, "overall_status"] == "COMPLETED"
     assert plain.loc[0, "brief_title"].startswith('"')  # the default stays as it was
+
+
+def test_quoted_header_names_lose_their_quotes(tmp_path):
+    path = _plain(tmp_path / "orders.csv", '"order_id","price"\n"a","1"\n')
+    frame = pd.concat(read_table(path, sep=","))
+    assert list(frame.columns) == ["order_id", "price"]
 
 
 def test_skip_lines_finds_the_gct_header(tmp_path):
@@ -2276,7 +2294,7 @@ def test_fetch_openalex_keeps_a_short_answer_apart(genomics, monkeypatch, tmp_pa
 
 
 def test_the_openalex_stage_asks_for_the_owner_filter(genomics, config):
-    (entry,) = [e for e in config["stages"] if e["source"] == "openalex"]
+    entry, topics = [e for e in config["stages"] if e["source"] == "openalex"]
     ((_, url, name),) = genomics.stage_files(entry, config["vars"])
     assert entry["fetch"] == "openalex"
     assert name == "works.jsonl"
@@ -2284,6 +2302,20 @@ def test_the_openalex_stage_asks_for_the_owner_filter(genomics, config):
     assert '"last-mile delivery"' in url
     assert "type:article,publication_year:>2009,has_abstract:true" in url
     assert "api_key" not in url
+    ((_, url, name),) = genomics.stage_files(topics, config["vars"])
+    assert (topics["datasets"], topics["fetch"]) == (["topics"], "openalex")
+    assert name == "topics.jsonl"
+    assert url.endswith("/topics?select=id,display_name")
+
+
+def test_parse_openalex_topics_gives_the_id_and_the_name(genomics, tmp_path):
+    path = tmp_path / "topics.jsonl"
+    lines = [{"id": "T1", "display_name": "Solar energy"}, {"id": "T2"}]
+    path.write_text("\n".join(json.dumps(line) for line in lines), encoding="utf-8")
+    ((batches, read),) = list(genomics.parse_openalex_topics(path, ""))
+    assert read == 2
+    assert list(batches["topics"].columns) == ["id", "display_name"]
+    assert batches["topics"].iloc[0]["display_name"] == "Solar energy"
 
 
 def test_dataset_files_name_each_dataset_by_the_tag_of_its_file(genomics, tmp_path):

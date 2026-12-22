@@ -76,6 +76,12 @@ for merge in merges:
         lacking = sorted(set(kept) - present)
         if lacking:
             raise RuntimeError(f"{column} lacks {lacking}")
+        loaded_kept = sorted(v for v in kept if merge["parts"].get(v) in known)
+        if loaded_kept:  # an upload that Silver would never read
+            raise RuntimeError(
+                f"{column} {loaded_kept}: a kept value has a part folder (an upload); "
+                "a merge never rebuilds a kept value"
+            )
         for value, part in merge["parts"].items():
             if value in kept or part not in known:
                 continue  # a kept value stays; a part with no folder was merged before

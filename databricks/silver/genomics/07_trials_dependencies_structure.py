@@ -29,6 +29,7 @@ from pyspark.sql import functions as F
 SOURCE = "genomics"
 COMPONENT = "silver/genomics/07_trials_dependencies_structure"
 RID = run_id()
+start_log_batch()  # the log rows are appended once, in the last cell or on a failure
 FINDINGS = "genomics"
 RULES = load_genomics_rules()
 text = source_text
@@ -65,9 +66,27 @@ eligibilities = read_genomics_bronze("aact_eligibilities").select(
         for src, dst in TRIAL_ELIGIBILITY_COLUMNS.items()
     ],
 )
+DESIGNS = "aact.designs"
+
+
+def trial_value(column, kind, dataset):
+    """An AACT column as text, number, or a boolean of the texts `t` and `f`."""
+    if kind == "boolean":
+        return lit_map({"t": True, "f": False})[text(column, dataset)]
+    return number(column, kind, dataset) if kind == "double" else text(column, dataset)
+
+
+designs = read_genomics_bronze("aact_designs").select(
+    text("nct_id", DESIGNS).alias("nct_id"),
+    *[
+        trial_value(src, kind, DESIGNS).alias(dst)
+        for src, (dst, kind) in TRIAL_DESIGN_COLUMNS.items()
+    ],
+)
 trial = (
     studies.filter(F.col("nct_id").isNotNull())
     .join(eligibilities, "nct_id", "left")
+    .join(designs, "nct_id", "left")
     .withColumn("source_dataset", F.lit(STUDIES))
     .withColumn("_srid", F.col("nct_id"))
 )
@@ -88,12 +107,97 @@ write_inspect_export(
         "trials_without_eligibility": lambda t: t.filter(
             F.col("eligibility_criteria").isNull()
         ).count(),
+        "trials_without_a_design": lambda t: t.filter(
+            F.col("allocation").isNull()
+            & F.col("masking").isNull()
+            & F.col("primary_purpose").isNull()
+        ).count(),
         "trials_by_study_type": lambda t: str(
             {
                 r["study_type"]: r["count"]
                 for r in t.groupBy("study_type").count().collect()
             }
         ),
+    },
+)
+
+# COMMAND ----------
+
+
+# DBTITLE 1,Build -- clinical_trial_outcome and clinical_trial_outcome_analysis
+def trial_rows(bronze_table, dataset, id_column, columns, table):
+    """The rows of one AACT table with the source id as the key."""
+    rows = read_genomics_bronze(bronze_table).select(
+        text("id", dataset).alias(id_column),
+        text("nct_id", dataset).alias("nct_id"),
+        *[
+            trial_value(src, kind, dataset).alias(dst)
+            for src, (dst, kind) in columns.items()
+        ],
+        F.lit(dataset).alias("source_dataset"),
+        text("id", dataset).alias("_srid"),
+    )
+    return conform_genomics(add_genomics_provenance(rows, "_srid", RID), table)
+
+
+outcome = trial_rows(
+    "aact_outcomes",
+    "aact.outcomes",
+    "outcome_id",
+    TRIAL_OUTCOME_COLUMNS,
+    "clinical_trial_outcome",
+)
+analysis = trial_rows(
+    "aact_outcome_analyses",
+    "aact.outcome_analyses",
+    "analysis_id",
+    TRIAL_OUTCOME_ANALYSIS_COLUMNS,
+    "clinical_trial_outcome_analysis",
+)
+
+# COMMAND ----------
+
+# DBTITLE 1,Write, inspect and export -- clinical_trial_outcome
+write_inspect_export(
+    outcome,
+    "clinical_trial_outcome",
+    source=SOURCE,
+    component=COMPONENT,
+    rid=RID,
+    findings=FINDINGS,
+    key_cols=["outcome_id"],
+    skip_distinct=frozenset({"title", "description", "analysis_population"}),
+    strict=True,
+    expected_rows=read_genomics_bronze("aact_outcomes").count(),
+)
+
+# COMMAND ----------
+
+# DBTITLE 1,Write, inspect and export -- clinical_trial_outcome_analysis
+write_inspect_export(
+    analysis,
+    "clinical_trial_outcome_analysis",
+    source=SOURCE,
+    component=COMPONENT,
+    rid=RID,
+    findings=FINDINGS,
+    key_cols=["analysis_id"],
+    skip_distinct=frozenset(
+        {
+            "non_inferiority_description",
+            "p_value_description",
+            "method_description",
+            "estimate_description",
+            "groups_description",
+            "other_analysis_description",
+        }
+    ),
+    strict=True,
+    expected_rows=read_genomics_bronze("aact_outcome_analyses").count(),
+    extra_checks={
+        "analyses_without_an_outcome": lambda t: t.join(
+            read_silver("clinical_trial_outcome"), "outcome_id", "left_anti"
+        ).count()
     },
 )
 
@@ -409,3 +513,4 @@ write_inspect_export(
 
 # DBTITLE 1,Check and export -- rejected values of the lenient number reads
 export_rejected_values(FINDINGS, COMPONENT, read_genomics_bronze)
+stop_log_batch()

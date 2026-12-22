@@ -958,6 +958,50 @@ def test_repo_root_resolves_to_the_actual_repo(silver):
     assert Path(root) == REPO_ROOT
 
 
+def test_strict_faults_name_repeated_keys_and_a_wrong_row_count(silver):
+    faults = silver["strict_faults"]
+    assert faults({"duplicate_keys": 0, "rows": 5}, 5) == []
+    assert faults({"duplicate_keys": 0, "rows": 5}) == []
+    assert len(faults({"duplicate_keys": 2, "rows": 4}, 5)) == 2
+
+
+def test_quarantine_filter_names_the_table_and_its_rules(silver):
+    assert silver["quarantine_filter"]("t", ("a", "b")) == (
+        "bronze_table = 't' AND rule_id IN ('a', 'b')"
+    )
+
+
+def test_only_two_weather_families_have_a_stuck_reading_flag(silver):
+    names = silver["weather_flag_names"]
+    assert "stuck_reading" in names("temperature")
+    assert "stuck_reading" in names("solar_radiation")
+    assert "stuck_reading" not in names("precipitation")
+
+
+def test_a_failed_check_stops_the_run(silver):
+    results = silver["CHECK_RESULTS"]
+    before = list(results)
+    try:
+        results[:] = [("a", "PASS", ""), ("b", "INFO", "")]
+        silver["stop_on_failed_checks"]()
+        results.append(("c", "FAIL", "2 rows"))
+        with pytest.raises(RuntimeError, match=r"c \(2 rows\)"):
+            silver["stop_on_failed_checks"]()
+    finally:
+        results[:] = before
+
+
+def test_connected_labels_give_the_smallest_member_of_each_group(genomics):
+    labels = genomics["connected_labels"]([("c", "b"), ("b", "a"), ("x", "y")])
+    assert labels == {"a": "a", "b": "a", "c": "a", "x": "x", "y": "x"}
+
+
+def test_the_reference_day_is_the_rules_value_or_the_run_day(genomics):
+    day = genomics["as_of_text"]
+    assert day({"as_of_date": ""}, "silver-20261222T101112") == "20261222"
+    assert day({"as_of_date": "2026-11-30"}, "silver-20261222T101112") == "20261130"
+
+
 def test_keep_newest_files_keeps_the_newest_and_the_protected(silver, tmp_path):
     for n in range(1, 7):
         (tmp_path / f"x_schema_v{n:03d}.md").write_text("a", encoding="utf-8")
@@ -1215,11 +1259,11 @@ def rules(genomics):
     return genomics["load_genomics_rules"]()
 
 
-def test_the_two_schemas_hold_twelve_and_twenty_eight_tables(genomics):
+def test_the_two_schemas_hold_twelve_and_thirty_tables(genomics):
     reference = genomics["GENOMICS_REFERENCE_TABLES"]
     main = genomics["GENOMICS_MAIN_TABLES"]
     assert len(reference) == 12
-    assert len(main) == 28
+    assert len(main) == 30
     assert reference.isdisjoint(main)
 
 
@@ -1873,7 +1917,7 @@ def test_every_gene_field_has_a_precedence_list_or_is_unranked(genomics, rules):
     assert set(genomics["GENE_FIELDS"]) == ranked | unranked
 
 
-def test_all_thirty_one_tables_have_a_declared_structure(genomics):
+def test_all_genomics_tables_have_a_declared_structure(genomics):
     declared = set(genomics["GENOMICS_STRUCTURES"])
     tables = genomics["GENOMICS_REFERENCE_TABLES"] | genomics["GENOMICS_MAIN_TABLES"]
     assert declared == tables
@@ -2047,10 +2091,97 @@ def test_no_declared_column_is_an_array_struct_or_map(layer, genomics) -> None:
     assert not nested, nested
 
 
-def test_the_energy_and_commerce_tables_number_36() -> None:
+def test_the_semantic_tables_number_54() -> None:
     ns = _semantic_namespace()
     tables = set(ns["SEMANTIC_STRUCTURES"]) | set(ns["SEMANTIC_MEMBER_STRUCTURES"])
-    assert len(tables) == 36
+    assert len(tables) == 54
+    schemas = [ns["semantic_target_schema"](t) for t in tables]
+    assert schemas.count("literature_silver") == 2
+    assert schemas.count("logistics_silver") == 13
+
+
+def test_no_semantic_structure_is_wider_than_140_columns_or_repeats_one() -> None:
+    for table, columns in _semantic_namespace()["SEMANTIC_STRUCTURES"].items():
+        names = [name for name, _ in columns]
+        assert len(names) == len(set(names)), table
+        if table in ("rail_incident", "logistics_place", "freight_statistic"):
+            assert len(names) <= 140, table
+
+
+def test_every_waybill_label_has_its_code_column_and_code_list() -> None:
+    ns = _semantic_namespace()
+    lists = yaml.safe_load(
+        (_SCHEMAS / "reference" / "rail_waybill_codes.yml").read_text(encoding="utf-8")
+    )
+    codes = {column for column, _ in ns["WAYBILL_COLUMNS"].values()}
+    for label, (code, code_list) in ns["WAYBILL_LABELS"].items():
+        assert code in codes, label
+        assert lists[code_list], label
+    for name, entries in lists.items():
+        assert all(isinstance(k, str) and v for k, v in entries.items()), name
+    assert all(len(code) == 5 for code in lists["commodity"])
+    assert {code[:2] for code in lists["commodity"]} <= set(lists["commodity_group"])
+
+
+def test_the_literature_themes_are_the_phrases_of_the_search() -> None:
+    config = yaml.safe_load(
+        (REPO_ROOT / "scripts" / "download" / "sources.yml").read_text(encoding="utf-8")
+    )
+    search = config["vars"]["openalex_search"].lower()
+    themes = _semantic_namespace()["LITERATURE_SEARCH_THEMES"]
+    assert len(themes) == 15
+    for theme, groups in themes.items():
+        assert all(term in search for terms in groups for term in terms), theme
+
+
+def test_every_silver_notebook_stores_its_held_log_rows() -> None:
+    """A notebook that holds the log rows appends them before it can stop the run,
+    and drops the temporary tables that it writes."""
+    for nb in silver_notebooks(_SILVER):
+        text = nb.read_text(encoding="utf-8")
+        if "start_log_batch()" not in text:
+            continue
+        end = text.rindex("stop_log_batch()")
+        assert text.index("start_log_batch()") < end, nb.name
+        if "stop_on_failed_checks()" in text:
+            assert end < text.rindex("stop_on_failed_checks()"), nb.name
+        if "store_temporary(" in text or "store_clinvar_frame(" in text:
+            assert "drop_temporary_tables()" in text, nb.name
+
+
+def test_a_failed_table_write_stores_the_held_log_rows(silver, monkeypatch) -> None:
+    class _Writer:
+        def saveAsTable(self, table):
+            raise RuntimeError("write failed")
+
+    flushed = []
+    monkeypatch.setitem(silver, "flush_log_batch", lambda: flushed.append(True))
+    with pytest.raises(RuntimeError, match="write failed"):
+        silver["save_table"](_Writer(), "a.b.c")
+    assert flushed == [True]
+
+
+def test_no_silver_notebook_writes_a_quarantine_without_its_table() -> None:
+    """`write_quarantine` replaces the rows of one table: the name is required."""
+    calls = 0
+    for nb in silver_notebooks(_SILVER):
+        for node in ast.walk(ast.parse(nb.read_text(encoding="utf-8"))):
+            if (
+                isinstance(node, ast.Call)
+                and getattr(node.func, "id", "") == "write_quarantine"
+            ):
+                calls += 1
+                assert len(node.args) >= 3, f"{nb.name}:{node.lineno}"
+    assert calls > 10
+
+
+def test_the_newest_smard_staging_wins() -> None:
+    """A later staging repeats weeks with changed values."""
+    text = (_SILVER / "energy" / "03_energy_observation.py").read_text(encoding="utf-8")
+    pattern = re.search(r'_staged_at = F\.regexp_extract\([^,]+, r"([^"]+)"', text)
+    found = re.search(pattern[1], "x/smard_chunk_00001_202612011530.parquet")
+    assert found[1] == "202612011530"
+    assert 'filter(F.col("_staged_at") == F.col("_newest"))' in text
 
 
 def test_every_member_structure_carries_its_members_and_discriminators(
@@ -2126,12 +2257,13 @@ def test_every_genomics_table_is_classified_in_its_own_schema(registry_rows):
         assert {r["target_schema"] for r in mine} == {expected}, table
 
 
-def test_the_registry_places_twelve_and_twenty_eight_genomics_tables(registry_rows):
+def test_the_registry_places_twelve_and_thirty_genomics_tables(registry_rows):
     per_schema: dict[str, set[str]] = {}
     for r in registry_rows:
         per_schema.setdefault(r["target_schema"], set()).add(r["table_name"])
     assert len(per_schema["genomics_silver_reference"]) == 12
-    assert len(per_schema["genomics_silver"]) == 28
+    assert len(per_schema["genomics_silver"]) == 30
+    assert "commerce_silver_reference" not in per_schema
 
 
 def test_every_gold_read_silver_target_is_registered(registry_rows) -> None:
@@ -3604,5 +3736,8 @@ def test_dim_geography_seed_is_nation_plus_sixteen_states() -> None:
     consts = _module_consts()
     bl = consts["_BUNDESLAENDER"]
     assert len(bl) == 16
-    codes = [c for c, _ in bl]
+    codes = [c for c, _, _ in bl]
     assert codes == [f"{i:02d}" for i in range(1, 17)]
+    regions = {nuts for _, _, nuts in bl}
+    assert len(regions) == 16
+    assert all(re.fullmatch(r"DE[0-9A-G]", nuts) for nuts in regions)

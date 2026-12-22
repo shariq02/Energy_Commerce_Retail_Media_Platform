@@ -19,6 +19,9 @@
 # MAGIC source whose folders all passed. One source folder in the landing Volume is one
 # MAGIC run. A file adds its rows, or replaces the rows of the file of the same name;
 # MAGIC other rows stay, so a repeat run adds nothing twice.
+# MAGIC
+# MAGIC `GATE_ONLY = True` loads nothing: it runs the standard gate over the stored
+# MAGIC tables (of `RUN_SOURCES`, or all) and writes their findings sections again.
 
 # COMMAND ----------
 
@@ -41,8 +44,11 @@ from pyspark.sql import functions as F
 
 # DBTITLE 1,Configuration
 RUN_SOURCES = []  # empty = every source with a file in the landing Volume
+GATE_ONLY = False  # True: no load, the gate runs over the stored tables
 PART = None  # a label: write each table only as this part (a split source, a later run)
 FINDINGS = "src/findings/bronze_findings/bronze_load.md"
+COMPONENT = "bronze/01_load_bronze"
+RID = stage_run_id("bronze")
 
 CSV_OPTIONS = {
     "header": "true",
@@ -389,8 +395,12 @@ FREIGHT_RAIL_DATASETS = [
 NEW_ECOSYSTEM_SOURCES = {
     "openalex": {
         "ecosystem": "literature",
-        "datasets": [("works", "openalex_works", None)],
+        "datasets": [
+            ("works", "openalex_works", None),
+            ("topics", "openalex_topics", None),
+        ],
         "part_column": "publication_year",
+        "part_tables": ["openalex_works"],
         "options": {**STAGED_CSV, "multiLine": "true"},  # abstracts hold line breaks
     },
     "lade": {
@@ -707,7 +717,12 @@ for source in RUN_SOURCES or SOURCES:
             p for p in paths if pattern.match(p.rsplit("/", 1)[-1])
         )
 selected = list(RUN_SOURCES) or [s for s in plan if any(plan[s].values())]
-if not selected:
+without_files = [s for s in selected if not any(plan[s].values())]
+if GATE_ONLY:
+    selected = []  # nothing is loaded and no landing file is removed
+elif without_files:
+    raise RuntimeError(f"FAIL  no file for {without_files} in {landing_root()}")
+elif not selected:
     raise RuntimeError(f"FAIL  no Bronze file in {landing_root()}")
 plan = {source: plan[source] for source in selected}
 claim_files(plan, seen)
@@ -854,6 +869,7 @@ for source in selected:
         counts = staged_counts(source, present)
         result = {
             "source": source,
+            "ecosystem": spec["ecosystem"],
             "table": table,
             "files": len(files),
             "rows": None,
@@ -921,15 +937,41 @@ for source in selected:
 
 # COMMAND ----------
 
+# DBTITLE 1,List the stored tables (GATE_ONLY)
+if GATE_ONLY:
+    wanted = {t for s in RUN_SOURCES for _, t, _ in SOURCES[s]["datasets"]}
+    source_of = {t: s for s in SOURCES for _, t, _ in SOURCES[s]["datasets"]}
+    for table, ecosystem in sorted(bronze_tables().items()):
+        if wanted and table not in wanted:
+            continue
+        load_results.append(
+            {
+                "source": source_of.get(table, ecosystem),
+                "ecosystem": ecosystem,
+                "table": table,
+                "files": 0,
+                "rows": 0,
+                "folders": [(bronze_folder(ecosystem, table), None)],
+                "validated": False,
+                "error": None,
+                "expected": set(),
+                "column": None,
+                "paths": [],
+            }
+        )
+    absent = sorted(wanted - {r["table"] for r in load_results})
+    if absent or not load_results:
+        raise RuntimeError(f"FAIL  no stored table for {absent or bronze_root()}")
+
+# COMMAND ----------
+
 # DBTITLE 1,Run the standard gate on each written folder
 for result in load_results:
     if result["rows"] is None:
         continue
     result["gates"] = []
     error = None
-    table_folder = bronze_folder(
-        SOURCES[result["source"]]["ecosystem"], result["table"]
-    )
+    table_folder = bronze_folder(result["ecosystem"], result["table"])
     gated = result["folders"]
     if len(gated) > 1:  # many part folders: one gate over the table folder
         gated = [(table_folder, None)]
@@ -938,6 +980,8 @@ for result in load_results:
         result["gates"].append((folder, gate))
         print(f"GATE  {folder.removeprefix(bronze_root() + '/')}: {gate_line(gate)}")
         error = error or gate["error"]
+    if GATE_ONLY:
+        result["rows"] = result["gates"][0][1]["rows"]
     if not error and result["column"] and result["expected"]:
         found_values = {
             row[0]
@@ -956,9 +1000,27 @@ for result in load_results:
 
 # COMMAND ----------
 
+# DBTITLE 1,Write each gate result to the quality audit log
+for result in load_results:
+    audit(
+        COMPONENT,
+        result["source"],
+        f"gate_rows:{result['table']}",
+        result["rows"],
+        status="PASS" if result["validated"] else "FAIL",
+        error=result["error"],
+        rid=RID,
+        stage="bronze",
+    )
+flush_logs()
+
+# COMMAND ----------
+
 # DBTITLE 1,Compare tables that repeat another table
 overlap_rows: list[tuple] = []
-for source in selected:
+for source in dict.fromkeys(
+    r["source"] for r in load_results if r["source"] in SOURCES
+):
     for table, other in SOURCES[source].get("overlaps", []):
         counts = {}
         for name in (table, other):
@@ -1040,6 +1102,6 @@ for source in selected:
 # COMMAND ----------
 
 # DBTITLE 1,Summary
-print_summary("BRONZE LOAD", load_results)
+print_summary("BRONZE GATE" if GATE_ONLY else "BRONZE LOAD", load_results)
 if not all(r["validated"] for r in load_results):
     raise RuntimeError("FAIL  at least one table did not load; see the lines above")

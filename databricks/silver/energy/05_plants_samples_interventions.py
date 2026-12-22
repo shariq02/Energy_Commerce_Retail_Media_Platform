@@ -36,6 +36,7 @@ from pyspark.sql.window import Window
 COMPONENT = "silver/energy/05_plants_samples_interventions"
 FINDINGS = "energy"
 RID = run_id()
+start_log_batch()  # the log rows are appended once, in the last cell or on a failure
 NO_TEXT = F.lit(None).cast("string")
 
 # Power plant list
@@ -85,6 +86,7 @@ REAL_CARRIERS = [_fold(k) for k in LABELS["energietraeger"]["map"]] + ["insgesam
 CCPP_SOURCE = "power_plant_ccpp"
 CCPP_ROOT = "/Volumes/samples/databricks/datasets/power-plant"
 KEEP_FILE = "Sheet1.tsv"
+DOCUMENTED_SAMPLE_ROWS = 9568
 CCPP_FIELDS = {
     "AT": "ambient_temperature_degc",
     "V": "exhaust_vacuum_cm_of_mercury",
@@ -149,7 +151,7 @@ plants, capacity_q = value_quarantine(
     source_system=PLANT_SOURCE,
     bronze_table=PLANT_BT,
 )
-write_quarantine(capacity_q, RID)
+write_quarantine(capacity_q, RID, PLANT_BT, ("german_comma_decimal",))
 
 # Bundesland to AGS (Germany rows).
 _ags = bundesland_ags("federal_state")
@@ -234,7 +236,7 @@ plan, footnote_q = row_quarantine(
     source_system=PLANT_SOURCE,
     bronze_table=PLAN_BT,
 )
-write_quarantine(footnote_q, RID)
+write_quarantine(footnote_q, RID, PLAN_BT, ("capacity_additions_footnote_rows",))
 for c in PLAN_NUM_COLS:
     plan = plan.withColumn(c, F.col(c).cast("double"))
 # Section derived from content: the source has no row order.
@@ -255,7 +257,7 @@ plan = (
     .withColumn("energietraeger", F.trim(F.col("energietraeger")))
     .withColumn("is_total", _fold(F.col("energietraeger")) == "insgesamt")
     .withColumnRenamed("energietraeger", "energy_carrier")
-    .withColumnRenamed("2026_2029_total", "retiring_capacity_total_2026_2029_mw")
+    .withColumnRenamed("2026_2029_total", "capacity_total_2026_2029_mw")
     .withColumn("carrier_key", energy_carrier_key(F.col("energy_carrier")))
 )
 plan = within_group_ordinal(
@@ -362,13 +364,14 @@ write_inspect_export(
     key_cols=["sample_key"],
     writer=write_semantic,
     extra_checks={
-        "rows_equal_documented_9568": lambda t: t.count() == 9568,
         "exact_repeats": lambda t: t.filter(F.col("repeat_index") > 1).count(),
         "relative_humidity_above_100": lambda t: t.filter(
             F.col("relative_humidity_above_100")
         ).count(),
     },
     extra_blocks=[("file copies (rows, content hash)", rows_to_markdown(file_proof))],
+    strict=True,
+    expected_rows=DOCUMENTED_SAMPLE_ROWS,
 )
 
 # COMMAND ----------
@@ -378,7 +381,7 @@ grid_bronze = read_bronze(GRID_BT)
 _kept, _q = resolve_conflicts(
     grid_bronze, grid_bronze.columns, grid_bronze.columns, bronze_table=GRID_BT
 )
-write_quarantine(_q.withColumn("source_system", F.lit(GRID_SOURCE)), RID)
+write_quarantine(_q.withColumn("source_system", F.lit(GRID_SOURCE)), RID, GRID_BT)
 grid_reconciliation = reconciliation_stats(grid_bronze, _kept, _q)
 
 # Are the 22:00/23:00 start spikes Berlin midnight in UTC? If the stamps are UTC,
@@ -501,11 +504,13 @@ for area in MARKET_AREA_VALUES:
 # Affected unit: exact normalised name match to the plant register (first pass
 # only; its match rate decides whether a fuzzy pass is warranted).
 _plants = (
-    power_plant_register.select("plant_name")
-    .dropna()
+    power_plant_register.filter(F.col("plant_name").isNotNull())
     .withColumn("_norm_plant", _normalise("plant_name"))
     .groupBy("_norm_plant")
-    .agg(F.min("plant_name").alias("plant_name"))
+    .agg(
+        F.min("plant_name").alias("plant_name"),
+        (F.countDistinct("plant_name") > 1).alias("_several_plants"),
+    )
 )
 events = (
     events.withColumn("_norm_affected", _normalise("affected_asset_text"))
@@ -513,11 +518,11 @@ events = (
     .withColumn("affected_unit_match_name", F.col("plant_name"))
     .withColumn(
         "affected_unit_match_confidence",
-        F.when(F.col("plant_name").isNotNull(), F.lit("exact_normalised")).otherwise(
-            F.lit("unmatched")
-        ),
+        F.when(F.col("plant_name").isNull(), F.lit("unmatched"))
+        .when(F.col("_several_plants"), F.lit("exact_normalised_ambiguous"))
+        .otherwise(F.lit("exact_normalised")),
     )
-    .drop("_norm_affected", "_norm_plant", "plant_name")
+    .drop("_norm_affected", "_norm_plant", "plant_name", "_several_plants")
 )
 
 # Quality flags.
@@ -549,6 +554,8 @@ write_quarantine(
         GRID_BT,
     ),
     RID,
+    GRID_BT,
+    ("inverted_measure_window",),
 )
 events = conform(events, GRID_INTERVENTION_EVENT_COLUMNS)
 
@@ -580,9 +587,7 @@ write_inspect_export(
             )
         ).count(),
         "affected_unit_match_rate": lambda t: (
-            t.filter(
-                F.col("affected_unit_match_confidence") == "exact_normalised"
-            ).count()
+            t.filter(F.col("affected_unit_match_confidence") != "unmatched").count()
             / max(t.count(), 1)
         ),
     },
@@ -602,12 +607,16 @@ iot_raw = (
     spark.read.option("recursiveFileLookup", True)
     .option("pathGlobFilter", "*.json")
     .json(IOT_ROOT)
+    # the address itself goes to no table, also not to the quarantine
+    .withColumn("ip", F.sha2(F.trim("ip"), 256))
 )
 _content = [c for c in iot_raw.columns if c != "device_id"]
 _kept_iot, _q_iot = resolve_conflicts(
     iot_raw, ["device_id"], _content, bronze_table="iot_devices"
 )
-write_quarantine(_q_iot.withColumn("source_system", F.lit(IOT_SOURCE)), RID)
+write_quarantine(
+    _q_iot.withColumn("source_system", F.lit(IOT_SOURCE)), RID, "iot_devices"
+)
 iot_reconciliation = reconciliation_stats(iot_raw, _kept_iot, _q_iot)
 
 # COMMAND ----------
@@ -615,7 +624,7 @@ iot_reconciliation = reconciliation_stats(iot_raw, _kept_iot, _q_iot)
 # DBTITLE 1,Transform -- device_telemetry_snapshot (one row per device, epoch milliseconds)
 devices = (
     _kept_iot.withColumn("source_device_id", F.col("device_id").cast("string"))
-    .withColumn("ip_address", F.col("ip"))
+    .withColumn("ip_address_hash", F.col("ip"))
     .withColumn("latitude", F.col("latitude").cast("double"))
     .withColumn("longitude", F.col("longitude").cast("double"))
     .withColumn("country_code", F.col("cca2"))
@@ -666,3 +675,4 @@ write_inspect_export(
 
 # DBTITLE 1,Check and export -- rejected values of the lenient parsers
 export_rejected_values(FINDINGS, COMPONENT)
+stop_log_batch()

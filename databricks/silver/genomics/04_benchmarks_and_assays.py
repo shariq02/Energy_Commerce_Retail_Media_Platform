@@ -28,6 +28,7 @@ from pyspark.sql import functions as F
 SOURCE = "genomics"
 COMPONENT = "silver/genomics/04_benchmarks_and_assays"
 RID = run_id()
+start_log_batch()  # the log rows are appended once, in the last cell or on a failure
 FINDINGS = "genomics"
 RULES = load_genomics_rules()
 
@@ -199,9 +200,16 @@ parts.append(
 )
 
 # -- Transform -- union and provenance
+all_parts = _union(parts).distinct()
+sets_per_variant = (
+    all_parts.filter(F.col("variant_key").isNotNull())
+    .groupBy("variant_key")
+    .agg(F.countDistinct("benchmark_set").cast("int").alias("benchmark_set_count"))
+)
 benchmark = (
-    _union(parts)
-    .distinct()
+    all_parts.drop("benchmark_set_count", "is_in_several_benchmark_sets")
+    .join(sets_per_variant, "variant_key", "left")
+    .withColumn("is_in_several_benchmark_sets", F.col("benchmark_set_count") > 1)
     .withColumn(
         "_srid",
         sha_key(
@@ -252,6 +260,12 @@ write_inspect_export(
         "records_without_a_variant_key": written.filter(
             F.col("variant_key").isNull() & F.col("contig").isNotNull()
         ).count(),
+        "variants_in_several_sets": written.filter(
+            F.col("is_in_several_benchmark_sets")
+        )
+        .select("variant_key")
+        .distinct()
+        .count(),
     },
 )
 
@@ -531,3 +545,4 @@ write_inspect_export(
 
 # DBTITLE 1,Check and export -- rejected values of the lenient number reads
 export_rejected_values(FINDINGS, COMPONENT, read_genomics_bronze)
+stop_log_batch()

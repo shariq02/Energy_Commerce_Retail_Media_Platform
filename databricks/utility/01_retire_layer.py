@@ -23,7 +23,7 @@
 # MAGIC `bronze` and `genomics_bronze` to the Bronze Volume as zstd Parquet folders,
 # MAGIC compare rows and columns with the table, and drop a table only when its folder
 # MAGIC matches; a merged table gets one folder per value; the earlier `current` ClinVar
-# MAGIC rows get their release tag), `fresh` (drop the tables of the six Silver schemas,
+# MAGIC rows get their release tag), `fresh` (drop the tables of the Silver schemas,
 # MAGIC keep the schemas, before a rebuild from Bronze; the Bronze Volume must hold
 # MAGIC tables) or `fresh_gold` (the same for the Gold schemas before a rebuild from
 # MAGIC Silver). `stale_tables` drops, in the Gold and analytics schemas, only the tables
@@ -52,7 +52,7 @@ FINDINGS_SUBDIR = "src/inventory"
 
 # "export_bronze": copy the Bronze tables to the Bronze Volume, drop the tables whose
 # folder matches (the schema `genomics_bronze` goes with DROP_SCHEMAS).
-# "fresh": drop the tables of the six Silver schemas (the schemas stay) before a
+# "fresh": drop the tables of the Silver schemas (the schemas stay) before a
 # rebuild from Bronze; the Bronze Volume must hold tables first.
 # "fresh_gold": drop the tables of the Gold schemas before a rebuild from Silver.
 # "stale_tables": drop the Gold and analytics tables written before CUTOFF.
@@ -100,9 +100,10 @@ RETIREMENTS_BY_MODE = {
                 "energy_silver",
                 "energy_silver_reference",
                 "commerce_silver",
-                "commerce_silver_reference",
                 "genomics_silver",
                 "genomics_silver_reference",
+                "literature_silver",
+                "logistics_silver",
             ],
             "successor": [],
             "keep_schema": True,
@@ -257,7 +258,9 @@ if MODE == "stale_tables":
                 stale_rows.append((schema, table, None, "no", "keep (no column)"))
                 continue
             at = last_write[schema, table]
-            if at is None or at < cutoff:
+            if at is None:  # no write in the history: the age is unknown
+                decision = "keep (no write in the history)"
+            elif at < cutoff:
                 old.append(table)
                 decision = "old"
             else:

@@ -36,6 +36,7 @@ SOURCE = "dwd"
 COMPONENT = "silver/energy/01_weather_reference"
 FINDINGS = "energy"
 RID = run_id()
+start_log_batch()  # the log rows are appended once, in the last cell or on a failure
 
 CONTRACT = load_contract(SOURCE)
 MAPPING = load_mapping(SOURCE)
@@ -79,6 +80,9 @@ CITY_REGION = {
     "braunschweig": "Niedersachsen",
 }
 ERA5_TABLE = "era5_wind_100m_daily"
+ERA5_CITY_TABLE = "era5_city_daily"
+# city group of the ERA5 city rows -> country
+ERA5_CITY_COUNTRY = {"lade": "CN", "olist": "BR"}
 MEASUREMENT_TABLES = (
     "dwd_air_temperature",
     "dwd_cloudiness",
@@ -144,6 +148,8 @@ write_quarantine(
         "dwd_station_geography",
     ),
     RID,
+    "dwd_station_geography",
+    ("coord_outside_de_bbox",),
 )
 location_period = add_semantic_provenance(
     dwd_validity.withColumn("period_kind", F.lit("location")),
@@ -167,6 +173,10 @@ _city_lookup = spark.createDataFrame(
     [(sid, slug, CITY_REGION[slug]) for sid, slug in STATION_CITY.items()],
     "source_location_id string, city_slug string, region string",
 ).withColumn("official_municipality_key", bundesland_ags("region"))
+_city_lookup = _city_lookup.withColumn(
+    "official_municipality_key_level",
+    F.when(F.col("official_municipality_key").isNotNull(), "bundesland"),
+)
 dwd_locations = (
     dwd_validity.withColumn("_rn", F.row_number().over(_latest))
     .filter(F.col("_rn") == 1)
@@ -242,6 +252,24 @@ era5_locations = (
     .withColumn("location_role", F.lit("grid_cell"))
     .withColumn("geography_basis", F.lit("source_field"))
 )
+# ERA5 city rows: the coordinate of the grid point that the weather service returned
+era5_cities = (
+    read_bronze(ERA5_CITY_TABLE)
+    .select(
+        "city_group",
+        "city",
+        F.col("latitude").cast("double").alias("latitude"),
+        F.col("longitude").cast("double").alias("longitude"),
+    )
+    .distinct()
+    .withColumn("source_location_id", F.col("city"))
+    .withColumn("location_key", location_key("era5", "source_location_id"))
+    .withColumn("name", F.col("city"))
+    .withColumn("country_code", lit_map(ERA5_CITY_COUNTRY)[F.col("city_group")])
+    .withColumn("continent", continent_of("country_code"))
+    .withColumn("location_role", F.lit("city"))
+    .withColumn("geography_basis", F.lit("source_field"))
+)
 locations = (
     add_semantic_provenance(dwd_locations, "dwd", "dwd_station_geography", RID)
     .unionByName(
@@ -252,6 +280,10 @@ locations = (
     )
     .unionByName(
         add_semantic_provenance(era5_locations, "era5", ERA5_TABLE, RID),
+        allowMissingColumns=True,
+    )
+    .unionByName(
+        add_semantic_provenance(era5_cities, "era5", ERA5_CITY_TABLE, RID),
         allowMissingColumns=True,
     )
     .unionByName(site_locations, allowMissingColumns=True)
@@ -474,10 +506,8 @@ write_inspect_export(
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- coverage of the hourly data and its observed gaps (from Bronze)
-# Bronze column names are the DWD parameter codes the reports use. One pass per
-# table: sentinels stripped and the timestamp parsed feed both the per-column
-# coverage aggregate and the observed-missing explode (the gap signal).
-_missing_parts = []
+# Bronze column names are the DWD parameter codes the reports use. One aggregate per
+# table holds every column; `observed` = the column has an empty value (a gap).
 _coverage_parts = []
 for _t in MEASUREMENT_TABLES:
     _df = read_bronze(_t)
@@ -491,34 +521,25 @@ for _t in MEASUREMENT_TABLES:
         .withColumn("source_location_id", strip_float_suffix("STATIONS_ID"))
         .withColumn("_ts", _ts)
     )
-    _missing_parts.append(
-        _clean.select(
-            "source_location_id",
-            F.explode(
-                F.array(*[F.when(F.col(c).isNull(), F.lit(c)) for c in _value_cols])
-            ).alias("parameter_source_code"),
+    _per_column = [
+        F.struct(
+            F.lit(c).alias("parameter_source_code"),
+            F.count(c).alias("observed_count"),
+            F.min(F.when(F.col(c).isNotNull(), F.col("_ts"))).alias(
+                "time_span_start_utc"
+            ),
+            F.max(F.when(F.col(c).isNotNull(), F.col("_ts"))).alias(
+                "time_span_end_utc"
+            ),
+            (F.count(F.lit(1)) > F.count(c)).alias("observed"),
         )
-        .filter(F.col("parameter_source_code").isNotNull())
-        .distinct()
+        for c in _value_cols
+    ]
+    _coverage_parts.append(
+        _clean.groupBy("source_location_id")
+        .agg(F.array(*_per_column).alias("_columns"))
+        .select("source_location_id", F.inline("_columns"))
     )
-    for _c in _value_cols:
-        _coverage_parts.append(
-            _clean.groupBy("source_location_id")
-            .agg(
-                F.count(F.col(_c)).alias("observed_count"),
-                F.min(F.when(F.col(_c).isNotNull(), F.col("_ts"))).alias(
-                    "time_span_start_utc"
-                ),
-                F.max(F.when(F.col(_c).isNotNull(), F.col("_ts"))).alias(
-                    "time_span_end_utc"
-                ),
-            )
-            .withColumn("parameter_source_code", F.lit(_c))
-        )
-observed = None
-for _p in _missing_parts:
-    observed = _p if observed is None else observed.unionByName(_p)
-observed = observed.distinct().withColumn("observed", F.lit(True))
 _coverage_union = None
 for _p in _coverage_parts:
     _coverage_union = _p if _coverage_union is None else _coverage_union.unionByName(_p)
@@ -528,6 +549,7 @@ coverage = _coverage_union.groupBy("source_location_id", "parameter_source_code"
     F.sum("observed_count").alias("observed_count"),
     F.min("time_span_start_utc").alias("time_span_start_utc"),
     F.max("time_span_end_utc").alias("time_span_end_utc"),
+    F.max("observed").alias("observed"),
 )
 
 # COMMAND ----------
@@ -540,9 +562,8 @@ reported = (
     .withColumn("reported", F.lit(True))
 )
 recon = (
-    coverage.join(observed, _key, "left")
-    .join(reported, _key, "left")
-    .na.fill(False, subset=["observed", "reported"])
+    coverage.join(reported, _key, "left")
+    .na.fill(False, subset=["reported"])
     .withColumn(
         "reconciliation_status",
         F.when(F.col("observed") & F.col("reported"), F.lit("matched"))
@@ -582,3 +603,4 @@ write_inspect_export(
 
 # DBTITLE 1,Check and export -- rejected values of the lenient date parsers
 export_rejected_values(FINDINGS, COMPONENT)
+stop_log_batch()
