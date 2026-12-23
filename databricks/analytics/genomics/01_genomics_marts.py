@@ -167,7 +167,14 @@ linked_genes = (
         F.count(F.lit(1)).alias("relation_count"),
         sorted_values("relation_kind").alias("relation_kinds"),
         F.max("gene_disease_score").alias("max_gene_disease_score"),
-        F.max_by("gene_symbol", "gene_disease_score").alias("top_scored_gene_symbol"),
+        # the symbol is part of the order: equal scores give the same gene every run
+        F.max_by(
+            "gene_symbol",
+            F.when(
+                F.col("gene_disease_score").isNotNull(),
+                F.struct("gene_disease_score", "gene_symbol"),
+            ),
+        ).alias("top_scored_gene_symbol"),
     )
 )
 # `genetic_test_count` is a Silver attribute of disease_profile (distinct tests per
