@@ -8920,6 +8920,8 @@ ANALYTICS_SCHEMAS = {
     "energy": "energy_analytics",
     "commerce": "commerce_analytics",
     "genomics": "genomics_analytics",
+    "literature": "literature_analytics",
+    "logistics": "logistics_analytics",
 }
 SILVER_TECHNICAL = ("_silver_loaded_at", "_silver_run_id")
 # Columns a parent join does not copy: the child keeps its own provenance.
@@ -9085,9 +9087,7 @@ def gate_tables(
     failed = []
     for table, (_, grain) in tables.items():
         full = f"{CATALOG}.{schema}.{table}"
-        dup_n = (
-            spark.table(full).groupBy(*grain).count().filter(F.col("count") > 1).count()
-        )
+        dup_n = repeated_keys(spark.table(full), grain)
         detail = f"{table} key_cols={grain} duplicate_groups={dup_n}"
         audit(
             component,
@@ -9137,21 +9137,34 @@ def without_values(blocks: list) -> list:
 
 
 def inspect_tables(
-    tables: dict, *, schema: str, findings: str, source: str, component: str, rid: str
+    tables: dict,
+    *,
+    schema: str,
+    findings: str,
+    source: str,
+    component: str,
+    rid: str,
+    counted: dict | None = None,
 ) -> None:
     """Silver `inspect_table` on each written table, without data values; the
     section goes to `src/findings/<stage>_findings/<findings>.md` (kept local).
-    The grain was checked by `gate_tables` on the same written table."""
+    The grain was checked by `gate_tables` on the same written table. `counted`
+    (table -> column names) limits the distinct counts of a very large table."""
     for table in tables:
         full = f"{CATALOG}.{schema}.{table}"
+        frame = spark.table(full)
+        kept = (counted or {}).get(table)
         blocks = inspect_table(
-            spark.table(full),
+            frame,
             table,
             source=findings,
             component=component,
             rid=rid,
             extra_checks={"duplicate_key_groups_at_gate": 0},
             full_name=full,
+            skip_distinct=(
+                None if kept is None else frozenset(set(frame.columns) - set(kept))
+            ),
         )
         write_silver_findings(
             findings,
@@ -9214,6 +9227,195 @@ def columns_to_rows(df: DataFrame, keep: list[str], rows: list) -> DataFrame:
     """One output row per struct of `rows` (same fields), with the `keep` columns."""
     return df.select(*keep, F.explode(F.array(*rows)).alias("_row")).select(
         *keep, "_row.*"
+    )
+
+
+# COMMAND ----------
+
+# DBTITLE 1,Gold -- Row counts and Silver coverage of a notebook
+
+
+def check_row_counts(expected: dict, *, schema: str, source, component, rid) -> None:
+    """Hard-fail check: each written table holds the rows of its Silver frames
+    (table -> list of frames)."""
+    for table, frames in expected.items():
+        gold_rows = spark.table(f"{CATALOG}.{schema}.{table}").count()
+        silver_rows = sum(frame.count() for frame in frames)
+        check(
+            component,
+            source,
+            f"every_silver_row_in_{table}",
+            gold_rows == silver_rows,
+            detail=f"gold={gold_rows} silver={silver_rows}",
+            metric_value=float(gold_rows - silver_rows),
+            rid=rid,
+        )
+
+
+def check_every_table_feeds(feeds: dict, schemas, *, source, component, rid) -> None:
+    """Hard-fail check: every table of the Silver `schemas` is in `feeds`."""
+    unfed = unfed_tables(feeds, silver_tables(schemas))
+    check(
+        component,
+        source,
+        "every_silver_table_feeds_a_gold_table",
+        not unfed,
+        detail=", ".join(unfed),
+        metric_value=float(len(unfed)),
+        rid=rid,
+    )
+    flush_logs()
+
+
+# COMMAND ----------
+
+# DBTITLE 1,Analytics -- Station day values
+# One station and one local day.
+STATION_DAY = ["location_key", "local_date"]
+
+
+def station_days(weather_daily, weather_observation, rules: dict) -> DataFrame:
+    """One row per DWD station and local day. A rain or sunshine sum of a day with
+    fewer hourly values than `station_day_minimum_hours` is NULL; the two
+    `*_day_is_complete` flags say it for the temperature and the gust."""
+    minimum = rules["station_day_minimum_hours"]
+    is_source = F.col("source_system") == rules["station_weather_source"]
+    hourly = is_source & (
+        F.col("interval_seconds") == rules["station_weather_interval_seconds"]
+    )
+    radiation_rows = is_source & (
+        F.col("interval_seconds") == rules["station_radiation_interval_seconds"]
+    )
+    air = (
+        weather_daily.filter(is_source & (F.col("variable") == "air_temperature"))
+        .groupBy(*STATION_DAY)
+        .agg(
+            *[
+                F.max(F.when(F.col("statistic") == statistic, F.col("value"))).alias(
+                    f"{statistic}_air_temperature_degc"
+                )
+                for statistic in ("mean", "min", "max")
+            ],
+            (~F.max(F.coalesce("is_incomplete_day", F.lit(False)))).alias(
+                "temperature_day_is_complete"
+            ),
+        )
+    )
+    gust, rain = F.col("wind_max_gust_m_per_s"), F.col("precipitation_mm")
+    speed = F.col("wind_mean_speed_m_per_s")
+    wind = (
+        weather_observation.filter(
+            hourly & (speed.isNotNull() | gust.isNotNull() | rain.isNotNull())
+        )
+        .groupBy(*STATION_DAY)
+        .agg(
+            F.avg(speed).alias("mean_wind_speed_m_per_s"),
+            F.max(gust).alias("max_wind_gust_m_per_s"),
+            (F.count(gust) >= minimum["wind_gust"]).alias("wind_gust_day_is_complete"),
+            F.when(F.count(rain) >= minimum["precipitation"], F.sum(rain)).alias(
+                "precipitation_mm"
+            ),
+        )
+    )
+    radiation = (
+        weather_observation.filter(
+            radiation_rows & F.col("global_radiation_w_per_m2").isNotNull()
+        )
+        .groupBy(*STATION_DAY)
+        .agg(F.avg("global_radiation_w_per_m2").alias("mean_global_radiation_w_per_m2"))
+    )
+    minutes = F.col("sunshine_duration_minutes")
+    sunshine = (
+        weather_observation.filter(
+            hourly & (F.col("interval_reference") == "clock") & minutes.isNotNull()
+        )
+        .groupBy(*STATION_DAY)
+        .agg(
+            F.when(F.count(minutes) >= minimum["sunshine"], F.sum(minutes)).alias(
+                "sunshine_duration_minutes"
+            )
+        )
+    )
+    days = air
+    for part in (wind, radiation, sunshine):
+        days = days.join(part, STATION_DAY, "full")
+    return days
+
+
+# COMMAND ----------
+
+# DBTITLE 1,Analytics -- Experiment statistics (two independent groups)
+# Two-sided 95 percent interval of the normal distribution.
+NORMAL_QUANTILE = 1.959964
+# Chebyshev coefficients of the complementary error function (Numerical Recipes,
+# `erfcc`); the relative error is below 1.2e-7 for every argument.
+ERFC_COEFFICIENTS = (
+    -1.26551223,
+    1.00002368,
+    0.37409196,
+    0.09678418,
+    -0.18628806,
+    0.27886807,
+    -1.13520398,
+    1.48851587,
+    -0.82215223,
+    0.17087277,
+)
+
+
+def two_sided_p_value(z_score):
+    """Two-sided p-value of a z-score (a Column) under the normal distribution."""
+    x = F.abs(z_score) / _math.sqrt(2)
+    t = 1 / (1 + x / 2)
+    series = F.lit(ERFC_COEFFICIENTS[-1])
+    for coefficient in reversed(ERFC_COEFFICIENTS[:-1]):
+        series = F.lit(coefficient) + t * series
+    return F.least(F.lit(1.0), t * F.exp(series - x * x))
+
+
+def with_experiment_statistics(df: DataFrame) -> DataFrame:
+    """Difference, 95 percent interval, effect size and p-value of a treatment
+    against a control group. Reads `control_` and `treatment_` `count`, `mean` and
+    `variance`; unequal variances (Welch), normal distribution (large groups)."""
+    difference = F.col("treatment_mean") - F.col("control_mean")
+    error = F.sqrt(
+        ratio("control_variance", "control_count")
+        + ratio("treatment_variance", "treatment_count")
+    )
+    deviation = F.sqrt((F.col("control_variance") + F.col("treatment_variance")) / 2)
+    return df.withColumns(
+        {
+            "mean_difference": difference,
+            "relative_mean_difference": ratio(difference, F.abs("control_mean")),
+            "standardized_effect_size": ratio(difference, deviation),
+            "difference_standard_error": error,
+            "difference_confidence_lower": difference - NORMAL_QUANTILE * error,
+            "difference_confidence_upper": difference + NORMAL_QUANTILE * error,
+            "p_value": two_sided_p_value(ratio(difference, error)),
+        }
+    )
+
+
+def with_adjusted_p_value(df: DataFrame, family: list[str]) -> DataFrame:
+    """`p_value_adjusted`: the Benjamini-Hochberg value inside each `family`; a row
+    without a p-value stays NULL and does not count."""
+    by_rank = Window.partitionBy(*family).orderBy(F.col("p_value").asc_nulls_last())
+    from_here = by_rank.rowsBetween(Window.currentRow, Window.unboundedFollowing)
+    scaled = (
+        F.col("p_value")
+        * F.count("p_value").over(Window.partitionBy(*family))
+        / F.row_number().over(by_rank)
+    )
+    return (
+        df.withColumn("_scaled", scaled)
+        .withColumn(
+            "p_value_adjusted",
+            F.when(
+                F.col("p_value").isNotNull(),
+                F.least(F.lit(1.0), F.min("_scaled").over(from_here)),
+            ),
+        )
+        .drop("_scaled")
     )
 
 
@@ -9287,6 +9489,8 @@ MAX_TYPED_COLUMNS = 140
 GENOMICS_SILVER_SCHEMAS = ("genomics_silver", "genomics_silver_reference")
 ENERGY_SILVER_SCHEMAS = ("energy_silver", "energy_silver_reference")
 COMMERCE_SILVER_SCHEMAS = ("commerce_silver",)
+LITERATURE_SILVER_SCHEMAS = ("literature_silver",)
+LOGISTICS_SILVER_SCHEMAS = ("logistics_silver",)
 
 
 def mixed_columns(dtypes: list) -> set:

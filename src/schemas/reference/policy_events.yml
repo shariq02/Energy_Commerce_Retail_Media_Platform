@@ -1,0 +1,35 @@
+# Governed reference artifact -- policy dates for before and after studies
+# ECRMAP -- Ecosystem-Centric Real-World Multi-Domain Analytics Platform
+# Author: Sharique Mohammad
+# Date: December 2026
+#
+# Purpose: the day from which a rule applies, with the units it can change. Each date
+# is checked against the named source; a date without a source is not listed.
+
+version: 1
+
+events:
+  - event_key: solar_value_added_tax_zero
+    effective_date: 2023-01-01
+    country_code: DE
+    ecosystem: energy
+    title: "Zero rate of value added tax on small solar systems and their storage"
+    affects: [rooftop_solar, plug_in_solar, battery_storage]
+    source: "Federal Ministry of Finance, questions and answers on solar systems"
+    source_url: https://www.bundesfinanzministerium.de/Content/DE/FAQ/foerderung-photovoltaikanlagen
+  - event_key: plug_in_solar_simple_registration
+    effective_date: 2024-04-01
+    country_code: DE
+    ecosystem: energy
+    title: "Simplified registration of plug-in solar units in the market register"
+    affects: [plug_in_solar]
+    source: "News report on the solar package of 2024"
+    source_url: https://www.computerbase.de/2024-05/solarpaket-i-in-kraft-wechselrichter-updates-auf-800-watt-duerfen-ausgerollt-werden/
+  - event_key: solar_package_one
+    effective_date: 2024-05-16
+    country_code: DE
+    ecosystem: energy
+    title: "Solar package I: plug-in solar units up to 2000 W and 800 VA made easier"
+    affects: [rooftop_solar, plug_in_solar]
+    source: "News report on the entry into force"
+    source_url: https://www.computerbase.de/2024-05/solarpaket-i-in-kraft-wechselrichter-updates-auf-800-watt-duerfen-ausgerollt-werden/

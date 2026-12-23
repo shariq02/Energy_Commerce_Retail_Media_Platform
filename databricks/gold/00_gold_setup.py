@@ -12,9 +12,9 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** create the Gold schemas (`energy_gold`, `commerce_gold`,
-# MAGIC `genomics_gold`, `shared_conformed`) and the analytics schemas
-# MAGIC (`energy_analytics`, `commerce_analytics`, `genomics_analytics`), and
+# MAGIC **Purpose:** create the Gold schemas (one `<ecosystem>_gold` for energy,
+# MAGIC commerce, genomics, literature and logistics, and `shared_conformed`) and the
+# MAGIC analytics schemas (one `<ecosystem>_analytics` for the same ecosystems), and
 # MAGIC assert that the `quality` tables exist. Preflight: every Silver table named in a
 # MAGIC Gold `read_silver()` call must be registered in `quality.field_class_registry`;
 # MAGIC a missing one fails here, before any Gold run. `dim_date` comes from
@@ -32,6 +32,8 @@ GOLD_SCHEMAS = (
     "energy_gold",
     "commerce_gold",
     GENOMICS_GOLD_SCHEMA,
+    "literature_gold",
+    "logistics_gold",
     SHARED_CONFORMED_SCHEMA,
     *ANALYTICS_SCHEMAS.values(),
 )

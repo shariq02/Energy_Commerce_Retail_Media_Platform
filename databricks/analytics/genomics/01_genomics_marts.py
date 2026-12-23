@@ -12,11 +12,13 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** the 6 `genomics_analytics` tables from Gold: genes with their
+# MAGIC **Purpose:** the 8 `genomics_analytics` tables from Gold: genes with their
 # MAGIC Silver scores, drug and somatic values and ranks, one overview row per disease,
 # MAGIC the genes of each genetic test, the review queue of uncertain and conflicting
-# MAGIC variants, population frequencies of the pathogenic variants, and ClinVar class
-# MAGIC changes per snapshot pair. No new score: ranks and counts are computed here.
+# MAGIC variants, population frequencies of the pathogenic variants, ClinVar class
+# MAGIC changes per snapshot pair, the drug and side effect pairs that are reported
+# MAGIC more often than expected (a report is no proof of a cause), and the share of
+# MAGIC significant results per trial phase (not every trial reports its results).
 
 # COMMAND ----------
 
@@ -295,6 +297,232 @@ TABLES["classification_change_summary"] = (
         ecosystem="genomics",
     ),
     CHANGE_GRAIN,
+)
+
+# COMMAND ----------
+
+# DBTITLE 1,Read -- the last version of each side effect case, its drug and its events
+# A case can be reported again with a higher version; only the last one counts. Only
+# the primary suspect drug of a case is used.
+SIGNAL = RULES["drug_event_signal"]
+VERSION = ["quarter", "primary_id"]
+case_rows = read_gold("case_assay_record", **GOLD)
+last_versions = (
+    case_rows.filter(
+        (F.col("record_kind") == "faers_case") & F.col("case_id").isNotNull()
+    )
+    .groupBy("case_id")
+    .agg(
+        F.max_by(
+            F.struct(*VERSION),
+            F.struct(F.expr("try_cast(case_version AS int)"), *VERSION),
+        ).alias("_last")
+    )
+    .select("case_id", *[F.col(f"_last.{name}").alias(name) for name in VERSION])
+)
+suspects = (
+    case_rows.filter(
+        (F.col("record_kind") == "faers_case_drug")
+        & (F.col("role_code") == SIGNAL["suspect_role"])
+    )
+    .select(*VERSION, "drug_key")
+    .join(last_versions, VERSION)
+    .select("case_id", "drug_key")
+    .distinct()
+)
+reactions = (
+    case_rows.filter(
+        (F.col("record_kind") == "faers_case_item")
+        & (F.col("item_kind") == "reaction")
+        & F.col("item_value").isNotNull()
+    )
+    .select(*VERSION, F.initcap(F.trim("item_value")).alias("adverse_event"))
+    .join(last_versions, VERSION)
+    .select("case_id", "adverse_event")
+    .distinct()
+)
+
+# COMMAND ----------
+
+# DBTITLE 1,Transform -- drug_event_signal (pairs reported more often than expected)
+# The comparison group holds every case with a suspect drug and an event, also when
+# the drug has no link to a known drug; only linked drugs get rows.
+studied = suspects.select("case_id").distinct().join(reactions, "case_id")
+case_totals = (
+    studied.select("case_id")
+    .distinct()
+    .join(
+        suspects.groupBy("case_id").agg(F.count("drug_key").alias("_links")), "case_id"
+    )
+    .agg(
+        F.count(F.lit(1)).cast("double"),
+        F.count(F.when(F.col("_links") == 0, 1)),
+    )
+    .first()
+)
+total = F.lit(case_totals[0])
+event_cases = studied.groupBy("adverse_event").agg(
+    F.count(F.lit(1)).alias("event_case_count")
+)
+linked = suspects.filter(F.col("drug_key").isNotNull()).join(
+    reactions.select("case_id").distinct(), "case_id", "left_semi"
+)
+drug_cases = linked.groupBy("drug_key").agg(F.count(F.lit(1)).alias("drug_case_count"))
+pairs = (
+    linked.join(reactions, "case_id")
+    .groupBy("drug_key", "adverse_event")
+    .agg(F.count(F.lit(1)).alias("case_count"))
+    .filter(F.col("case_count") >= SIGNAL["minimum_cases"])
+    .join(drug_cases, "drug_key")
+    .join(event_cases, "adverse_event")
+)
+# the four cells: drug and event, drug only, event only, neither
+both = F.col("case_count").cast("double")
+drug_only = F.col("drug_case_count") - both
+event_only = F.col("event_case_count") - both
+neither = total - both - drug_only - event_only
+reporting_ratio = ratio(both / F.col("drug_case_count"), event_only) * (
+    total - F.col("drug_case_count")
+)
+odds_ratio = ratio(both * neither, drug_only * event_only)
+log_error = F.sqrt(
+    sum(ratio(F.lit(1.0), n) for n in (both, drug_only, event_only, neither))
+)
+distance = F.greatest(
+    F.abs(both * neither - drug_only * event_only) - total / 2, F.lit(0.0)
+)
+chi_square = ratio(
+    total * distance * distance,
+    (both + drug_only)
+    * (event_only + neither)
+    * (both + event_only)
+    * (drug_only + neither),
+)
+drug_names = from_gold(read_gold("drug_profile", **GOLD)).select(
+    "drug_key", F.col("name").alias("drug_name")
+)
+TABLES["drug_event_signal"] = (
+    add_provenance(
+        pairs.withColumns(
+            {
+                "expected_case_count": F.col("drug_case_count")
+                * F.col("event_case_count")
+                / total,
+                "proportional_reporting_ratio": reporting_ratio,
+                "chi_square": chi_square,
+                "reporting_odds_ratio": odds_ratio,
+                "reporting_odds_ratio_lower": F.exp(
+                    F.ln(odds_ratio) - NORMAL_QUANTILE * log_error
+                ),
+                "reporting_odds_ratio_upper": F.exp(
+                    F.ln(odds_ratio) + NORMAL_QUANTILE * log_error
+                ),
+            }
+        )
+        # an event that only this drug has gives no ratio: it passes that limit
+        .withColumn(
+            "is_signal",
+            F.coalesce(
+                F.col("proportional_reporting_ratio")
+                >= SIGNAL["minimum_proportional_reporting_ratio"],
+                F.lit(True),
+            )
+            & (F.col("chi_square") >= SIGNAL["minimum_chi_square"]),
+        )
+        .withColumn("studied_case_count", total.cast("bigint"))
+        .withColumn("unlinked_drug_case_count", F.lit(case_totals[1]).cast("bigint"))
+        .join(drug_names, "drug_key", "left"),
+        "faers",
+        RID,
+        ecosystem="genomics",
+    ),
+    ["drug_key", "adverse_event"],
+)
+
+# COMMAND ----------
+
+# DBTITLE 1,Transform -- clinical_trial_result_summary (significant results per phase)
+# A p-value outside 0 to 1 is an entry error and does not count. The modifier can make a
+# value open (`> 0.01`): then the result is unknown. In a non-inferiority test a low
+# p-value means "not worse", so the comparison type is part of the grain.
+TRIAL_LEVEL = RULES["clinical_trial_significance_level"]
+outcome_rows = read_gold("clinical_trial_outcome_record", **GOLD)
+outcome_types = outcome_rows.filter(
+    F.col("record_kind") == "clinical_trial_outcome"
+).select("outcome_id", F.lower("outcome_type").alias("outcome_type"))
+trial_phases = read_gold("clinical_trial_profile", **GOLD).select(
+    "nct_id",
+    F.lower(F.coalesce("phase", F.lit("not_stated"))).alias("phase"),
+    # the profile holds the date as text
+    F.expr("try_cast(left(cast(primary_completion_date AS string), 4) AS int)").alias(
+        "primary_completion_year"
+    ),
+)
+design = F.upper("non_inferiority_type")
+comparison_type = (
+    F.when(
+        design.contains("NON_INFERIORITY") | design.contains("EQUIVALENCE"),
+        "non_inferiority_or_equivalence",
+    )
+    .when(design.startswith("SUPERIORITY"), "superiority_or_other")
+    .otherwise("other")
+)
+p_value = F.when(F.col("p_value").between(0, 1), F.col("p_value"))
+modifier = F.coalesce(F.trim("p_value_modifier"), F.lit("="))
+is_significant = (
+    F.when(modifier == "=", p_value < TRIAL_LEVEL)
+    .when(modifier.isin("<", "<=", "p<"), F.when(p_value <= TRIAL_LEVEL, F.lit(True)))
+    .when(modifier.isin(">", ">="), F.when(p_value >= TRIAL_LEVEL, F.lit(False)))
+)
+trial_results = (
+    outcome_rows.filter(F.col("record_kind") == "clinical_trial_outcome_analysis")
+    .select(
+        "nct_id",
+        "outcome_id",
+        comparison_type.alias("comparison_type"),
+        is_significant.alias("_is_significant"),
+        p_value.isNotNull().alias("_has_p_value"),
+        F.col("confidence_interval_lower_limit").isNotNull().alias("_has_interval"),
+    )
+    .join(outcome_types, "outcome_id", "left")
+    .join(trial_phases, "nct_id", "left")
+)
+trial_grain = ["phase", "outcome_type", "comparison_type", "primary_completion_year"]
+significant = F.col("_is_significant")
+TABLES["clinical_trial_result_summary"] = (
+    add_provenance(
+        trial_results.groupBy(*trial_grain)
+        .agg(
+            F.countDistinct("nct_id").alias("trial_count"),
+            F.count(F.lit(1)).alias("analysis_count"),
+            F.count(F.when(F.col("_has_p_value"), 1)).alias(
+                "analysis_with_p_value_count"
+            ),
+            F.count(F.when(F.col("_has_interval"), 1)).alias(
+                "analysis_with_confidence_interval_count"
+            ),
+            F.count(significant).alias("judged_analysis_count"),
+            F.count(F.when(significant, 1)).alias("significant_analysis_count"),
+            F.countDistinct(F.when(significant.isNotNull(), F.col("nct_id"))).alias(
+                "judged_trial_count"
+            ),
+            F.countDistinct(F.when(significant, F.col("nct_id"))).alias(
+                "trial_with_significant_result_count"
+            ),
+        )
+        .withColumn(
+            "significant_analysis_share",
+            ratio("significant_analysis_count", "judged_analysis_count"),
+        )
+        .withColumn(
+            "trial_with_significant_result_share",
+            ratio("trial_with_significant_result_count", "judged_trial_count"),
+        ),
+        "aact",
+        RID,
+        ecosystem="genomics",
+    ),
+    trial_grain,
 )
 
 # COMMAND ----------

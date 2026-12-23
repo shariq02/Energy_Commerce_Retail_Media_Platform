@@ -106,6 +106,9 @@ dim_date = (
     .withColumn("month_name", F.date_format("calendar_date", "MMMM"))
     .withColumn("day_of_month", F.dayofmonth("calendar_date").cast("short"))
     .withColumn("day_of_year", F.dayofyear("calendar_date").cast("short"))
+    .withColumn(
+        "iso_year", F.expr("extract(YEAROFWEEK FROM calendar_date)").cast("short")
+    )
     .withColumn("iso_week", F.weekofyear("calendar_date").cast("short"))
     .withColumn("day_of_week", F.expr("weekday(calendar_date) + 1").cast("short"))
     .withColumn("day_name", F.date_format("calendar_date", "EEEE"))

@@ -1552,8 +1552,7 @@ def incident_text(accident_key, crossing_key):
 def incident_number(name, accident_key, crossing_key):
     """A field as a number, registered for the rejected-values check."""
     source_text = incident_text(accident_key, crossing_key)
-    is_number = source_text.rlike(r"^-?\d+(\.\d+)?$")
-    value = F.when(is_number, source_text).cast("double")
+    value = F.when(source_text.rlike(NUMBER_TEXT), source_text).cast("double")
     register_lenient(f"{INCIDENT_BT}.{name}", incidents, source_text, value)
     return value
 

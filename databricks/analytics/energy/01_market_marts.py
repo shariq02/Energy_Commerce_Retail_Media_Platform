@@ -15,8 +15,8 @@
 # MAGIC **Purpose:** 7 `energy_analytics` tables from Gold: generation by carrier per
 # MAGIC day, price statistics and price formation per day (`market_price_daily`), one
 # MAGIC row per market window, negative price events, cross-border trade, grid
-# MAGIC interventions per operator and day and forecast errors per day. Values come
-# MAGIC from `analytics_rules.yml`.
+# MAGIC interventions per operator and day and forecast errors per day, against a simple
+# MAGIC baseline. Values come from `analytics_rules.yml`.
 
 # COMMAND ----------
 
@@ -266,6 +266,25 @@ TABLES["cross_border_trade"] = (
         )
         .withColumn("_price_hour", F.date_trunc("hour", "observation_timestamp_utc"))
         .join(counterpart_price, ["_price_area", "_price_hour"], "left")
+        # a neighbour in the home price area has the home price
+        .withColumn(
+            "counterpart_price_eur_per_mwh",
+            F.when(
+                F.col("_price_area") == F.col("market_area_code"),
+                F.col("home_price_eur_per_mwh"),
+            ).otherwise(F.col("counterpart_price_eur_per_mwh")),
+        )
+        # the source gives a commercial import as a negative value
+        .withColumn(
+            "commercial_net_import_mwh",
+            F.when(
+                F.coalesce(
+                    "commercial_export_mwh", "commercial_import_mwh"
+                ).isNotNull(),
+                -F.coalesce("commercial_export_mwh", F.lit(0.0))
+                - F.coalesce("commercial_import_mwh", F.lit(0.0)),
+            ),
+        )
         .drop("_price_area", "_price_hour")
         .withColumn(
             "price_spread_eur_per_mwh",
@@ -311,24 +330,89 @@ TABLES["grid_intervention_daily"] = (
 
 # COMMAND ----------
 
+# DBTITLE 1,Transform -- forecast windows with their actual and baseline values
+# A scope without an actual value of its own takes the sum of its parts. The baseline
+# is the actual value of the same local time some days before.
+window_key = [
+    "source_system",
+    "market_area_code",
+    "observation_timestamp_utc",
+    "interval_seconds",
+    "forecast_scope",
+]
+combined = None
+for scope, parts in RULES["combined_forecast_scopes"].items():
+    part = (
+        forecast_actual.filter(F.col("forecast_scope").isin(parts))
+        .groupBy(*window_key[:-1])
+        .agg(
+            F.sum("actual_energy_mwh").alias("_combined_mwh"),
+            F.count("actual_energy_mwh").alias("_parts"),
+        )
+        .filter(F.col("_parts") == len(parts))
+        .drop("_parts")
+        .withColumn("forecast_scope", F.lit(scope))
+    )
+    combined = part if combined is None else combined.unionByName(part)
+is_day = F.col("interval_seconds") > 3600
+forecast_window = (
+    forecast_actual.join(combined, window_key, "left")
+    .withColumn("actual_energy_mwh", F.coalesce("actual_energy_mwh", "_combined_mwh"))
+    .withColumn("_is_day", is_day)
+    .withColumn(
+        "_local_time", F.from_utc_timestamp("observation_timestamp_utc", PROJECT_TZ)
+    )
+)
+# the repeated hour of October has one local time: its mean value
+series = ["source_system", "market_area_code", "forecast_scope", "_is_day"]
+baseline = (
+    forecast_window.filter(F.col("actual_energy_mwh").isNotNull())
+    .withColumn(
+        "_local_time",
+        F.col("_local_time")
+        + F.make_dt_interval(days=F.lit(RULES["forecast_baseline_days"])),
+    )
+    .groupBy(*series, "_local_time")
+    .agg(F.avg("actual_energy_mwh").alias("_baseline_mwh"))
+)
+forecast_window = forecast_window.join(baseline, [*series, "_local_time"], "left")
+
+# COMMAND ----------
+
 # DBTITLE 1,Transform -- forecast_accuracy (errors of the matched windows per day)
-error = F.col("energy_mwh") - F.col("actual_energy_mwh")
+# The sums and errors use only windows with a forecast and an actual value; the
+# baseline and the forecast are compared on the windows that have all three values.
+forecast_mwh, actual_mwh = F.col("energy_mwh"), F.col("actual_energy_mwh")
+error = forecast_mwh - actual_mwh
+baseline_error = F.when(error.isNotNull(), F.col("_baseline_mwh") - actual_mwh)
+compared_error = F.when(baseline_error.isNotNull(), error)
 forecast_grain = ["source_system", *DAY[:2], "forecast_scope", "interval_seconds"]
 TABLES["forecast_accuracy"] = (
     add_provenance(
-        forecast_actual.groupBy(*forecast_grain).agg(
+        forecast_window.groupBy(*forecast_grain)
+        .agg(
             F.avg(F.abs(error)).alias("mean_absolute_error_mwh"),
             F.sqrt(F.avg(F.pow(error, 2))).alias("root_mean_squared_error_mwh"),
             F.avg(error).alias("mean_error_mwh"),
-            F.avg(ratio(F.abs(error), F.abs(F.col("actual_energy_mwh")))).alias(
+            F.avg(ratio(F.abs(error), F.abs(actual_mwh))).alias(
                 "mean_absolute_percentage_error"
             ),
-            F.sum("energy_mwh").alias("forecast_mwh"),
-            F.sum("actual_energy_mwh").alias("actual_mwh"),
+            F.sum(F.when(error.isNotNull(), forecast_mwh)).alias("forecast_mwh"),
+            F.sum(F.when(error.isNotNull(), actual_mwh)).alias("actual_mwh"),
             F.count(F.lit(1)).alias("interval_count"),
-            F.count("actual_energy_mwh").alias("matched_interval_count"),
+            F.count(error).alias("matched_interval_count"),
             F.count(F.when(F.col("semantic_status") == "disputed", 1)).alias(
                 "disputed_interval_count"
+            ),
+            F.count(baseline_error).alias("baseline_interval_count"),
+            F.avg(F.abs(baseline_error)).alias("baseline_mean_absolute_error_mwh"),
+            F.avg(F.abs(compared_error)).alias("compared_mean_absolute_error_mwh"),
+        )
+        .withColumn(
+            "error_reduction_against_baseline",
+            1
+            - ratio(
+                "compared_mean_absolute_error_mwh", "baseline_mean_absolute_error_mwh"
             ),
         ),
         SOURCE,

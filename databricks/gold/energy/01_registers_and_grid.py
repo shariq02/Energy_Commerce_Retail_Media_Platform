@@ -45,6 +45,23 @@ SUPPORT_IDS = {
     "renewable_energy_act_support_id": "renewable_support_",
     "combined_heat_and_power_support_id": "chp_support_",
 }
+# MaStR code -> English label (Silver has the code and the German label)
+CODE_LABELS = {
+    "use_area": {
+        "713": "household",
+        "714": "trade, commerce and services",
+        "715": "industry",
+        "716": "agriculture",
+        "717": "public building",
+        "718": "other",
+    },
+    "solar_plant_type": {
+        "853": "rooftop solar",
+        "852": "ground-mounted solar",
+        "2961": "plug-in solar",
+        "2484": "other solar",
+    },
+}
 COPIES = {
     "storage_plant": ("storage_plant", RECORD),
     "market_actor": ("market_actor", RECORD),
@@ -82,7 +99,7 @@ for name, (table, grain) in COPIES.items():
 
 # COMMAND ----------
 
-# DBTITLE 1,Transform -- generation_unit (with the support registrations of its units)
+# DBTITLE 1,Transform -- generation_unit (support registrations, station, labels)
 units = silver["generation_unit"]
 for column, prefix in SUPPORT_IDS.items():
     units = with_parent(units, silver["support_registration"], on=column, prefix=prefix)
@@ -93,9 +110,20 @@ units = units.join(
         F.col("weather_station_key").alias("nearest_station_key"),
         F.col("distance_km").alias("nearest_station_distance_km"),
         F.col("link_basis").alias("nearest_station_basis"),
+        F.col("station_is_far").alias("nearest_station_is_far"),
+        F.col("station_without_observations").alias(
+            "nearest_station_without_observations"
+        ),
     ),
     ["unit_type", "unit_id"],
     "left",
+).withColumns(
+    {
+        f"{column}_label_en": F.try_element_at(
+            lit_map(labels), F.col(f"{column}_code").cast("string")
+        )
+        for column, labels in CODE_LABELS.items()
+    }
 )
 TABLES["generation_unit"] = (add_provenance(units, SOURCE, RID), UNIT_GRAIN)
 
@@ -214,5 +242,20 @@ inspect_tables(TABLES, findings="energy", **COMMON)
 
 # COMMAND ----------
 
-# DBTITLE 1,Validation -- every table exists and has rows
+# DBTITLE 1,Validation -- every table has rows and every code has an English label
 validate_tables(TABLES, **COMMON)
+written_units = read_gold("generation_unit", source=SOURCE)
+for column in CODE_LABELS:
+    unlabelled = written_units.filter(
+        F.col(f"{column}_code").isNotNull() & F.col(f"{column}_label_en").isNull()
+    ).count()
+    check(
+        COMPONENT,
+        SOURCE,
+        f"every_{column}_code_has_an_english_label",
+        unlabelled == 0,
+        detail=f"units_without_a_label={unlabelled}",
+        metric_value=float(unlabelled),
+        rid=RID,
+    )
+flush_logs()

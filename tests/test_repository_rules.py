@@ -30,7 +30,9 @@ import ast
 import copy
 import datetime as dt
 import json
+import math
 import re
+import unicodedata
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -3741,3 +3743,141 @@ def test_dim_geography_seed_is_nation_plus_sixteen_states() -> None:
     regions = {nuts for _, _, nuts in bl}
     assert len(regions) == 16
     assert all(re.fullmatch(r"DE[0-9A-G]", nuts) for nuts in regions)
+
+
+# --- the Gold and analytics additions --------------------------------------------
+
+# DWD station id -> the station name in the description file of the weather service
+_DWD_STATION_NAMES = {
+    "433": "Berlin-Tempelhof",
+    "662": "Braunschweig",
+    "691": "Bremen",
+    "880": "Cottbus",
+    "1048": "Dresden-Klotzsche",
+    "1262": "München-Flughafen",
+    "1270": "Erfurt-Weimar",
+    "1303": "Essen-Bredeney",
+    "1346": "Feldberg/Schwarzwald",
+    "1420": "Frankfurt/Main",
+    "1550": "Garmisch-Partenkirchen",
+    "1684": "Görlitz",
+    "1975": "Hamburg-Fuhlsbüttel",
+    "2014": "Hannover",
+    "2290": "Hohenpeißenberg",
+    "2564": "Kiel-Holtenau",
+    "2667": "Köln/Bonn",
+    "2928": "Leipzig-Holzhausen",
+    "3032": "List auf Sylt",
+    "3126": "Magdeburg",
+    "3631": "Norderney",
+    "3668": "Nürnberg",
+    "3987": "Potsdam",
+    "4271": "Rostock-Warnemünde",
+    "4336": "Saarbrücken-Ensheim",
+    "4928": "Stuttgart (Schnarrenberg)",
+    "5100": "Trier-Petrisberg",
+    "5792": "Zugspitze",
+}
+
+
+def _analytics_rules() -> dict:
+    path = REPO_ROOT / "src" / "schemas" / "mappings" / "analytics_rules.yml"
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def test_every_dwd_station_id_stands_beside_its_own_city() -> None:
+    """The contract pairs ids and cities by position; the download list knows which
+    station name belongs to a city."""
+    stations = _contract("dwd")["conventions"]["station_set"]
+    sources = yaml.safe_load(
+        (REPO_ROOT / "scripts" / "download" / "sources.yml").read_text(encoding="utf-8")
+    )
+    name_of_city = next(
+        block["dwd_stations"]
+        for block in [sources, *[b for b in sources.values() if isinstance(b, dict)]]
+        if "dwd_stations" in block
+    )
+    pairs = dict(zip(map(str, stations["ids"]), stations["cities"], strict=True))
+    assert pairs.keys() == _DWD_STATION_NAMES.keys()
+    for station_id, city in pairs.items():
+        name = unicodedata.normalize("NFKD", _DWD_STATION_NAMES[station_id])
+        name = name.encode("ascii", "ignore").decode()
+        assert name.startswith(name_of_city[city].strip()), (station_id, city)
+
+
+def test_the_p_value_coefficients_match_the_error_function(gold) -> None:
+    coefficients = gold["ERFC_COEFFICIENTS"]
+    for z_score in (0.0, 0.5, 1.96, 3.0, 6.0, 10.0):
+        x = z_score / math.sqrt(2)
+        t = 1 / (1 + x / 2)
+        series = coefficients[-1]
+        for coefficient in reversed(coefficients[:-1]):
+            series = coefficient + t * series
+        assert t * math.exp(series - x * x) == pytest.approx(math.erfc(x), rel=1e-6)
+
+
+def test_every_ecosystem_has_an_analytics_schema(gold) -> None:
+    text = _read(_GOLD / "00_gold_setup.py")
+    for ecosystem, schema in gold["ANALYTICS_SCHEMAS"].items():
+        assert schema == f"{ecosystem}_analytics"
+        assert f"{ecosystem}_gold" in text or ecosystem == "genomics"
+
+
+def test_the_rees46_funnel_has_no_cart_step() -> None:
+    steps = _analytics_rules()["funnel_steps"]
+    assert "cart" not in steps["rees46"]
+    assert "cart" in steps["ga4"]
+
+
+def test_the_solar_size_classes_rise_and_end_without_a_limit() -> None:
+    limits = [entry["limit"] for entry in _analytics_rules()["solar_size_classes"]]
+    assert limits[-1] is None
+    assert limits[:-1] == sorted(limits[:-1])
+
+
+def test_every_stress_kind_names_a_station_day_column() -> None:
+    text = _read(_DB / "_common.py")
+    for rule in _analytics_rules()["stress_kinds"].values():
+        for column in (rule["value"], rule.get("complete", rule["value"])):
+            name = re.sub(r"^(mean|min|max)(?=_air_)", "{statistic}", column)
+            assert f'"{name}"' in text, column
+
+
+def test_the_transport_and_trial_limits_are_plausible() -> None:
+    rules = _analytics_rules()
+    least, greatest = rules["train_plausible_delay_minutes"]
+    assert least < 0 < rules["train_late_minutes"] < greatest
+    assert rules["train_short_notice_minutes"] > 0
+    assert rules["rail_minimum_month_carloads"] > 0
+    assert 0 < rules["clinical_trial_significance_level"] < 1
+
+
+def test_every_rail_cause_letter_has_its_own_group() -> None:
+    path = _ANALYTICS / "logistics" / "01_transport_and_literature_marts.py"
+    groups = next(
+        ast.literal_eval(node.value)
+        for node in ast.parse(_read(path)).body
+        if isinstance(node, ast.Assign)
+        and getattr(node.targets[0], "id", "") == "RAIL_CAUSE_GROUPS"
+    )
+    assert set(groups) == set("EHMST")
+    assert len(set(groups.values())) == len(groups)
+
+
+def test_every_brazilian_state_has_a_weather_city() -> None:
+    tree = ast.parse(_read(_GOLD / "logistics" / "01_logistics.py"))
+    cities = next(
+        ast.literal_eval(node.value)
+        for node in tree.body
+        if isinstance(node, ast.Assign) and node.targets[0].id == "STATE_WEATHER_CITIES"
+    )
+    assert len(cities) == len(set(cities.values())) == 27
+
+
+def test_every_policy_event_has_a_date_and_a_source() -> None:
+    path = REPO_ROOT / "src" / "schemas" / "reference" / "policy_events.yml"
+    events = yaml.safe_load(path.read_text(encoding="utf-8"))["events"]
+    assert len({event["event_key"] for event in events}) == len(events)
+    for event in events:
+        assert isinstance(event["effective_date"], dt.date)
+        assert event["source_url"].startswith("https://")
