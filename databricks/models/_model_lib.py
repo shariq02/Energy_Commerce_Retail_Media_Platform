@@ -8362,6 +8362,25 @@ INTENDED_USE = {
         "estimates the probability that an uncertain variant is pathogenic at the "
         "next snapshot"
     ),
+    "email_uplift.purchase": (
+        "estimates the probability that a customer buys after a randomised e-mail; "
+        "it does not measure the effect of the e-mail"
+    ),
+    "late_delivery_order.late": (
+        "estimates the probability that a marketplace order is delivered after its "
+        "estimated delivery date"
+    ),
+    "train_arrival_delay.delay": (
+        "estimates the probability that a train stop arrives six minutes or more late"
+    ),
+    "parcel_late_completion.late": (
+        "estimates the probability that a parcel pickup task is completed after its "
+        "time window"
+    ),
+    "citation_class.top_quarter": (
+        "estimates the probability that a work is in the top quarter of the "
+        "citations per year of its publication year"
+    ),
 }
 
 # COMMAND ----------
