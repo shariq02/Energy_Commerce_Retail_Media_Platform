@@ -13,7 +13,7 @@
 # MAGIC **Date:** November 2026
 # MAGIC
 # MAGIC **Purpose:** exploratory analysis of the ML datasets, run after the ML gate. It
-# MAGIC reads the fitted and frozen datasets of the three ecosystems and writes its
+# MAGIC reads the fitted and frozen datasets of the five ecosystems and writes its
 # MAGIC findings to `src/schemas/profiling/ml.md` (one section per ecosystem). It adds
 # MAGIC what the gate does not give: the target by partition and fold, the shift of
 # MAGIC the features from train, columns with one dominant value, the correlation with
@@ -63,3 +63,29 @@ COMMERCE = run_ml_eda("commerce")
 
 # DBTITLE 1,Genomics datasets
 GENOMICS = run_ml_eda("genomics")
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ## EDA -- ML DATASETS OF LOGISTICS
+# MAGIC
+# MAGIC **Purpose:** Profile every fitted or frozen logistics dataset. Counts, rates
+# MAGIC and column names only.
+
+# COMMAND ----------
+
+# DBTITLE 1,Logistics datasets
+LOGISTICS = run_ml_eda("logistics")
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ## EDA -- ML DATASETS OF LITERATURE
+# MAGIC
+# MAGIC **Purpose:** Profile every fitted or frozen literature dataset. Counts, rates
+# MAGIC and column names only; no title, abstract or author is written.
+
+# COMMAND ----------
+
+# DBTITLE 1,Literature datasets
+LITERATURE = run_ml_eda("literature")

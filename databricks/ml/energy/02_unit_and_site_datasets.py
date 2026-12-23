@@ -39,9 +39,9 @@ HUB_FEATURES = [
     "rotor_diameter_m",
     "commissioning_year",
     "is_offshore_int",
-    "manufacturer_code",
 ]
-HUB_GROUP = ["is_offshore_int", "commissioning_year"]
+# the manufacturer is a name, not a number: it only groups
+HUB_GROUP = ["is_offshore_int", "commissioning_year", "manufacturer"]
 # gap-limit evaluation: variable -> (Gold column expression, circular)
 _WIND = "coalesce(wind_mean_speed_m_per_s, wind_instant_speed_m_per_s, "
 _WIND += "wind_unspecified_speed_m_per_s)"
@@ -105,7 +105,7 @@ pdf = wind_units_operating.select(
     F.col("is_offshore").cast("int").alias("is_offshore_int"),
 ).toPandas()
 assert len(pdf) < 200_000, "hub height fill is for the small wind unit table only"
-pdf["manufacturer_code"] = pdf["manufacturer"].astype("category").cat.codes
+pdf["manufacturer"] = pdf["manufacturer"].fillna("unknown")
 _cut = pd.Timestamp(TRAIN_END).date()
 fit_known = pdf[
     pdf["hub_height_m"].notna() & (pdf["commissioning_day"] <= _cut)
@@ -351,14 +351,11 @@ target_capacity = (
 )
 _asset_events = events.filter(F.col("affected_asset_text").isNotNull())
 target_match = (
+    # min picks the same value on every run, where first picks any
     _asset_events.groupBy("affected_asset_text")
     .agg(
-        F.first("affected_unit_match_name", ignorenulls=True).alias(
-            "matched_unit_name"
-        ),
-        F.first("affected_unit_match_confidence", ignorenulls=True).alias(
-            "match_confidence"
-        ),
+        F.min("affected_unit_match_name").alias("matched_unit_name"),
+        F.min("affected_unit_match_confidence").alias("match_confidence"),
     )
     .withColumn(
         "target_match_tier", F.coalesce(F.col("match_confidence"), F.lit("unmatched"))
@@ -372,7 +369,7 @@ match_features = (
         F.min(F.to_date("event_start_project")).alias("first_event_date"),
         F.max(F.to_date("event_start_project")).alias("last_event_date"),
         F.max("max_power_mw").alias("max_power_mw"),
-        F.first("primary_energy_type", ignorenulls=True).alias("primary_energy_type"),
+        F.min("primary_energy_type").alias("primary_energy_type"),
         F.countDistinct("direction").alias("direction_count"),
     )
     .withColumn("text_length", F.length("affected_asset_text"))
@@ -404,9 +401,16 @@ _five = [
     "relative_humidity_percent",
     "net_electrical_output_mw",
 ]
-_ccpp_rows = sensors.filter(
-    F.col("net_electrical_output_mw").isNotNull()
-).dropDuplicates(_five)
+# of rows with equal values the one with the lowest sample key stays, on every run
+_ccpp_rows = (
+    sensors.filter(F.col("net_electrical_output_mw").isNotNull())
+    .withColumn(
+        "_repeat_rank",
+        F.row_number().over(Window.partitionBy(*_five).orderBy("sample_key")),
+    )
+    .filter(F.col("_repeat_rank") == 1)
+    .drop("_repeat_rank")
+)
 # target and features come from one plan: the repeat removal picks the same rows
 ccpp_frame = _ccpp_rows.select(
     "sample_key",
@@ -473,7 +477,7 @@ _wide = (
     target_weak.filter(F.col("entity_type") == "series")
     .groupBy("entity_id")
     .pivot("lf_name", ["reconciliation_status", "declared_gap_present"])
-    .agg(F.first("lf_label"))
+    .agg(F.min("lf_label"))
 )
 _both = _wide.filter(
     F.col("reconciliation_status").isNotNull()
@@ -577,7 +581,6 @@ target_buildout = _filled.select(
     .over(_cell_window.rowsBetween(-14, -3))
     .alias("units_added_mean_12m_lag90d"),
     F.month("month_start").alias("month_of_year"),
-    (F.year("month_start") >= 2023).alias("after_registration_wave"),
 ).withColumn("provenance_tier", F.lit("constructed"))
 BLOCKS["solar_storage_buildout"] = [
     ("last_complete_month", markdown_table(["month"], [(str(_last_month),)]))
@@ -632,7 +635,8 @@ unit_years = (
             F.col("calendar_year") == F.col("decommissioning_year"), F.lit(False)
         ),
     )
-    .drop("decommissioning_year")
+    # the age stays; the commissioning year with the calendar year would name the year
+    .drop("decommissioning_year", "commissioning_year")
 )
 _physical = units_all.filter(F.col("unit_type").isin(*PHYSICAL_TYPES))
 BLOCKS["unit_decommissioning"] = [
@@ -827,7 +831,8 @@ _results.append(
     (
         "smard_quarter_hour",
         GAP_LIMIT_CAPS_HOURS["smard_quarter_hour"],
-        int(_best_qh["limit_steps"] * QUARTER_HOUR["step"] / 3600),
+        # hours as a decimal: one or two quarter-hours are 0.25 and 0.5 hours, not 0
+        _best_qh["limit_steps"] * QUARTER_HOUR["step"] / 3600,
         _best_qh,
     )
 )

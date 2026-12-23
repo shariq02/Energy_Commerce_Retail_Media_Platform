@@ -45,7 +45,7 @@ LEAKAGE = "01_leakage_audit"
 NULLS = "02_null_handling_audit"
 TWO_SIDED_ALLOWED = {"weather_imputation", "honda_anomaly"}
 RETENTION = "interval 3650 days"
-BUILD_DIRS = ("energy", "commerce", "genomics")
+BUILD_DIRS = ("energy", "commerce", "genomics", "logistics", "literature")
 # Empty: audit every fitted dataset. Dataset ids: audit only these.
 ONLY = ()
 
@@ -366,6 +366,20 @@ for eco in ECOSYSTEMS:
         time_cols = [
             r["column_name"] for r in contract_rows(eco, ds) if r["role"] == "time"
         ]
+        split_rule = dataset_spec(ds)["split"]
+        if split_rule["rule"] == "calendar":
+            # a row without a date has no place on the calendar; it is excluded, never
+            # a test row
+            date_col = split_rule["date_col"]
+            undated = read_dataset(ds).filter(F.col(date_col).isNull()).count()
+            audit(
+                LEAKAGE,
+                eco,
+                ds,
+                "no_undated_row_in_a_used_partition",
+                undated == 0,
+                f"undated_rows={undated}",
+            )
         need = int(d["embargo_days"] or 0)
         if not time_cols or not need:
             audit(
@@ -439,18 +453,31 @@ for eco in ECOSYSTEMS:
                 split == 0,
                 f"split_groups={split}",
             )
-        bad = (
+        # the final fit reads exactly the train rows of the stored dataset and no fit
+        # reads more; a fit on the validation or test rows would count more rows
+        train_rows = read_dataset(ds).filter(F.col("partition") == "train").count()
+        fits = (
             read_ml("imputer_parameters", ecosystem=eco)
-            .filter((F.col("dataset_id") == ds) & (F.col("fit_partition") != "train"))
-            .count()
+            .filter(F.col("dataset_id") == ds)
+            .select("fold_id", "fit_partition", "fit_rows")
+            .distinct()
+            .collect()
         )
+        bad = [
+            f"fold {r['fold_id']}: {r['fit_partition']} rows={r['fit_rows']}"
+            for r in fits
+            if r["fit_partition"] != "train"
+            or r["fit_rows"] is None
+            or r["fit_rows"] > train_rows
+            or (r["fold_id"] == -1 and r["fit_rows"] != train_rows)
+        ]
         audit(
             LEAKAGE,
             eco,
             ds,
             "imputers_fitted_on_train_only",
-            bad == 0,
-            f"non_train_fits={bad}",
+            not bad,
+            f"train_rows={train_rows} fits={len(fits)} violations={bad[:5]}",
         )
 
 # COMMAND ----------
@@ -588,13 +615,26 @@ for eco in ECOSYSTEMS:
             )
             .count()
         )
+        # a causal fill carries the gap it bridged; a filled row without a gap length
+        # was not filled from an earlier value
+        filled = [c for c in dataset_columns(ds) if c.endswith("_filled")]
+        without_gap = [
+            c
+            for c in filled
+            if f"{c[: -len('_filled')]}_gap_hours" not in present
+            or read_dataset(ds)
+            .filter(F.col(c) & F.col(f"{c[: -len('_filled')]}_gap_hours").isNull())
+            .limit(1)
+            .count()
+        ]
         audit(
             NULLS,
             eco,
             ds,
             "fills_are_causal",
-            two_sided == 0 or ds in TWO_SIDED_ALLOWED,
-            f"two_sided_columns={two_sided}",
+            (two_sided == 0 or ds in TWO_SIDED_ALLOWED) and not without_gap,
+            f"two_sided_columns={two_sided} filled_columns={len(filled)} "
+            f"without_gap={without_gap}",
         )
 
 # COMMAND ----------
@@ -611,6 +651,8 @@ for d in audited("energy"):
         base = c[: -len("_gap_hours")]
         variable = next((k for k in _limits if base.endswith(k) or k in base), None)
         if variable is None:
+            # a filled column that no limit covers cannot be proved within a limit
+            bad.append(f"{base}: no gap limit")
             continue
         over = (
             df.filter(
@@ -713,6 +755,7 @@ for eco in ECOSYSTEMS:
         members = [m["dataset_id"] for m in manifest if m["family"] == family]
         built = [d for d in members if d in built_datasets(eco)]
         statuses = {m["dataset_id"]: m["status"] for m in manifest}
+        built_at = {m["dataset_id"]: m["updated_at"] for m in manifest}
         waiting = [d for d in built if statuses.get(d) not in FIT_STATES]
         failed = []
         for ds in built:
@@ -721,6 +764,11 @@ for eco in ECOSYSTEMS:
                 run = mine.filter(F.col("gate") == gate).agg(F.max("run_at")).first()[0]
                 if run is None:
                     failed.append(f"{ds}:{gate} not run")
+                    continue
+                # a dataset that is fitted and not yet frozen was built after any gate
+                # row older than its build; a frozen one has not been built again
+                if statuses.get(ds) == "fitted" and run < built_at[ds]:
+                    failed.append(f"{ds}:{gate} older than the build")
                     continue
                 bad = mine.filter(
                     (F.col("gate") == gate)

@@ -52,6 +52,8 @@ ML_SCHEMAS = {
     "energy": "energy_ml_datasets",
     "commerce": "commerce_ml_datasets",
     "genomics": "genomics_ml_datasets",
+    "logistics": "logistics_ml_datasets",
+    "literature": "literature_ml_datasets",
 }
 ML_SHARED_SCHEMA = "ml_datasets_shared"
 ML_SHARED_TABLES = (
@@ -287,6 +289,8 @@ DEFAULT_CLOCK = {
     "energy": "derived_from_earlier",
     "commerce": "derived_from_earlier",
     "genomics": "static_annotation",
+    "logistics": "derived_from_earlier",
+    "literature": "static_annotation",
 }
 
 # COMMAND ----------
@@ -862,7 +866,8 @@ def read_partition_manifest(dataset_id: str, ecosystem: str) -> DataFrame:
 
 
 def calendar_partition(date_col: str, calendar_key: str):
-    """train / embargo / validation / embargo / test / excluded by local date."""
+    """train / embargo / validation / embargo / test / excluded by local date. A row
+    without a date is excluded: no date means no place on the calendar."""
     cal = SPLIT_CALENDARS[calendar_key]
     emb = EMBARGO_DAYS[calendar_key]
     d = F.col(date_col).cast("date")
@@ -871,7 +876,8 @@ def calendar_partition(date_col: str, calendar_key: str):
     s0 = F.lit(cal["test"][0]).cast("date")
     s_end = cal["test"][1]
     out = (
-        F.when(d < t0, F.lit("excluded"))
+        F.when(d.isNull(), F.lit("excluded"))
+        .when(d < t0, F.lit("excluded"))
         .when(d < F.date_sub(v0, emb), F.lit("train"))
         .when(d < v0, F.lit("embargo"))
         .when(d < F.date_sub(s0, emb), F.lit("validation"))
@@ -1082,7 +1088,12 @@ def partition_frame(df: DataFrame, dataset_id: str) -> DataFrame:
     elif rule == "source_defined":
         column = F.col(split["split_column"])
         source_train = column.startswith("train")
-        partition = F.when(source_train, "train").otherwise("test")
+        # a row without a source split is excluded, never a test row
+        partition = (
+            F.when(column.isNull(), "excluded")
+            .when(source_train, "train")
+            .otherwise("test")
+        )
         share = split.get("validation_percent")
         if share:
             # the source gives no validation rows: a hash share of its train rows,
@@ -1091,7 +1102,8 @@ def partition_frame(df: DataFrame, dataset_id: str) -> DataFrame:
                 split.get("validation_group_cols", split["group_cols"])
             )
             partition = (
-                F.when(source_train & (bucket < share), "validation")
+                F.when(column.isNull(), "excluded")
+                .when(source_train & (bucket < share), "validation")
                 .when(source_train, "train")
                 .otherwise("test")
             )
@@ -1312,6 +1324,60 @@ def add_timestamp_lags(
     return out
 
 
+def asof_join_before_day(
+    left: DataFrame,
+    right: DataFrame,
+    *,
+    keys: list[str],
+    left_date: str,
+    right_date: str,
+) -> DataFrame:
+    """Every left row gets the columns of the latest right row of the same keys on a
+    day before its own date (never the same day); a left row without an earlier right
+    row keeps them null. The right rows of one key and day must be unique."""
+    values = [c for c in right.columns if c not in (*keys, right_date)]
+    day, marker, carried = "_asof_day", "_asof_is_left", "_asof_values"
+    stacked = left.withColumn(day, F.col(left_date)).withColumn(marker, F.lit(1))
+    stacked = stacked.unionByName(
+        right.select(
+            *keys,
+            F.date_add(F.col(right_date), 1).alias(day),
+            F.lit(0).alias(marker),
+            F.struct(*values).alias(carried),
+        ),
+        allowMissingColumns=True,
+    )
+    window = (
+        Window.partitionBy(*keys)
+        .orderBy(day, marker)
+        .rowsBetween(Window.unboundedPreceding, Window.currentRow)
+    )
+    return (
+        stacked.withColumn(carried, F.last(carried, ignorenulls=True).over(window))
+        .filter(F.col(marker) == 1)
+        .select(*left.columns, *[F.col(carried)[c].alias(c) for c in values])
+    )
+
+
+def weather_daily_wide(daily: DataFrame, pairs: list[tuple[str, str]]) -> DataFrame:
+    """The long rows of `weather_daily` of one source as one row per place and local
+    date, one column `weather_<variable>_<statistic>` per (variable, statistic) pair."""
+    values = [
+        F.max(
+            F.when(
+                (F.col("variable") == variable) & (F.col("statistic") == statistic),
+                F.col("value"),
+            )
+        ).alias(f"weather_{variable}_{statistic}")
+        for variable, statistic in pairs
+    ]
+    return (
+        daily.filter(F.col("variable").isin(*{variable for variable, _ in pairs}))
+        .groupBy("location_key", "local_date")
+        .agg(*values)
+    )
+
+
 # COMMAND ----------
 
 # DBTITLE 1,Regular grid and causal gap fill
@@ -1452,7 +1518,7 @@ def load_gap_limits(ecosystem: str = "energy") -> dict:
             final = _json.loads(r["parameters"]).get("final_limit_hours")
             if final is not None:
                 limits[r["column_name"]] = min(
-                    int(final), GAP_LIMIT_CAPS_HOURS.get(r["column_name"], 0)
+                    float(final), GAP_LIMIT_CAPS_HOURS.get(r["column_name"], 0)
                 )
     return limits
 
@@ -1661,7 +1727,24 @@ HOLIDAY_RULES = {
         ],
         "easter": [0, 1, 49, 60],
     },
+    # Brazil: national days only. Carnival Monday and Tuesday are optional days (see
+    # CARNIVAL_EASTER_OFFSETS), Corpus Christi is left out (sources disagree), and 20
+    # November is not a national day before 2024.
+    "BR": {
+        "fixed": [
+            (1, 1),
+            (4, 21),
+            (5, 1),
+            (9, 7),
+            (10, 12),
+            (11, 2),
+            (11, 15),
+            (12, 25),
+        ],
+        "easter": [-2],
+    },
 }
+CARNIVAL_EASTER_OFFSETS = {"BR": [-48, -47]}
 MARKET_AREA_COUNTRY = {
     "de_lu": "DE",
     "fifty_hertz": "DE",
@@ -1678,6 +1761,52 @@ def holiday_dates(country: str, year: int) -> list[_dt.date]:
     out = [_dt.date(year, m, d) for m, d in rule["fixed"]]
     out += [easter + _dt.timedelta(days=o) for o in rule["easter"]]
     return sorted(set(out))
+
+
+def black_friday(year: int) -> _dt.date:
+    """The day after the fourth Thursday of November."""
+    first = _dt.date(year, 11, 1)
+    return first + _dt.timedelta(days=(3 - first.weekday()) % 7 + 22)
+
+
+def country_calendar(country: str, date_from: str, date_to: str) -> DataFrame:
+    """One row per local date of a country with the weekday (Sunday is 1), the weekend,
+    month, holiday, bridge-day, Carnival and Black Friday week (three days either side)
+    flags. Every flag follows from the date alone, so the calendar clock holds."""
+    first, last = (_dt.date.fromisoformat(d) for d in (date_from, date_to))
+    years = range(first.year - 1, last.year + 2)
+    holidays = {d for y in years for d in holiday_dates(country, y)}
+    carnival = {
+        easter_sunday(y) + _dt.timedelta(days=o)
+        for y in years
+        for o in CARNIVAL_EASTER_OFFSETS.get(country, [])
+    }
+    fridays = [black_friday(y) for y in years]
+    day = _dt.timedelta(days=1)
+    rows = []
+    for i in range((last - first).days + 1):
+        d = first + _dt.timedelta(days=i)
+        bridge = (d.weekday() == 0 and d + day in holidays) or (
+            d.weekday() == 4 and d - day in holidays
+        )
+        rows.append(
+            (
+                d,
+                d.isoweekday() % 7 + 1,
+                d.isoweekday() >= 6,
+                d.month,
+                d in holidays,
+                bridge,
+                d in carnival,
+                any(abs((d - f).days) <= 3 for f in fridays),
+            )
+        )
+    return spark.createDataFrame(
+        rows,
+        "local_date date, day_of_week int, is_weekend boolean, month int, "
+        "is_holiday boolean, is_bridge_day boolean, is_carnival boolean, "
+        "is_black_friday_week boolean",
+    )
 
 
 # COMMAND ----------
@@ -1782,6 +1911,8 @@ CALENDAR_COLUMNS = (
     "year",
     "is_holiday",
     "is_bridge_day",
+    "is_carnival",
+    "is_black_friday_week",
     "local_day_hours",
     "hour_of_day",
     "quarter_of_hour",
@@ -2410,6 +2541,14 @@ def build_datasets(frames: dict, *, rid: str, source: str, blocks: dict | None =
             )
 
 
+def print_dataset_status(ecosystem: str, datasets) -> None:
+    """One line for each dataset: its id and the status of its manifest row."""
+    manifest = read_ml("dataset_manifest", ecosystem=ecosystem)
+    for dataset_id in datasets:
+        row = manifest.filter(F.col("dataset_id") == dataset_id).first()
+        print(dataset_id, row["status"])
+
+
 def register_waiting_datasets(ecosystem: str) -> None:
     """Register the datasets that are declared but not built (a status in the spec)."""
     for name, spec in ML_SPEC["datasets"].items():
@@ -2794,9 +2933,11 @@ def haversine_km(lat1, lon1, lat2, lon2):
 
 
 def era5_cells(dim_place: DataFrame) -> DataFrame:
-    """One row per ERA5 grid cell with its coordinates and the 100 m height."""
+    """One row per ERA5 grid cell with its coordinates and the 100 m height. The ERA5
+    city places of the logistics weather share the source and are no grid cells."""
     return dim_place.filter(
         (F.col("source_system") == "era5")
+        & (F.col("location_role") == "grid_cell")
         & F.col("latitude").isNotNull()
         & F.col("longitude").isNotNull()
     ).select(

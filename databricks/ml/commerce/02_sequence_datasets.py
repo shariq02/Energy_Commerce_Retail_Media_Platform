@@ -256,10 +256,4 @@ build_datasets(FRAMES, rid=rid, source=SOURCE, blocks=BLOCKS)
 # COMMAND ----------
 
 # DBTITLE 1,Summary
-for _dataset in FRAMES:
-    print(
-        _dataset,
-        read_ml("dataset_manifest", ecosystem=ECO)
-        .filter(F.col("dataset_id") == _dataset)
-        .first()["status"],
-    )
+print_dataset_status(ECO, FRAMES)

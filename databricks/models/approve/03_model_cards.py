@@ -217,6 +217,10 @@ DOC_REFERENCE = _re_card.compile(r"doc[s]/|ADR-\d|UC-\d|\bPhase \d|\bEntry \d{3}
 GENOMICS_IDENTIFIER = _re_card.compile(
     r"\brs\d{3,}\b|\bENS[GTP]\d{6,}|\bchr[0-9XYM]+[:_-]\d+|\b[NX][MPR]_\d{5,}|\bTCGA-"
 )
+# a literature text states counts, rates and metrics only: no DOI, work or author id
+LITERATURE_IDENTIFIER = _re_card.compile(
+    r"\b10\.\d{4,9}/\S+|\b[WAI]\d{8,}\b|\b\d{4}-\d{4}-\d{4}-\d{3}[\dX]\b"
+)
 
 # COMMAND ----------
 
@@ -412,6 +416,28 @@ guard(
     rid,
     "genomics_texts_hold_no_identifier",
     [name for name, text in _texts.items() if GENOMICS_IDENTIFIER.search(text)],
+    "texts with an identifier",
+)
+
+# COMMAND ----------
+
+# DBTITLE 1,Literature texts hold no DOI, work or author identifier
+_literature_texts = {
+    f"card {t}": text for t, text in cards.get("literature", {}).items()
+}
+for _name in sorted(_os.listdir(FINDINGS_DIR)) if _os.path.isdir(FINDINGS_DIR) else []:
+    if _name.startswith("literature") and _name.endswith(".md"):
+        with open(_os.path.join(FINDINGS_DIR, _name), encoding="utf-8") as fh:
+            _literature_texts[f"findings {_name}"] = fh.read()
+guard(
+    COMPONENT,
+    rid,
+    "literature_texts_hold_no_identifier",
+    [
+        name
+        for name, text in _literature_texts.items()
+        if LITERATURE_IDENTIFIER.search(text)
+    ],
     "texts with an identifier",
 )
 

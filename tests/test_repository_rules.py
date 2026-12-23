@@ -91,6 +91,9 @@ CALENDARS = [
     "buildout_month",
     "unit_year",
     "retail_month",
+    "olist_purchase",
+    "train_delay",
+    "publication_year",
 ]
 
 
@@ -513,6 +516,8 @@ def test_the_registry_tables_that_every_ecosystem_shares_live_once(ml):
     assert ".energy_ml_datasets." in ml["ml_fqn"]("dataset_unit", "energy")
     assert ".commerce_ml_datasets." in ml["ml_fqn"]("dataset_lapse", "commerce")
     assert ".genomics_ml_datasets." in ml["ml_fqn"]("dataset_variant", "genomics")
+    assert ".logistics_ml_datasets." in ml["ml_fqn"]("dataset_logistics", "logistics")
+    assert ".literature_ml_datasets." in ml["ml_fqn"]("dataset_citation", "literature")
 
 
 def test_only_registry_tables_are_shared_and_there_are_seven(ml):
@@ -544,7 +549,7 @@ def test_every_dataset_belongs_to_a_family_of_its_ecosystem(ml):
 
 def test_every_built_dataset_declares_a_split_a_fit_and_a_known_calendar(ml):
     spec = ml["ML_SPEC"]
-    for ecosystem in ("energy", "commerce", "genomics"):
+    for ecosystem in ml["ML_SCHEMAS"]:
         for name in ml["built_datasets"](ecosystem):
             dataset = spec["datasets"][name]
             assert {"grain", "split", "fit", "target_name"} <= set(dataset), name
@@ -556,7 +561,7 @@ def test_every_built_dataset_declares_a_split_a_fit_and_a_known_calendar(ml):
 
 
 def test_every_built_dataset_declares_every_fit_key(ml):
-    for ecosystem in ("energy", "commerce", "genomics"):
+    for ecosystem in ml["ML_SCHEMAS"]:
         for name in ml["built_datasets"](ecosystem):
             fit = ml["ML_SPEC"]["datasets"][name]["fit"]
             assert set(ml["FIT_KEYS"]) <= set(fit), name
@@ -3113,6 +3118,14 @@ def test_genomics_texts_hold_no_identifier():
     gate = _read(_MODELS / "approve" / "03_model_cards.py")
     assert "genomics_texts_hold_no_identifier" in gate
     assert "GENOMICS_IDENTIFIER.search(" in gate
+
+
+def test_literature_texts_hold_no_identifier():
+    """Findings and cards of the literature ecosystem hold counts, rates and metrics
+    only: no DOI, work id, author id or ORCID."""
+    gate = _read(_MODELS / "approve" / "03_model_cards.py")
+    assert "literature_texts_hold_no_identifier" in gate
+    assert "LITERATURE_IDENTIFIER.search(" in gate
 
 
 # --- the findings call of the model notebooks ---------------------------------

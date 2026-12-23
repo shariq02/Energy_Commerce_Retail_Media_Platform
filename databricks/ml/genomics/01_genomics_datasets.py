@@ -362,11 +362,26 @@ _events = _runs.select(
     .otherwise(F.lit(False))
     .alias("target_pathogenic_at_next_snapshot"),
 )
-# the 39 repeated runs of the change table give a repeated snapshot: one row is kept
-FRAMES["variant_reclassification"] = _events.dropDuplicates(
-    ["variant_key", "snapshot_date"]
-).join(
-    features_only(table("variant_profile"), keep=("gene_key",)), "variant_key", "left"
+# the 39 repeated runs of the change table give a repeated snapshot: one row is kept,
+# the first in a fixed order
+FRAMES["variant_reclassification"] = (
+    _events.withColumn(
+        "_repeat_rank",
+        F.row_number().over(
+            Window.partitionBy("variant_key", "snapshot_date").orderBy(
+                "term_at_snapshot",
+                "snapshots_uncertain_so_far",
+                "target_pathogenic_at_next_snapshot",
+            )
+        ),
+    )
+    .filter(F.col("_repeat_rank") == 1)
+    .drop("_repeat_rank")
+    .join(
+        features_only(table("variant_profile"), keep=("gene_key",)),
+        "variant_key",
+        "left",
+    )
 )
 _frequency = "gnomad_variants_all_allele_frequency_allele_frequency"
 FRAMES["allele_frequency"] = (
@@ -401,11 +416,9 @@ _cell_lines = (
     table("cell_line_profile")
     .groupBy("cell_line_key")
     .agg(
-        F.first("oncotree_lineage", ignorenulls=True).alias("cell_line_lineage"),
-        F.first("oncotree_primary_disease", ignorenulls=True).alias(
-            "cell_line_primary_disease"
-        ),
-        F.first("model_type", ignorenulls=True).alias("cell_line_model_type"),
+        F.min("oncotree_lineage").alias("cell_line_lineage"),
+        F.min("oncotree_primary_disease").alias("cell_line_primary_disease"),
+        F.min("model_type").alias("cell_line_model_type"),
     )
 )
 FRAMES["depmap_essentiality"] = (
@@ -414,8 +427,9 @@ FRAMES["depmap_essentiality"] = (
         & F.col("gene_key").isNotNull()
         & F.col("gene_effect").isNotNull()
     )
-    .select("cell_line_key", "gene_key", "gene_effect")
-    .dropDuplicates(["cell_line_key", "gene_key"])
+    # a repeated cell line and gene pair gives its mean effect, the same on every run
+    .groupBy("cell_line_key", "gene_key")
+    .agg(F.avg("gene_effect").alias("gene_effect"))
     .join(_cell_lines, "cell_line_key", "left")
     .join(gene_features, "gene_key", "left")
     .withColumn("target_is_essential", F.col("gene_effect") < -0.5)
@@ -427,13 +441,10 @@ FRAMES["gtex_expression"] = (
         & F.col("gene_key").isNotNull()
         & F.col("median_transcripts_per_million").isNotNull()
     )
-    .select(
-        "gene_key",
-        "tissue_key",
-        F.col("tissue_key").alias("tissue"),
-        F.log1p("median_transcripts_per_million").alias("target_log_tpm"),
-    )
-    .dropDuplicates(["gene_key", "tissue_key"])
+    # a repeated gene and tissue pair gives its mean, the same on every run
+    .groupBy("gene_key", "tissue_key")
+    .agg(F.log1p(F.avg("median_transcripts_per_million")).alias("target_log_tpm"))
+    .withColumn("tissue", F.col("tissue_key"))
     .join(gene_features, "gene_key", "left")
 )
 # Open Targets scores by year: the gene key is not set on these rows, the Ensembl id is
@@ -484,6 +495,11 @@ _novelty = _scores.filter(
 ).select(*_pair, F.col("novelty").alias("novelty_2021"))
 _gene_by_ensembl = (
     genes.filter(F.col("ensembl_id").isNotNull())
+    .withColumn(
+        "_repeat_rank",
+        F.row_number().over(Window.partitionBy("ensembl_id").orderBy("gene_key")),
+    )
+    .filter(F.col("_repeat_rank") == 1)
     .select(
         F.col("ensembl_id").alias("source_gene_id"),
         "constraint_lof_observed_over_expected",
@@ -491,7 +507,6 @@ _gene_by_ensembl = (
         "gnomad_loss_of_function_probability",
         "gnomad_missense_z_score",
     )
-    .dropDuplicates(["source_gene_id"])
 )
 FRAMES["gene_disease_progression"] = (
     overall_score(2021)
@@ -696,7 +711,12 @@ FRAMES["faers_outcome"] = (
         "report_code",
         "initial_or_followup",
     )
-    .join(_outcome, _case)
+    # a case without an outcome record has no serious outcome: false, not dropped
+    .join(_outcome, _case, "left")
+    .withColumn(
+        "target_is_death_or_hospitalisation",
+        F.coalesce(F.col("target_is_death_or_hospitalisation"), F.lit(False)),
+    )
     .join(_indications, _case, "left")
     .join(_drugs, _case, "left")
 )
@@ -719,10 +739,4 @@ build_datasets(
 # COMMAND ----------
 
 # DBTITLE 1,Summary
-for _dataset in FRAMES:
-    print(
-        _dataset,
-        read_ml("dataset_manifest", ecosystem=ECO)
-        .filter(F.col("dataset_id") == _dataset)
-        .first()["status"],
-    )
+print_dataset_status(ECO, FRAMES)

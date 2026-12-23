@@ -1,6 +1,6 @@
-# Model tasks -- one entry per modelling task of energy, commerce and genomics: the
-# identity, the runner, the fit specification and how the evaluated partition is
-# scored. Read by databricks/models/lib/_model_lib.py; the evaluation
+# Model tasks -- one entry per modelling task of energy, commerce, genomics, logistics
+# and literature: the identity, the runner, the fit specification and how the evaluated
+# partition is scored. Read by databricks/models/_model_lib.py; the evaluation
 # specification is the fit specification without the fit-only keys.
 version: m1
 
@@ -371,7 +371,7 @@ tasks:
     higher_is_better: true
     runner: pumped_storage
     fit:
-      state_cols: [state_residual_load_mwh, state_price_eur_per_mwh, hour_of_day, day_of_week, month]
+      state_cols: [state_residual_load_previous_mwh, state_price_eur_per_mwh, hour_of_day, day_of_week, month]
       action_col: action_net_mwh
       reward_col: reward_eur
       price_col: state_price_eur_per_mwh
@@ -830,6 +830,21 @@ tasks:
     fit: {target: target_retail_volume_change, key_cols: [observation_month], id_features: [], baseline: {kind: column, column: retail_change_lag31d, name: persistence}, models: [ridge, gbt_sklearn], fold_mode: rolling, date_col: observation_month, gap_days: 31}
     eval: {kind: tabular, blocks: {by: month, col: observation_month}, time_col: observation_month}
 
+  # the email group is a feature, so the model scores the purchase; the uplift of the
+  # email is not measured by this task
+  email_uplift.purchase:
+    dataset_id: email_uplift
+    ecosystem: commerce
+    paradigm: supervised
+    task_type: classification
+    target: target_purchased_after_email
+    baseline: base_rate
+    primary_metric: pr_auc
+    higher_is_better: true
+    runner: classification
+    fit: {target: target_purchased_after_email, key_cols: [customer_key], models: [logistic, gbt_lightgbm], fold_mode: grouped}
+    eval: {kind: tabular, blocks: group}
+
   # ---- datasets of ML Part C: genomics ----
   allele_frequency.frequency:
     dataset_id: allele_frequency
@@ -986,6 +1001,60 @@ tasks:
     runner: classification
     fit: {target: target_pathogenic_at_next_snapshot, key_cols: [variant_key, snapshot_date], models: [logistic, gbt_lightgbm], fold_mode: rolling, date_col: snapshot_date, gap_days: 1}
     eval: {kind: tabular, blocks: {by: month, col: snapshot_date}, time_col: snapshot_date}
+
+  # ---- logistics ----
+  late_delivery_order.late:
+    dataset_id: late_delivery_order
+    ecosystem: logistics
+    paradigm: supervised
+    task_type: classification
+    target: target_is_delivered_late
+    baseline: base_rate
+    primary_metric: pr_auc
+    higher_is_better: true
+    runner: classification
+    fit: {target: target_is_delivered_late, key_cols: [order_id], models: [logistic, gbt_lightgbm], fold_mode: rolling, date_col: purchase_date, gap_days: 47}
+    eval: {kind: tabular, blocks: {by: month, col: purchase_date}, time_col: purchase_date}
+
+  train_arrival_delay.delay:
+    dataset_id: train_arrival_delay
+    ecosystem: logistics
+    paradigm: supervised
+    task_type: classification
+    target: target_is_arrival_delayed
+    baseline: base_rate
+    primary_metric: pr_auc
+    higher_is_better: true
+    runner: classification
+    fit: {target: target_is_arrival_delayed, key_cols: [train_stop_id], models: [logistic, gbt_lightgbm], fold_mode: rolling, date_col: local_date, gap_days: 1}
+    eval: {kind: tabular, blocks: month_local, time_col: local_date}
+
+  parcel_late_completion.late:
+    dataset_id: parcel_late_completion
+    ecosystem: logistics
+    paradigm: supervised
+    task_type: classification
+    target: target_is_completed_after_window
+    baseline: base_rate
+    primary_metric: pr_auc
+    higher_is_better: true
+    runner: classification
+    fit: {target: target_is_completed_after_window, key_cols: [task_key], models: [logistic, gbt_lightgbm], fold_mode: grouped}
+    eval: {kind: tabular, blocks: group}
+
+  # ---- literature ----
+  citation_class.top_quarter:
+    dataset_id: citation_class
+    ecosystem: literature
+    paradigm: supervised
+    task_type: classification
+    target: target_is_top_quarter_cited
+    baseline: base_rate
+    primary_metric: pr_auc
+    higher_is_better: true
+    runner: classification
+    fit: {target: target_is_top_quarter_cited, key_cols: [work_id], models: [logistic, gbt_lightgbm], fold_mode: rolling, date_col: publication_date, gap_days: 1}
+    eval: {kind: tabular, blocks: row}
 
 # datasets without train rows: no model of their own; the model of `scored_by` scores
 # their test partition once in the evaluation, as a disclosure only
