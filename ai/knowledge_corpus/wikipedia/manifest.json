@@ -1,15 +1,15 @@
 {
   "approval": {
-    "approved_at": "2026-10-09",
+    "approved_at": "2026-12-08",
     "approver": "nobody",
-    "article_count": 33443,
-    "id_list_hash": "a9cced421053aca70d4e1b31d18c290b5ec5bd2b72545ad2077b2f025a7294ea",
+    "article_count": 37960,
+    "id_list_hash": "772a1d0c39e61aa4490894c1bab03e2c00564dc48e187074878d129915005755",
     "mode": "development",
-    "rule_version": 1,
+    "rule_version": 2,
     "status": "approved",
-    "terms_hash": "fe2e704bc4dd5e4b8ca16e99524fce4df7ff3d1b4cacbeda9a4120b4432eb01f"
+    "terms_hash": "0d9ea411285a25ffa11429ba3bc8eb95639706a47b6bc303a135d97a7830197f"
   },
-  "article_count": 33443,
+  "article_count": 37960,
   "articles_by_term": {
     "advertising": 2000,
     "aircraft": 2000,
@@ -18,14 +18,20 @@
     "aviation": 2000,
     "charging station": 12,
     "climate": 2000,
+    "clinical trial": 361,
     "consumer": 2000,
     "e-commerce": 622,
     "electric grid": 16,
     "electric vehicle": 217,
     "electricity": 2000,
     "flight": 2000,
+    "gene": 2000,
+    "genetic disorder": 204,
+    "genome": 1387,
     "meteorology": 578,
+    "mutation": 550,
     "online shopping": 72,
+    "pharmacogenomics": 15,
     "power plant": 2000,
     "precipitation": 733,
     "public transport": 1711,
@@ -38,35 +44,31 @@
     "wind power": 321
   },
   "corpus_id": "wikipedia",
-  "corpus_version": 2,
+  "corpus_version": 3,
   "edges": {
-    "edges": 8831,
+    "edges": 10099,
     "file": "edges.jsonl",
-    "sha256": "6969f49ecc0d9ab447ee3c12cd81263829d10acb843b12e59d0bdf17dacbbb9e"
+    "sha256": "374ce14a5e92856184f52858896dbac571fb34dfa44522df552bb8d243e04c52"
   },
   "embedding": {
-    "articles_without_chunks": 138,
-    "build_id": "49256c69116e",
-    "built_on": "2026-10-14",
-    "chunk_count": 209100,
-    "collection": "wikipedia_49256c69116e",
-    "corpus_fingerprint": "0cd9856dc646f2e1c2998b1f65d462de3ab9f7f427617b40b905a1dfacc02ebe",
+    "build_id": "019bd1b1f0e9",
+    "built_on": "2026-12-08",
+    "chunk_count": 232765,
+    "collection": "wikipedia_019bd1b1f0e9",
+    "corpus_fingerprint": "30c152b9f47c04efbc464a1876b1d592304e688e39069c14e9777c67da4cde6f",
     "corpus_id": "wikipedia",
-    "corpus_version": 2,
+    "corpus_version": 3,
     "graph": {
-      "edges": 8831,
-      "file": "edges.jsonl",
-      "nodes": 33443,
-      "version": "6969f49ecc0d9ab447ee3c12cd81263829d10acb843b12e59d0bdf17dacbbb9e"
+      "edges": 10099,
+      "nodes": 37960,
+      "version": "01c86b18bc16fac536d41f2adc8a094ab08407f52fd3a6f9452bd9bb6079f59c"
     },
     "keyword_index": {
-      "file": "vector_store/data/builds/wikipedia/49256c69116e/keyword.json",
-      "version": "7de9d94b98f63506b4d46f765460918d492b54cfc09f1216b601d6dc20764823"
+      "version": "08b24c545a5d35df4ed43e85857bafcb30aa7982c6587e88b7cd810da8029361"
     },
-    "last_known_good": null,
+    "last_known_good": "wikipedia_49256c69116e",
     "mode": "development",
     "model": {
-      "archive_sha256": "913d7300ceae3b2dbc2c50d1de4baacab4be7b9380491c27fab7418616a16ec3",
       "dimension": 384,
       "id": "all-MiniLM-L6-v2",
       "max_tokens": 256,
@@ -74,195 +76,208 @@
       "similarity": "cosine",
       "tokenizer_sha256": "da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0"
     },
-    "skipped_sentences": null,
-    "split_units": 16605,
-    "unit_count": 33443,
-    "vectors": {
-      "file": "chunks.parquet",
-      "made_in": "databricks",
-      "parity_lowest_cosine": 1.0,
-      "sha256": "374671f3a6f551d6c350a2f896ec0bfed10a7cc26a5d045357404b43bdbe9fd7"
-    }
+    "split_units": 18526,
+    "unit_count": 37960
   },
-  "fingerprint": "0cd9856dc646f2e1c2998b1f65d462de3ab9f7f427617b40b905a1dfacc02ebe",
+  "fingerprint": "30c152b9f47c04efbc464a1876b1d592304e688e39069c14e9777c67da4cde6f",
   "mode": "development",
   "selection": {
-    "article_count": 33443,
+    "article_count": 37960,
     "cap_per_term": 2000,
-    "id_list_hash": "a9cced421053aca70d4e1b31d18c290b5ec5bd2b72545ad2077b2f025a7294ea",
-    "rule_version": 1,
-    "terms_hash": "fe2e704bc4dd5e4b8ca16e99524fce4df7ff3d1b4cacbeda9a4120b4432eb01f"
+    "id_list_hash": "772a1d0c39e61aa4490894c1bab03e2c00564dc48e187074878d129915005755",
+    "rule_version": 2,
+    "terms_hash": "0d9ea411285a25ffa11429ba3bc8eb95639706a47b6bc303a135d97a7830197f"
   },
   "shards": [
     {
       "articles": 1000,
-      "name": "shard_00001.jsonl",
-      "sha256": "d5069230b83a603d2ffb72abfef7d48d06c381871745eb3e4ee7a93a34ac18e6"
+      "name": "shard_0001.jsonl",
+      "sha256": "2b47c058ce6e4896da412ada5cde9522405f222955277fa3c034c821d949375f"
     },
     {
       "articles": 1000,
-      "name": "shard_00002.jsonl",
-      "sha256": "f871c0d9c7016ccd7cb7ad6bee76630c76bd84298d560f57e87f0f0e2b0c5317"
+      "name": "shard_0002.jsonl",
+      "sha256": "cc43f42dfca464514c9284246d8ab6a66e5ccc7d4dae16946b017f41ee2653b1"
     },
     {
       "articles": 1000,
-      "name": "shard_00003.jsonl",
-      "sha256": "8dc6106f5d7d885d65f509d1f74ff0816ed0cb834699242d98bf85277841d9cf"
+      "name": "shard_0003.jsonl",
+      "sha256": "b8debd1a4398710dc244ed36bbd63346a2e5b5d230262de196f309216bbe99c9"
     },
     {
       "articles": 1000,
-      "name": "shard_00004.jsonl",
-      "sha256": "804d6a4c7465fd78365cb0f1d5c269253263523a68e22effe79cbc6683875792"
+      "name": "shard_0004.jsonl",
+      "sha256": "a5e46c9e8245a5ab7150d107c769c4105fa177c9a38b111a0d37ac567f3017fa"
     },
     {
       "articles": 1000,
-      "name": "shard_00005.jsonl",
-      "sha256": "a67112c4e3db98232f34993a55a5612a5cbd5f4d3693d8513ec8f96ef9d4c723"
+      "name": "shard_0005.jsonl",
+      "sha256": "5bcbfc0abf4f481492d04c0bdfbb4520f5e379c40350dfe08c43c6c0986d1954"
     },
     {
       "articles": 1000,
-      "name": "shard_00006.jsonl",
-      "sha256": "361b65f658793d7000a46d10620935dee7192e064fcc626a687a2af41dc6da20"
+      "name": "shard_0006.jsonl",
+      "sha256": "988ba75a2560f28808b3a83ab3866b1f42ba62ccae0e7aefc291b97cfaaadc2d"
     },
     {
       "articles": 1000,
-      "name": "shard_00007.jsonl",
-      "sha256": "ae6ded98dbaf9086ed8696791d2f94559c002ff2d2654af3cd05abedee1a0efc"
+      "name": "shard_0007.jsonl",
+      "sha256": "30ad9119fd5703316e0d849dd64690f89a9561d0326fd5045be72220b22f85e2"
     },
     {
       "articles": 1000,
-      "name": "shard_00008.jsonl",
-      "sha256": "457245651fc273cf29f4083c34ee9c13709da6a2283d1bc0afc3d01497d4e554"
+      "name": "shard_0008.jsonl",
+      "sha256": "410e451765ae8f9354bf33607f453610dd71a76d6b43df7d61dc4c2b1f919755"
     },
     {
       "articles": 1000,
-      "name": "shard_00009.jsonl",
-      "sha256": "6bda8e1fc22ee2f31d7282e07880b7b3a4ab3bd5ca948e87fbdc18633ed8233e"
+      "name": "shard_0009.jsonl",
+      "sha256": "60e0253191f258df1c3e3f0c095e3882acbc498c47a35b15ab1aec4dd90ee742"
     },
     {
       "articles": 1000,
-      "name": "shard_00010.jsonl",
-      "sha256": "afcb8b405e5256a6c46a81e7b5995eb1224cbdccb4605db4302fc279d58ea38d"
+      "name": "shard_0010.jsonl",
+      "sha256": "c0323a4b28b9776c071cd7c88556305c43a36f737d88d0fc5a803cfe91eb011d"
     },
     {
       "articles": 1000,
-      "name": "shard_00011.jsonl",
-      "sha256": "7f7d5808aabe3c2e442867b324a7ccb52c9ced5eb3f4a5649fd77e15922d8480"
+      "name": "shard_0011.jsonl",
+      "sha256": "98fa94c64b2a91c779d554e09a68f53f5576db9f3265fff433c944d3ba320e6c"
     },
     {
       "articles": 1000,
-      "name": "shard_00012.jsonl",
-      "sha256": "ff2d2631a3c53772ae6b7d50213bb33496922b85e6646400a25c1b0ae770dcc8"
+      "name": "shard_0012.jsonl",
+      "sha256": "73dae9fa45813d2a403f019e5b7c532a6b6dcd625fd29599d247c49007961090"
     },
     {
       "articles": 1000,
-      "name": "shard_00013.jsonl",
-      "sha256": "6d2abcdf91ca1270d4c5d83b0d8b70daa37c14a098792b7fa3df9a720ec5056c"
+      "name": "shard_0013.jsonl",
+      "sha256": "55b9597fc6cbfd92d90e08f72a62e1c5f28c6f6331bb7ad5ec2a95f429895500"
     },
     {
       "articles": 1000,
-      "name": "shard_00014.jsonl",
-      "sha256": "d93085cf3d8f7638a2be05d1643bbdfca858ae653f20e5d720584575d346fd3e"
+      "name": "shard_0014.jsonl",
+      "sha256": "29eb8b8dbab081ffeabf5ae65da0eac69916941d7ca396d012164423907dfb09"
     },
     {
       "articles": 1000,
-      "name": "shard_00015.jsonl",
-      "sha256": "d07a0c86067705fd2abfaaf50c08b64d9828990f9474dd0a29d341f39f74f145"
+      "name": "shard_0015.jsonl",
+      "sha256": "999a054b1307b1903e32fed2fc4e4a20f77bbe373bf33c2a4d0627055065c460"
     },
     {
       "articles": 1000,
-      "name": "shard_00016.jsonl",
-      "sha256": "6b37b8a85141324031aa279f4650c55280a7f3fcab13a02dc7b68dda81d32b49"
+      "name": "shard_0016.jsonl",
+      "sha256": "229c02698963fd82a92a68ca05de3ed91b545f81d8252f5a45d3a499fa9e1689"
     },
     {
       "articles": 1000,
-      "name": "shard_00017.jsonl",
-      "sha256": "eb657ad8d99b2b7caacd3eb2306e2776fa030f938ad4c53d29c4e68564738dfe"
+      "name": "shard_0017.jsonl",
+      "sha256": "8403c4985de4c74e893c94eb638511dc86ab52bea0727a7a86d53ded225acf20"
     },
     {
       "articles": 1000,
-      "name": "shard_00018.jsonl",
-      "sha256": "0f10e077886cc8085abd4c7257ed94f8f522ccd06dd2ac8d593cf1c126fc7c9b"
+      "name": "shard_0018.jsonl",
+      "sha256": "1b2ea0a9e0f5584273e9ae4913a1899a0690cc9b615f4e2ecedf051e3a542710"
     },
     {
       "articles": 1000,
-      "name": "shard_00019.jsonl",
-      "sha256": "8c740d0d17f41038aa00ec0a4b5f07b2572bcc357618b7304a2af270abdef056"
+      "name": "shard_0019.jsonl",
+      "sha256": "a33bc4f8edf3d6384eb60bb89f05e9d3dcacca9c6fe2dfa690562e35a865b455"
     },
     {
       "articles": 1000,
-      "name": "shard_00020.jsonl",
-      "sha256": "e39dde091a324d04f96ad9a95b387028ab5c05f9568760096e93b6a07a9d51cb"
+      "name": "shard_0020.jsonl",
+      "sha256": "7d3d4be22ee264075a1fcf1fcb39ac6f9bfb1e0c7eff714af31ff4a02ca9ff61"
     },
     {
       "articles": 1000,
-      "name": "shard_00021.jsonl",
-      "sha256": "6fd99d17136add5a45ef214fafa40bdaccd67b8e69368e1f103c89b0d1455865"
+      "name": "shard_0021.jsonl",
+      "sha256": "11d94d8ab53bbdafff5050ab5b200eb6f076b5c83c2fb30d6b8647eacff22337"
     },
     {
       "articles": 1000,
-      "name": "shard_00022.jsonl",
-      "sha256": "89bc77a95c360fb6d3d07a0914a248fff386a0a9adfd9466b83bcfbbbaf440e6"
+      "name": "shard_0022.jsonl",
+      "sha256": "729f7493f147862913d3618b801683bb0f8e6dae5cde54b71425622e961c23a3"
     },
     {
       "articles": 1000,
-      "name": "shard_00023.jsonl",
-      "sha256": "9881075448bd1627bd448b22eacb7027d35a0e84bf7ca486f5c2f76685474d80"
+      "name": "shard_0023.jsonl",
+      "sha256": "751e818184fa52820e5f16d3bfa1de4bc8696444f95d508ab69ddc2a85881cc7"
     },
     {
       "articles": 1000,
-      "name": "shard_00024.jsonl",
-      "sha256": "c814e5e8b00d25783a708a6262d34abe2f18b27e519ec453018756d2a9ae53b8"
+      "name": "shard_0024.jsonl",
+      "sha256": "6057232fb0ce730d1bab89406ce1f5da15bec219e850aa1f66df9f60e6ca442a"
     },
     {
       "articles": 1000,
-      "name": "shard_00025.jsonl",
-      "sha256": "021f20418eeb27e133204c082677d8b0a1e8a80ecc9df04ec539154f7567657b"
+      "name": "shard_0025.jsonl",
+      "sha256": "0ec6fb3a12c239f25e5d8692ad5c697ebcc83db478303b94687ae2770dc4c5aa"
     },
     {
       "articles": 1000,
-      "name": "shard_00026.jsonl",
-      "sha256": "283261d406384858888871482be6e7baaaedd9fcdc2fa5e25af0ac5278253076"
+      "name": "shard_0026.jsonl",
+      "sha256": "6dd4fc4816488759e45454986963b2c53d7c6d3e1d12161bfff74f6fb6de3ed4"
     },
     {
       "articles": 1000,
-      "name": "shard_00027.jsonl",
-      "sha256": "6b129272f23a0e380b1886e12d0c2168b704e1fd209357245af120c40b053f99"
+      "name": "shard_0027.jsonl",
+      "sha256": "7fe5409329e8d570130670631285e6c1f714517491dbad966642d2d81bfde0ff"
     },
     {
       "articles": 1000,
-      "name": "shard_00028.jsonl",
-      "sha256": "b22d18a68ace32b7e5546417ed5fb5f3a6604010f032e7ce0f924f6bfb331b6d"
+      "name": "shard_0028.jsonl",
+      "sha256": "40a757f28470bc10ea577d7b41672b345c058c4a44cf84db5b8c924b78608a96"
     },
     {
       "articles": 1000,
-      "name": "shard_00029.jsonl",
-      "sha256": "3de2a8c11449d5f8b16309daa3728ef46c51bee3a6db5ee9165b897749c77238"
+      "name": "shard_0029.jsonl",
+      "sha256": "d173e73379e22a48e08db35affb96adfe344ea0e6d8b6d7170f03141e29240fe"
     },
     {
       "articles": 1000,
-      "name": "shard_00030.jsonl",
-      "sha256": "9e623aa219749bd81b70cad57f36261fa9f272f834d54935dc6a079c9c696f1e"
+      "name": "shard_0030.jsonl",
+      "sha256": "d43a980885eb9c491fb27c4613b0f82c6d1e76d3ad8a7a558c353d0908076edf"
     },
     {
       "articles": 1000,
-      "name": "shard_00031.jsonl",
-      "sha256": "4d7ef02f3bbe73ac470a5dc69181ef99b427c00d186a978992858598b5a50bfa"
+      "name": "shard_0031.jsonl",
+      "sha256": "dbb4d1b5182792e375834510ea224b90802adfffd78c44ede3fd9115319cb56d"
     },
     {
       "articles": 1000,
-      "name": "shard_00032.jsonl",
-      "sha256": "d7c549e6db8cfe042525ecf931979da6bf4daf3d465ccba107d7e76a90d8228e"
+      "name": "shard_0032.jsonl",
+      "sha256": "fd6a4a5e4ffa7664fd3079a0c0150cde53e2a45ed31c5a46bdbfa4791d333f92"
     },
     {
       "articles": 1000,
-      "name": "shard_00033.jsonl",
-      "sha256": "553b17cb5b39ef4b86e7c8dcb72d31877e2764be20b9e4c8cc1fa4f5b1c0dc2a"
+      "name": "shard_0033.jsonl",
+      "sha256": "9d42342900db7700929b2515e105028f647e20811786ebd67172b623d57fb63c"
     },
     {
-      "articles": 443,
-      "name": "shard_00034.jsonl",
-      "sha256": "30bfcc72f5b18316fb60f674303dcbbf77320b9d312b445accbcada5406ebe4e"
+      "articles": 1000,
+      "name": "shard_0034.jsonl",
+      "sha256": "21ccbed3c54de25560c646c419d6ba6b79f18c87f7bc105ab52347000639bcb2"
+    },
+    {
+      "articles": 1000,
+      "name": "shard_0035.jsonl",
+      "sha256": "0548415b635334392e902d3cb7750ded7b91ffec4fea1fd815028553b128a89c"
+    },
+    {
+      "articles": 1000,
+      "name": "shard_0036.jsonl",
+      "sha256": "694d00c77a3b1c0536b109d753331b7886c49ab552987d6472b5fab29b5e4032"
+    },
+    {
+      "articles": 1000,
+      "name": "shard_0037.jsonl",
+      "sha256": "9978bc52a6d9a3d8b67e57ca308d752c326e8b90ac1bb559056496f66cd6d973"
+    },
+    {
+      "articles": 960,
+      "name": "shard_0038.jsonl",
+      "sha256": "14039bc9c8ef3ad97132fa2130da9e0adf19941fb111986ff6abb5b8c1f626dd"
     }
   ],
   "snapshot": "wikipedia_samples_2015"

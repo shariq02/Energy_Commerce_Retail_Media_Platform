@@ -19,8 +19,8 @@
 
 # COMMAND ----------
 
-# DBTITLE 1,Genomics library
-# MAGIC %run ../_genomics_common
+# DBTITLE 1,Common library
+# MAGIC %run ../../_common
 
 # COMMAND ----------
 
@@ -31,6 +31,7 @@ from pyspark.sql import functions as F
 SOURCE = "genomics"
 COMPONENT = "silver/genomics/05_relations_and_expression"
 RID = run_id()
+start_log_batch()  # the log rows are appended once, in the last cell or on a failure
 FINDINGS = "genomics"
 RULES = load_genomics_rules()
 COLUMNS = GENOMICS_STRUCTURES["entity_relation"]
@@ -543,6 +544,23 @@ moa = (
     .withColumn("chembl_id", F.explode(F.from_json("chemblIds", "array<string>")))
     .withColumn("target_id", F.explode(F.from_json("targets", "array<string>")))
 )
+# One row per distinct reference (a mechanism without any keeps one row).
+REFERENCES = "array<struct<source:string,ids:array<string>>>"
+references = F.flatten(
+    F.transform(
+        F.from_json("references", REFERENCES),
+        lambda entry: F.transform(
+            entry["ids"],
+            lambda item: F.struct(
+                entry["source"].alias("source"), F.trim(item).alias("id")
+            ),
+        ),
+    )
+)
+moa = moa.withColumn(
+    "mechanism_reference", F.explode_outer(F.array_distinct(references))
+)
+is_pubmed = F.col("mechanism_reference.source") == "PubMed"
 moa = drug_linked(
     moa, [(F.col("chembl_id"), "chembl")], [(F.col("target_id"), "ensembl")]
 )
@@ -559,6 +577,15 @@ parts.append(
         source_gene_id=F.col("target_id"),
         target_name=text("targetName", MOA),
         target_type=text("targetType", MOA),
+        pubmed_id=F.when(is_pubmed, F.col("mechanism_reference.id")),
+        reference=F.when(
+            ~is_pubmed,
+            F.concat_ws(
+                ":",
+                F.col("mechanism_reference.source"),
+                F.col("mechanism_reference.id"),
+            ),
+        ),
     )
 )
 TAHOE = "tahoe.drug_metadata"
@@ -836,7 +863,16 @@ def ensp(column):
     return F.regexp_replace(F.trim(F.col(column)), r"^\d+\.", "")
 
 
-string = read_genomics_bronze("string_protein_links")
+# STRING lists each pair in both orders with the same scores: one row per pair stays,
+# also a pair that has one order only.
+string = (
+    read_genomics_bronze("string_protein_links")
+    .withColumn("_low", F.least("protein1", "protein2"))
+    .withColumn("_high", F.greatest("protein1", "protein2"))
+    .drop("protein1", "protein2")
+    .withColumnsRenamed({"_low": "protein1", "_high": "protein2"})
+    .distinct()
+)
 for side, column in (("A", "protein1"), ("B", "protein2")):
     string = link_entities(
         string,
@@ -1008,6 +1044,8 @@ homology = relation_rows(
     interaction_id=null_text("homology_id", COMPARA),
     interactor_a_id=text("gene_stable_id", COMPARA),
     interactor_b_id=text("homology_gene_stable_id", COMPARA),
+    interactor_a_protein_id=text("protein_stable_id", COMPARA),
+    interactor_b_protein_id=text("homology_protein_stable_id", COMPARA),
     gene_a_key=F.col("gene_A"),
     gene_b_key=F.col("gene_B"),
     gene_link_method=F.col("gene_A_method"),
@@ -1565,3 +1603,4 @@ write_inspect_export(
 
 # DBTITLE 1,Check and export -- rejected values of the lenient number reads
 export_rejected_values(FINDINGS, COMPONENT, read_genomics_bronze)
+stop_log_batch()

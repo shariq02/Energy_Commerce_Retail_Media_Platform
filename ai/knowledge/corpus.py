@@ -6,8 +6,9 @@ Date: December 2026
 
 Shared helpers (hashes, file writing, the write question, progress lines), the
 curated Markdown units with their builder and approval, and the Wikipedia article
-shards with their manifest. Metric, contract, rule, model card and approval rule
-units are built from their source files. Governance, pipeline and glossary units
+shards with their manifest. Metric, contract (with its quality rules), model card
+(one per ecosystem) and approval rule (one unit) units are built from their source
+files. Governance, pipeline and glossary units
 are written by hand in the unit file itself. The Databricks notebook imports this
 module, so it needs only PyYAML. Library only.
 """
@@ -20,7 +21,7 @@ import json
 import re
 import sys
 import time
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -35,14 +36,15 @@ WIKIPEDIA_ID = "wikipedia"
 KIND_DIRS = {
     "metric": "metrics",
     "contract": "contracts",
-    "rule": "rules",
     "governance": "governance",
     "pipeline": "pipeline",
     "glossary": "glossary",
     "model_card": "model_cards",
     "approval_rule": "approval_rules",
 }
-DERIVED_KINDS = ("metric", "contract", "rule", "model_card", "approval_rule")
+DERIVED_KINDS = ("metric", "contract", "model_card", "approval_rule")
+# A kind that no longer exists: a build removes the files of its folder.
+RETIRED_DIRS = {"rule": "rules"}
 REQUIRED_HEADER = (
     "unit_id",
     "kind",
@@ -416,29 +418,27 @@ def contract_units(root: Path) -> list[dict]:
             continue
         source, relative = contract["source"], CONTRACTS_DIR / path.name
         ecosystem = ecosystems[contract["source_system"]]
-        digest = sha256_file(path)
-        body = f"# Contract: {source}\n\n{clean_text(contract['description'])}"
+        # One paragraph per quality rule, after the description of the contract.
+        rules = [
+            clean_text(
+                f"Rule {rule['id']} ({source}): expression {rule['expr']}; "
+                f"severity {rule['severity']}."
+            )
+            for rule in contract.get("quality_rules") or []
+        ]
+        body = "\n\n".join(
+            [f"# Contract: {source}", clean_text(contract["description"]), *rules]
+        )
         units.append(
             _derived(
-                f"contract.{source}", "contract", ecosystem, relative, digest, body
+                f"contract.{source}",
+                "contract",
+                ecosystem,
+                relative,
+                sha256_file(path),
+                body,
             )
         )
-        for rule in contract.get("quality_rules") or []:
-            body = (
-                f"# Rule: {rule['id']} ({source})\n\n"
-                f"**Expression:** {clean_text(rule['expr'])}\n\n"
-                f"**Severity:** {rule['severity']}"
-            )
-            units.append(
-                _derived(
-                    f"rule.{source}.{rule['id']}",
-                    "rule",
-                    ecosystem,
-                    relative,
-                    digest,
-                    body,
-                )
-            )
     return units
 
 
@@ -493,20 +493,28 @@ def model_card_body(text: str) -> tuple[str, str]:
 
 
 def model_card_units(root: Path) -> list[dict]:
-    units = []
+    """One unit per ecosystem. Each paragraph starts with the task id, so a chunk
+    that holds only a part of the unit still says which card it belongs to."""
+    cards = defaultdict(list)
     for path in sorted((root / MODEL_CARDS_DIR).glob("*/*.md")):
         task, body = model_card_body(path.read_text(encoding="utf-8"))
-        units.append(
-            _derived(
-                f"model_card.{task}",
-                "model_card",
-                path.parent.name,
-                path.relative_to(root),
-                sha256_file(path),
-                body,
-            )
-        )
-    return units
+        parts = [part for part in body.split("\n\n") if part.strip()]
+        source = {
+            "path": path.relative_to(root).as_posix(),
+            "sha256": sha256_file(path),
+        }
+        text = "\n\n".join(f"[{task}] {part}" for part in parts)
+        cards[path.parent.name].append((source, text))
+    return [
+        {
+            "unit_id": f"model_card.{ecosystem}",
+            "kind": "model_card",
+            "ecosystem": ecosystem,
+            "sources": [source for source, _ in items],
+            "body": "\n\n".join(body for _, body in items),
+        }
+        for ecosystem, items in sorted(cards.items())
+    ]
 
 
 def read_approval_rules(path: Path) -> list[dict]:
@@ -537,26 +545,28 @@ def read_approval_rules(path: Path) -> list[dict]:
 
 
 def approval_rule_units(root: Path) -> list[dict]:
-    units = []
-    for rule in read_approval_rules(root / APPROVAL_RULES_FILE):
-        body = (
-            f"# Approval rule: {rule['rule_id']}\n\n"
-            f"**Class:** {rule['class']}\n\n"
-            f"**Description:** {clean_text(rule['description'])}"
+    """One unit with one paragraph per approval rule."""
+    rules = read_approval_rules(root / APPROVAL_RULES_FILE)
+    paragraphs = []
+    for rule in rules:
+        text = (
+            f"Approval rule {rule['rule_id']}. Class: {rule['class']}. "
+            f"Description: {clean_text(rule['description'])}"
         )
         if rule["parameters"]:
-            body += "\n\n**Parameters:** " + ", ".join(rule["parameters"])
-        units.append(
-            _derived(
-                f"approval_rule.{rule['rule_id'].lower()}",
-                "approval_rule",
-                "shared",
-                APPROVAL_RULES_FILE,
-                _rows_hash(rule),
-                body,
-            )
+            text += f" Parameters: {', '.join(rule['parameters'])}."
+        paragraphs.append(text)
+    body = "\n\n".join(["# Approval rules", *paragraphs])
+    return [
+        _derived(
+            "approval_rule.all_rules",
+            "approval_rule",
+            "shared",
+            APPROVAL_RULES_FILE,
+            _rows_hash(rules),
+            body,
         )
-    return units
+    ]
 
 
 def derived_units(root: Path = ROOT) -> list[dict]:
@@ -627,10 +637,11 @@ def plan_units(corpus_dir: Path, root: Path = ROOT) -> list[Plan]:
     day = today()
     plans = [plan_unit(corpus_dir, unit, day) for unit in derived_units(root)]
     produced = {plan.unit_id for plan in plans}
+    folders = {**{kind: KIND_DIRS[kind] for kind in DERIVED_KINDS}, **RETIRED_DIRS}
     plans += [
         Plan(path.stem, kind, path, "removed")
-        for kind in DERIVED_KINDS
-        for path in sorted((corpus_dir / KIND_DIRS[kind]).glob("*.md"))
+        for kind, folder in folders.items()
+        for path in sorted((corpus_dir / folder).glob("*.md"))
         if path.stem not in produced
     ]
     return plans
@@ -639,7 +650,7 @@ def plan_units(corpus_dir: Path, root: Path = ROOT) -> list[Plan]:
 def print_plans(plans: list[Plan]) -> None:
     """Counts per kind, then the ids of every unit that changes."""
     counts = Counter((plan.kind, plan.action) for plan in plans)
-    for kind in DERIVED_KINDS:
+    for kind in (*DERIVED_KINDS, *RETIRED_DIRS):
         print(f"{kind}: " + ", ".join(f"{a} {counts[(kind, a)]}" for a in ACTIONS))
     for action in ACTIONS[:-1]:
         for plan in plans:

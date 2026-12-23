@@ -18,8 +18,8 @@
 
 # COMMAND ----------
 
-# DBTITLE 1,Genomics library
-# MAGIC %run ../_genomics_common
+# DBTITLE 1,Common library
+# MAGIC %run ../../_common
 
 # COMMAND ----------
 
@@ -29,6 +29,7 @@ from pyspark.sql import functions as F
 SOURCE = "genomics"
 COMPONENT = "silver/genomics/06_facts_and_faers"
 RID = run_id()
+start_log_batch()  # the log rows are appended once, in the last cell or on a failure
 FINDINGS = "genomics"
 RULES = load_genomics_rules()
 
@@ -163,6 +164,37 @@ mutation = link_entities(
     variant_map,
     "rsid_variant_key",
     "rsid_method",
+)
+# An rsID names a position, not a change: the link stays only when the alleles of the
+# variant are the alleles of the mutation. A mutation record writes an insertion or a
+# deletion without the shared first base of the variant, and `-` for no base.
+reference, alternate = F.col("reference_allele"), F.col("alternate_allele")
+shares_first_base = (F.length(reference) != F.length(alternate)) & (
+    F.substring(reference, 1, 1) == F.substring(alternate, 1, 1)
+)
+
+
+def mutation_allele(allele):
+    """A variant allele as a mutation record writes it."""
+    rest = F.expr(f"substring({allele}, 2)")
+    without_base = F.when(rest == "", F.lit("-")).otherwise(rest)
+    return F.when(shares_first_base, without_base).otherwise(F.col(allele))
+
+
+variant_alleles = read_silver("variant").select(
+    F.col("variant_key").alias("rsid_variant_key"),
+    mutation_allele("reference_allele").alias("_rsid_reference"),
+    mutation_allele("alternate_allele").alias("_rsid_alternate"),
+)
+same_alleles = F.coalesce(
+    (text("Reference_Allele") == F.col("_rsid_reference"))
+    & (text("Tumor_Seq_Allele2") == F.col("_rsid_alternate")),
+    F.lit(False),
+)
+mutation = (
+    mutation.join(variant_alleles, "rsid_variant_key", "left")
+    .withColumn("rsid_variant_key", F.when(same_alleles, F.col("rsid_variant_key")))
+    .drop("_rsid_reference", "_rsid_alternate")
 )
 # GRCh37 position and alleles of a single-base change -> the one ClinVar allele with
 # that key (a key held by several alleles links nothing).
@@ -789,3 +821,4 @@ write_inspect_export(
 
 # DBTITLE 1,Check and export -- rejected values of the lenient number reads
 export_rejected_values(FINDINGS, COMPONENT, read_genomics_bronze)
+stop_log_batch()

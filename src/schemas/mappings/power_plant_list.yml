@@ -69,7 +69,7 @@ targets:
           'Insgesamt' row -> a documented total; drop footnote / section-header
           rows (contract quality_rules.capacity_additions_footnote_rows)
       - source: "2026 / 2027 / 2028 / 2029"
-        canonical: "unpivot -> (forecast_year, expected_retiring_capacity_mw)"
+        canonical: "one column per year; capacity_section says addition or retirement"
         transform: "German-comma decimal -> double; MW"
       - source: "2026_2029_total"
         canonical: "retained as a validation total, not a separate fact row"
@@ -110,7 +110,7 @@ business_names:
     Bestandteil_Grenzkraftwerk:          is_border_plant
     Grenzkraftwerk_Nettonennleistung_MW: border_plant_net_capacity_mw
     energietraeger:                      energy_carrier   # power_plant_capacity_additions
-    "2026_2029_total":                   retiring_capacity_total_2026_2029_mw
+    "2026_2029_total":                   capacity_total_2026_2029_mw
 
 coded_value_labels:
 

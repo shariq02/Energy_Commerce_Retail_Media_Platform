@@ -1,6 +1,7 @@
 # ML datasets -- split calendars, cutoffs, dataset families and the declaration of
 # every dataset (grain, contract, split rule, fit parameters, label-derived columns).
-# Read by databricks/ml/_ml_lib.py; one file for energy, commerce and genomics.
+# Read by databricks/ml/_ml_lib.py; one file for energy, commerce, genomics, logistics
+# and literature.
 version: s1
 
 calendars:
@@ -116,6 +117,37 @@ calendars:
       - ["2020-01-01", "2020-12-31"]
       - ["2021-01-01", "2021-12-31"]
       - ["2022-01-01", "2022-12-31"]
+  # the purchase date of an Olist order; 99 of 100 delivered orders arrive within 47 days
+  olist_purchase:
+    train: ["2016-09-01", "2018-03-31"]
+    validation: ["2018-04-01", "2018-06-30"]
+    test: ["2018-07-01", null]
+    embargo_days: 47
+    blocks:
+      - ["2017-07-01", "2017-09-30"]
+      - ["2017-10-01", "2017-12-31"]
+      - ["2018-01-01", "2018-03-31"]
+  # the date of a train stop; the arrival is known on the same day
+  train_delay:
+    train: ["2024-07-01", "2026-02-28"]
+    validation: ["2026-03-01", "2026-05-31"]
+    test: ["2026-06-01", null]
+    embargo_days: 1
+    blocks:
+      - ["2025-07-01", "2025-09-30"]
+      - ["2025-10-01", "2025-12-31"]
+      - ["2026-01-01", "2026-02-28"]
+  # the date of a row is the first day of its publication year; the last two years are
+  # too young for a citation rate
+  publication_year:
+    train: ["2010-01-01", "2021-12-31"]
+    validation: ["2022-01-01", "2023-12-31"]
+    test: ["2024-01-01", "2025-12-31"]
+    embargo_days: 1
+    blocks:
+      - ["2016-01-01", "2017-12-31"]
+      - ["2018-01-01", "2019-12-31"]
+      - ["2020-01-01", "2021-12-31"]
 
 cutoffs:
   user_split_percent: [70, 15, 15]
@@ -180,6 +212,8 @@ families:
   assay: {ecosystem: genomics}
   frequency: {ecosystem: genomics}
   tumor: {ecosystem: genomics}
+  logistics: {ecosystem: logistics}
+  citation: {ecosystem: literature}
 
 # Split rules (functions in _ml_lib.partition_frame):
 #   calendar               train/validation/test by date, rolling folds; optional group_col
@@ -527,7 +561,7 @@ datasets:
     contract:
       overrides:
         state_price_eur_per_mwh: [feature, state_at_step, null]
-        state_residual_load_mwh: [feature, state_at_step, null]
+        state_residual_load_previous_mwh: [feature, state_at_step, null]
         action_generation_mwh: [target, null, null]
         action_consumption_mwh: [target, null, null]
         action_net_mwh: [target, null, null]
@@ -1162,7 +1196,7 @@ datasets:
     max_rows: 1000000
     label_derived_like: [outcome, reaction]
     provenance_tier: sourced
-    notes: cases with at least one outcome; reaction terms are left out because the outcome and the reaction name the same event; the date of a row is the first day of its quarter
+    notes: every case; a case without an outcome record has no serious outcome (false); reaction terms are left out because the outcome and the reaction name the same event; the date of a row is the first day of its quarter
     contract:
       overrides:
         quarter: [key, null, null]
@@ -1416,7 +1450,6 @@ datasets:
         - capacity_net_kw
         - federal_state
         - generation_technology
-        - commissioning_year
       overrides:
         unit_type: [key, null, null]
         unit_id: [key, null, null]
@@ -1471,3 +1504,85 @@ datasets:
     min_labelled_rows: 10
     split: {rule: calendar, rule_id: "calendar:retail_month", calendar: retail_month, date_col: observation_month}
     fit: {group_cols: [], fold_mode: rolling, calendar_key: retail_month, date_col: observation_month, impute: true}
+  email_uplift:
+    ecosystem: commerce
+    family: lapse
+    grain: [customer_key]
+    capability: Hillstrom customer buys after a randomised email
+    dependency_group: 1
+    target_name: target_purchased_after_email
+    provenance_tier: sourced
+    notes: 64000 customers; the email group was drawn at random and is a feature; the visit and the spend after the email are part of the label; the uplift itself is not measured by a plain classification
+    label_derived: [visited_after_email, spend_after_email_usd]
+    split: {rule: hash_group, rule_id: "hash:customer_key", group_cols: [customer_key]}
+    fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
+  # ----------------------------------------------------------------- logistics
+  late_delivery_order:
+    ecosystem: logistics
+    family: logistics
+    grain: [order_id]
+    time_col: purchase_date
+    capability: Olist order is delivered after the estimated date
+    dependency_group: 1
+    target_name: target_is_delivered_late
+    provenance_tier: sourced
+    notes: the features are known when the payment is approved; orders that are not delivered, or have no delivery date, have no label and are left out; the Brazilian holidays are a fixed rule set; the weather is the ERA5 weather of the customer city two days before the purchase
+    label_derived: [purchase_to_delivery_days, days_after_estimated_delivery, mean_review_score, approval_to_handover_days, handover_to_delivery_days]
+    contract:
+      static: [customer_state_code]
+      overrides:
+        estimated_delivery_is_weekend: [feature, calendar, null]
+        estimated_delivery_is_holiday: [feature, calendar, null]
+        estimated_delivery_is_bridge_day: [feature, calendar, null]
+        estimated_delivery_is_carnival: [feature, calendar, null]
+        estimated_delivery_is_black_friday_week: [feature, calendar, null]
+    split: {rule: calendar, rule_id: "calendar:olist_purchase", calendar: olist_purchase, date_col: purchase_date}
+    fit: {group_cols: [], fold_mode: rolling, calendar_key: olist_purchase, date_col: purchase_date, impute: true}
+  train_arrival_delay:
+    ecosystem: logistics
+    family: logistics
+    grain: [train_stop_id]
+    time_col: local_date
+    capability: a train stop arrives six minutes or more late
+    dependency_group: 1
+    target_name: target_is_arrival_delayed
+    provenance_tier: constructed
+    notes: the features are the timetable, the station, the calendar and the DWD temperature two days before; stops with a cancelled arrival or no arrival delay have no label; the stops are capped, about 1 in 100 are kept (about 2 million rows)
+    max_rows: 1000000
+    label_derived: [delay_minutes, arrival_delay_minutes, departure_delay_minutes, delay_change_minutes, changed_stop_minutes]
+    contract:
+      static: [train_type, place_station_category, place_region_name, place_latitude, place_longitude, weather_station_distance_km]
+    split: {rule: calendar, rule_id: "calendar:train_delay", calendar: train_delay, date_col: local_date}
+    fit: {group_cols: [], fold_mode: rolling, calendar_key: train_delay, date_col: local_date, impute: true}
+  parcel_late_completion:
+    ecosystem: logistics
+    family: logistics
+    grain: [task_key]
+    group_col: courier_id
+    capability: a LaDe pickup task is completed after its time window
+    dependency_group: 1
+    target_name: target_is_completed_after_window
+    provenance_tier: sourced
+    notes: pickup tasks only, because only they have a time window; the time stamps carry no year, so the split is by courier, not by date; the tasks are capped, about 1 in 7 are kept
+    max_rows: 1000000
+    label_derived: [accept_to_completion_minutes, minutes_after_window_end, acceptance_to_completion_distance_km, completion_to_task_distance_km]
+    contract:
+      static: [city, region_id, area_of_interest_type, task_latitude, task_longitude]
+      overrides:
+        courier_id: [group, null, null]
+    split: {rule: hash_group, rule_id: "hash:courier_id", group_cols: [courier_id]}
+    fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
+  # ---------------------------------------------------------------- literature
+  citation_class:
+    ecosystem: literature
+    family: citation
+    grain: [work_id]
+    time_col: publication_date
+    capability: a work is in the top quarter of the citations per year of its publication year
+    dependency_group: 1
+    target_name: target_is_top_quarter_cited
+    provenance_tier: constructed
+    notes: works published from 2010 to 2025; the class is the rank inside the publication year; the facts of the work are the features and no citation count is one
+    label_derived: [cited_by_count, citations_per_year, citations_from_collection_count]
+    split: {rule: calendar, rule_id: "calendar:publication_year", calendar: publication_year, date_col: publication_date}
+    fit: {group_cols: [], fold_mode: rolling, calendar_key: publication_year, date_col: publication_date, impute: true}

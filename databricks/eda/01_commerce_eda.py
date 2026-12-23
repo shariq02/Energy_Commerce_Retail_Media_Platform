@@ -18,18 +18,18 @@
 
 # COMMAND ----------
 
-# MAGIC %run ./_eda_common
+# MAGIC %run ../_common
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## EDA -- EVENT, SESSION, PRODUCT AND RETAIL TRADE TABLES
+# MAGIC ## EDA -- EVENT, SESSION, PRODUCT, STATISTIC AND EXPERIMENT TABLES
 # MAGIC
 # MAGIC **Purpose:** Profile the commerce Gold tables in two groups: the event tables
 # MAGIC (`commerce_event`, `commerce_event_item`) and `commerce_session`,
-# MAGIC `commerce_product` and `retail_trade_index`: nulls, constant columns, key, rates
-# MAGIC per column kind, coverage by source (GA4 and REES46), the fill of the link
-# MAGIC columns and the date-like columns -- as evidence.
+# MAGIC `commerce_product`, `economic_statistic` and `experiment_record`: nulls, constant
+# MAGIC columns, key, rates per column kind, coverage by source (GA4 and REES46), the
+# MAGIC fill of the link columns and the date-like columns -- as evidence.
 
 # COMMAND ----------
 
@@ -47,8 +47,13 @@ run_groups(
         {
             "schema": "commerce_gold",
             "nb_key": "02_sessions_products_and_trade",
-            "title": "Session, product and retail trade tables",
-            "tables": ["commerce_session", "commerce_product", "retail_trade_index"],
+            "title": "Session, product, statistic and experiment tables",
+            "tables": [
+                "commerce_session",
+                "commerce_product",
+                "economic_statistic",
+                "experiment_record",
+            ],
         },
     ],
 )

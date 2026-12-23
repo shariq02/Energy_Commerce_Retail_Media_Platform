@@ -26,6 +26,17 @@ weather_generation_carriers:
   solar: [solar_radiation]
   wind: [wind_onshore, wind_offshore]
 
+# Carrier keys that do not count as firm capacity: their output depends on the weather
+# or on stored energy.
+not_firm_carriers:
+  - solar_radiation
+  - wind_onshore
+  - wind_offshore
+  - electricity_storage
+
+# Hours with load data that a year needs for a peak load and a capacity margin.
+peak_year_minimum_hours: 8700
+
 # Counterpart of the total over all borders (exchange rows of energy_component).
 all_neighbours: all_neighbours
 
@@ -37,6 +48,8 @@ counterpart_price_area:
   denmark_1: dk1
   denmark_2: dk2
   france: fr
+  # one price area with Germany: it takes the home price
+  luxembourg: de_lu
   netherlands: nl
   norway_2: no2
   poland: pl
@@ -57,29 +70,110 @@ station_weather_source: dwd
 station_weather_interval_seconds: 3600
 # DWD radiation is an hourly product (true solar time).
 station_radiation_interval_seconds: 3600
+# Hourly values that a station day needs for a daily sum or a daily gust. One hour may
+# be missing. DWD measures sunshine in 18 hours of the day (24 since 2026-09).
+station_day_minimum_hours: {precipitation: 23, sunshine: 18, wind_gust: 23}
 
 # Stress days: a station day value beyond the percentile of the same station and
-# calendar month. `above` = the value is above the percentile, else below.
+# calendar month in the years before. `above` = above the percentile, else below. A
+# station month needs `stress_minimum_earlier_years` earlier years with values.
+# `complete` names the flag of a complete day (rain sums are empty on other days).
+stress_minimum_earlier_years: 10
 stress_kinds:
-  heat: {value: max_air_temperature_degc, percentile: 0.95, above: true}
-  cold: {value: min_air_temperature_degc, percentile: 0.05, above: false}
-  wind_gust: {value: max_wind_gust_m_per_s, percentile: 0.95, above: true}
+  heat:
+    value: max_air_temperature_degc
+    complete: temperature_day_is_complete
+    percentile: 0.95
+    above: true
+  cold:
+    value: min_air_temperature_degc
+    complete: temperature_day_is_complete
+    percentile: 0.05
+    above: false
+  wind_gust:
+    value: max_wind_gust_m_per_s
+    complete: wind_gust_day_is_complete
+    percentile: 0.95
+    above: true
   heavy_precipitation: {value: precipitation_mm, percentile: 0.95, above: true}
 
 # First year of the operator concentration series (the last year is the current one).
 operator_concentration_first_year: 2015
 
-# Funnel steps of customer_journey_daily: source -> step -> event names.
+# Funnel steps of customer_journey_daily: source -> step -> event names. The cart
+# events of REES46 are left out: their logging breaks inside the period.
 funnel_steps:
   rees46:
     view: [view]
-    cart: [cart]
     purchase: [purchase]
   ga4:
     view: [view_item]
     cart: [add_to_cart]
     checkout: [begin_checkout]
     purchase: [purchase]
+
+# Forecast scope without an actual value of its own -> the scopes whose actual values
+# add up to it.
+combined_forecast_scopes:
+  wind_and_photovoltaic: [onshore_wind, offshore_wind, photovoltaic]
+# The simple baseline of a forecast: the actual value of the same local time so many
+# days before.
+forecast_baseline_days: 7
+
+# Transport delays: a train is late from this delay on (minutes); the parcel files name
+# no year, this year is assumed for their weather.
+train_late_minutes: 6
+# Least and greatest delay of a train stop that is measured (minutes); beyond it the
+# source time has the wrong day in most cases.
+train_plausible_delay_minutes: [-60, 1000]
+# A canceled stop with less notice than this (minutes) is a short-notice cancellation.
+train_short_notice_minutes: 30
+# Estimated carloads that a month of the waybill sample needs to count as filled; a year
+# with twelve filled months gives an accident rate.
+rail_minimum_month_carloads: 1000000
+parcel_assumed_year: 2022
+# A weather station beyond this distance does not describe the weather of a place well.
+far_weather_station_km: 100
+
+# The last publication year that was over when the works were downloaded.
+literature_last_complete_year: 2025
+
+# Size classes of solar_adoption_monthly by gross capacity in kW: a unit belongs to the
+# first class whose limit it does not pass; the last class has no limit.
+solar_size_classes:
+  - {name: up_to_2_kw, limit: 2}
+  - {name: above_2_to_10_kw, limit: 10}
+  - {name: above_10_to_30_kw, limit: 30}
+  - {name: above_30_to_100_kw, limit: 100}
+  - {name: above_100_to_750_kw, limit: 750}
+  - {name: above_750_kw, limit: null}
+
+# Drug and side effect pairs: the least number of cases of a pair, and the limits of a
+# signal (proportional reporting ratio and chi-square, the rule of Evans).
+drug_event_signal:
+  suspect_role: PS
+  minimum_cases: 3
+  minimum_proportional_reporting_ratio: 2.0
+  minimum_chi_square: 4.0
+
+# Highest p-value of a significant result in clinical_trial_result_summary.
+clinical_trial_significance_level: 0.05
+
+# Experiments: the share of the customers that the design gives to a treatment when it
+# is compared with the control group (null: the source does not state it), and the
+# highest p-value of a significant result.
+experiments:
+  significance_level: 0.05
+  # a share that differs from the design with a p-value below this limit is a fault
+  sample_ratio_fault_level: 0.001
+  # a larger standardized difference of a group attribute is an unequal group
+  balance_limit: 0.1
+  expected_treatment_share: {hillstrom: 0.5, asos_experiments: null}
+  # question of a metric of the e-mail experiment -> its Gold column
+  email_metrics:
+    visit: visited_after_email
+    purchase: purchased_after_email
+    spend_usd: spend_after_email_usd
 
 # Clinical significance labels of the variant review queue.
 review_queue_labels: [VUS, Conflicting]
@@ -185,3 +279,45 @@ metrics:
     source_mart: product_demand_daily
     grain: "category_l1 x category_l2 x local_date"
     source_system: rees46
+  - ecosystem: genomics
+    metric_key: gene_count
+    definition: "Number of genes, by primary category and pharmacogene flag."
+    formula: "count(*) grouped by primary_gene_category, is_pharmacogene"
+    source_mart: gene_prioritization
+    grain: "one row per gene"
+    source_system: genomics
+  - ecosystem: genomics
+    metric_key: disease_count
+    definition: "Number of diseases, by disease complexity."
+    formula: "count(*) grouped by disease_complexity"
+    source_mart: disease_overview
+    grain: "one row per disease"
+    source_system: genomics
+  - ecosystem: genomics
+    metric_key: genetic_test_count
+    definition: "Number of genetic tests, by test type."
+    formula: "count(distinct test_key) grouped by test_type"
+    source_mart: genetic_test_panel
+    grain: "test_key"
+    source_system: genomics
+  - ecosystem: genomics
+    metric_key: review_queue_variant_count
+    definition: "Number of variants in the review queue, by significance label and quality tier."
+    formula: "count(*) grouped by clinical_significance_label, quality_tier"
+    source_mart: variant_review_queue
+    grain: "one row per variant"
+    source_system: genomics
+  - ecosystem: genomics
+    metric_key: pathogenic_mean_allele_frequency
+    definition: "Mean allele frequency of the pathogenic and likely pathogenic variants, by population group."
+    formula: "avg(allele_frequency) grouped by population_group"
+    source_mart: population_risk
+    grain: "population_group"
+    source_system: genomics
+  - ecosystem: genomics
+    metric_key: classification_change_count
+    definition: "Number of changes of a variant classification, by type, old class and new class."
+    formula: "sum(change_count) grouped by classification_type, previous_clinical_significance_simple, clinical_significance_simple"
+    source_mart: classification_change_summary
+    grain: "classification_type x previous_clinical_significance_simple x clinical_significance_simple"
+    source_system: genomics

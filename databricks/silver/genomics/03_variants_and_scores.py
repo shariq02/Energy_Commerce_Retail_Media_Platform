@@ -17,8 +17,8 @@
 
 # COMMAND ----------
 
-# DBTITLE 1,Genomics library
-# MAGIC %run ../_genomics_common
+# DBTITLE 1,Common library
+# MAGIC %run ../../_common
 
 # COMMAND ----------
 
@@ -28,6 +28,7 @@ from pyspark.sql import functions as F
 SOURCE = "genomics"
 COMPONENT = "silver/genomics/03_variants_and_scores"
 RID = run_id()
+start_log_batch()  # the log rows are appended once, in the last cell or on a failure
 FINDINGS = "genomics"
 RULES = load_genomics_rules()
 FRAMES = dict(variant_frames(RULES))
@@ -790,6 +791,14 @@ parts += [
 # -- Transform -- 1000 Genomes frequencies (all and five super-populations)
 thousand = FRAMES[THOUSAND_GENOMES]
 tg_number = number_for(THOUSAND_GENOMES)
+
+
+def info_count(key):
+    """A whole number of the `INFO` text; NULL for a list of several alleles."""
+    value = info_value("INFO", key)
+    return F.when(value.rlike(r"^\d+$"), value).cast("bigint")
+
+
 for population, column in (
     ("all", "AF"),
     ("afr", "AFR_AF"),
@@ -804,8 +813,13 @@ for population, column in (
             F.lit(population).alias("population"),
             F.lit("allele_frequency").alias("measure"),
             tg_number(column).alias("allele_frequency"),
-            none_long.alias("allele_count"),
-            none_long.alias("allele_number"),
+            # `INFO` gives the counts of all samples only
+            (info_count("AC") if population == "all" else none_long).alias(
+                "allele_count"
+            ),
+            (info_count("AN") if population == "all" else none_long).alias(
+                "allele_number"
+            ),
             none_long.alias("homozygote_count"),
             clean_placeholders("FILTER", RULES, f"{THOUSAND_GENOMES}.FILTER").alias(
                 "filter_status"
@@ -1013,3 +1027,4 @@ write_inspect_export(
 
 # DBTITLE 1,Check and export -- rejected values of the lenient number reads
 export_rejected_values(FINDINGS, COMPONENT, read_genomics_bronze)
+stop_log_batch()

@@ -19,8 +19,8 @@
 
 # COMMAND ----------
 
-# DBTITLE 1,Gold library
-# MAGIC %run ../_gold_common
+# DBTITLE 1,Common library
+# MAGIC %run ../../_common
 
 # COMMAND ----------
 
@@ -105,6 +105,10 @@ GOLD_FEEDS = {
         "faers_case_drug",
         "faers_case_item",
         "epitope_mhc_assay",
+    ),
+    "clinical_trial_outcome_record": (
+        "clinical_trial_outcome",
+        "clinical_trial_outcome_analysis",
     ),
     "entity_identity_record": (
         "entity_id_crosswalk",
@@ -212,14 +216,4 @@ check(
 # COMMAND ----------
 
 # DBTITLE 1,Validation -- every Silver table feeds a Gold table
-unfed = unfed_tables(GOLD_FEEDS, silver_tables(GENOMICS_SILVER_SCHEMAS))
-check(
-    COMPONENT,
-    SOURCE,
-    "every_silver_table_feeds_a_gold_table",
-    not unfed,
-    detail=", ".join(unfed),
-    metric_value=float(len(unfed)),
-    rid=RID,
-)
-flush_logs()
+check_every_table_feeds(GOLD_FEEDS, GENOMICS_SILVER_SCHEMAS, **GATE)

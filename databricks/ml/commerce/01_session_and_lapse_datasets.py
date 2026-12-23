@@ -4,7 +4,7 @@
 # environment_version = "6"
 # ///
 # MAGIC %md
-# MAGIC # ML COMMERCE -- SESSION PURCHASE AND LAPSE DATASETS
+# MAGIC # ML COMMERCE -- SESSION, LAPSE, DEMAND AND EMAIL DATASETS
 # MAGIC
 # MAGIC **ECRMAP -- Ecosystem-Centric Real-World Multi-Domain Analytics Platform**
 # MAGIC
@@ -12,10 +12,11 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** build the four REES46 and GA4 datasets of the families
-# MAGIC `session_purchase` and `lapse`: the product as-of counts (kept tables), the
-# MAGIC session prefix, the user history and the lapse features, the two targets, and
-# MAGIC for each dataset the contract, the split, the fit and the family rows.
+# MAGIC **Purpose:** build the REES46 and GA4 datasets of the families `session_purchase`
+# MAGIC and `lapse`, the retail demand dataset and the Hillstrom email dataset: the
+# MAGIC product as-of counts (kept tables), the session prefix, the user history and the
+# MAGIC lapse features, the targets, and for each dataset the contract, the split, the
+# MAGIC fit and the family rows.
 
 # COMMAND ----------
 
@@ -174,22 +175,17 @@ _prefix = (
     )
 )
 _local = F.from_utc_timestamp("session_start_utc", PROJECT_TIMEZONE)
-_pop = product_asof_rees46.select(
-    F.col("product_id").alias("first_product_id"),
-    F.date_add("local_date", 1).alias("session_date"),
-    "product_pop_views",
-    "product_pop_carts",
-    "product_pop_purchases",
-    "product_pop_last_price",
-)
-prefix_rees46 = (
+# the counts of the latest earlier day of the product, not only of the day before
+prefix_rees46 = asof_join_before_day(
     _prefix.filter(F.col("prefix_event_count") == K_REES46)
     .withColumn("session_date", F.to_date(_local))
     .withColumn("prefix_hour_of_day", F.hour(_local))
-    .withColumn("prefix_day_of_week", F.dayofweek(_local))
-    .join(_pop, ["first_product_id", "session_date"], "left")
-    .drop("first_product_id")
-)
+    .withColumn("prefix_day_of_week", F.dayofweek(_local)),
+    product_asof_rees46.withColumnRenamed("product_id", "first_product_id"),
+    keys=["first_product_id"],
+    left_date="session_date",
+    right_date="local_date",
+).drop("first_product_id")
 _below = _prefix.filter(F.col("prefix_event_count") < K_REES46).count()
 _prefix_rees46_block = (
     "sessions_below_prefix_length",
@@ -491,21 +487,15 @@ _cart_prefix = (
     )
 )
 _local_cart = F.from_utc_timestamp("session_start_utc", PROJECT_TIMEZONE)
-_cart_popularity = product_asof_rees46.select(
-    F.col("product_id").alias("cart_product_id"),
-    F.date_add("local_date", 1).alias("session_date"),
-    "product_pop_views",
-    "product_pop_carts",
-    "product_pop_purchases",
-    "product_pop_last_price",
-)
-cart_features = (
+cart_features = asof_join_before_day(
     _cart_prefix.withColumn("session_date", F.to_date(_local_cart))
     .withColumn("prefix_hour_of_day", F.hour(_local_cart))
-    .withColumn("prefix_day_of_week", F.dayofweek(_local_cart))
-    .join(_cart_popularity, ["cart_product_id", "session_date"], "left")
-    .drop("cart_product_id")
-)
+    .withColumn("prefix_day_of_week", F.dayofweek(_local_cart)),
+    product_asof_rees46.withColumnRenamed("product_id", "cart_product_id"),
+    keys=["cart_product_id"],
+    left_date="session_date",
+    right_date="local_date",
+).drop("cart_product_id")
 _after_cart = (
     _cart_events.filter(F.col("rn") > F.col("cart_rn"))
     .groupBy("session_key")
@@ -547,7 +537,7 @@ target_revenue = (
 # retail demand: the monthly change of the German retail volume, features of the
 # month before (31 days)
 _retail = spark.table(f"{CATALOG}.commerce_analytics.retail_energy_monthly").filter(
-    F.col("retail_trade_volume_index").isNotNull()
+    (F.col("country_code") == "DE") & F.col("retail_trade_volume_index").isNotNull()
 )
 _months = Window.orderBy("observation_month")
 _volume = F.col("retail_trade_volume_index")
@@ -564,6 +554,32 @@ target_retail = (
     )
     .filter(F.col("target_retail_volume_change").isNotNull())
     .withColumn("provenance_tier", F.lit("constructed"))
+)
+
+# COMMAND ----------
+
+# DBTITLE 1,Email experiment -- who buys after a randomised email (Hillstrom)
+# The email group was drawn at random, so every column of the customer is known before
+# the email; the visit and the spend after it belong to the label.
+target_email = (
+    read_gold("experiment_record", source="hillstrom")
+    .filter(F.col("record_kind") == "email_experiment_customer")
+    .select(
+        "customer_key",
+        F.col("purchased_after_email").alias("target_purchased_after_email"),
+        "visited_after_email",
+        "spend_after_email_usd",
+        "treatment_group",
+        "months_since_last_purchase",
+        "past_year_spend_usd",
+        "bought_mens_merchandise",
+        "bought_womens_merchandise",
+        "area_type",
+        "is_new_customer",
+        "purchase_channel",
+    )
+    .filter(F.col("target_purchased_after_email").isNotNull())
+    .withColumn("provenance_tier", F.lit("sourced"))
 )
 
 # COMMAND ----------
@@ -604,6 +620,7 @@ FRAMES["session_revenue"] = assembled_frame(
     ],
 )
 FRAMES["retail_demand_monthly"] = assembled_frame(target_retail, [])
+FRAMES["email_uplift"] = assembled_frame(target_email, [])
 BLOCKS["session_purchase_rees46"] = [_exclusion_rees46, _prefix_rees46_block]
 BLOCKS["session_purchase_ga4"] = [_exclusion_ga4, _prefix_ga4_block]
 
@@ -615,10 +632,4 @@ build_datasets(FRAMES, rid=rid, source=SOURCE, blocks=BLOCKS)
 # COMMAND ----------
 
 # DBTITLE 1,Summary
-for _dataset in FRAMES:
-    print(
-        _dataset,
-        read_ml("dataset_manifest", ecosystem=ECO)
-        .filter(F.col("dataset_id") == _dataset)
-        .first()["status"],
-    )
+print_dataset_status(ECO, FRAMES)

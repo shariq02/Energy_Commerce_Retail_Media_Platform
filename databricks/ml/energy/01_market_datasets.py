@@ -218,6 +218,14 @@ _daily_price = (
     .groupBy("market_area_code", "local_date")
     .agg(F.avg("price_eur_per_mwh").alias("price_eur_per_mwh"))
 )
+# the four control zones lie in the bidding zone of Germany: their day-ahead price is
+# the price of that zone, so the zone rows get it and keep their own spine rows
+_daily_price = _daily_price.unionByName(
+    _daily_price.filter(F.col("market_area_code") == MARKET_AREA)
+    .drop("market_area_code")
+    .crossJoin(spark.createDataFrame([(t,) for t in TSOS], "market_area_code string"))
+    .select("market_area_code", "local_date", "price_eur_per_mwh")
+)
 _generation = (
     balance.filter(
         (F.col("component_kind") == "generation") & (F.col("interval_reference") == DAY)
@@ -796,10 +804,16 @@ _pumped_consumption = (
     .groupBy("interval_start_utc")
     .agg(F.sum("energy_mwh").alias("action_consumption_mwh"))
 )
+# the state of a step is the residual load of the quarter-hour before it: the load of
+# the step itself is not known when the action is chosen
 _residual = (
     _qh_balance.filter(F.col("component_kind") == "residual_load")
     .groupBy("interval_start_utc")
-    .agg(F.sum("energy_mwh").alias("state_residual_load_mwh"))
+    .agg(F.sum("energy_mwh").alias("state_residual_load_previous_mwh"))
+    .withColumn(
+        "interval_start_utc",
+        F.col("interval_start_utc") + F.expr("INTERVAL 15 MINUTES"),
+    )
 )
 _price_qh = price.filter(
     (F.col("market_area_code") == MARKET_AREA)
@@ -1043,10 +1057,4 @@ build_datasets(FRAMES, rid=rid, source=SOURCE, blocks=BLOCKS)
 # COMMAND ----------
 
 # DBTITLE 1,Summary
-for _dataset in FRAMES:
-    print(
-        _dataset,
-        read_ml("dataset_manifest", ecosystem=ECO)
-        .filter(F.col("dataset_id") == _dataset)
-        .first()["status"],
-    )
+print_dataset_status(ECO, FRAMES)

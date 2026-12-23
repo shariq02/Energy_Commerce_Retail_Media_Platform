@@ -23,8 +23,8 @@
 
 # COMMAND ----------
 
-# DBTITLE 1,Semantic structures library
-# MAGIC %run ../_energy_commerce_common
+# DBTITLE 1,Common library
+# MAGIC %run ../../_common
 
 # COMMAND ----------
 
@@ -38,6 +38,7 @@ SOURCE = "mastr"
 COMPONENT = "silver/energy/04_mastr_registers"
 FINDINGS = "energy"
 RID = run_id()
+start_log_batch()  # the log rows are appended once, in the last cell or on a failure
 MAPPING = load_mapping(SOURCE)
 NAME_MAP = flatten_business_names(MAPPING, SOURCE)
 CODED = coded_columns(MAPPING, SOURCE)
@@ -110,6 +111,22 @@ DELETIONS = {
 }
 CHANGE_BT = "mastr_einheiten_aenderung_netzbetreiberzuordnungen"
 CHANGE_KEY = ["unit_id", "grid_operator_change_effective_date"]
+# Register status code -> lifecycle state; the dates decide where it is empty.
+LIFECYCLE_OF_STATUS = {
+    "31": "planned",
+    "35": "operating",
+    "37": "provisionally_shutdown",
+    "38": "decommissioned",
+}
+# `Personenart` code of a market actor
+PERSON_TYPES = {"517": "organisation", "518": "natural_person"}
+PERSON_NAME_COLUMNS = (
+    "company_name",
+    "market_actor_salutation",
+    "market_actor_first_name",
+    "market_actor_last_name",
+)
+MUNICIPALITY_BT = "vg250_municipality_point"
 LINKED_UNITS = "VerknuepfteEinheitenMaStRNummern"
 AUTHORISATION_BT = "mastr_einheiten_genehmigung"
 REPOWERING_BT = "mastr_ertuechtigungen"
@@ -184,8 +201,8 @@ for unit_type, bt in UNIT_TABLES.items():
 
 # Counts of the unit's support ids and of the authorisation and repowering records
 # that name it; the carrier key prefers the main fuel, then the biomass type, then
-# the sea or land of a wind unit, then the unit type; the lifecycle state comes from
-# the unit's own dates.
+# the sea or land of a wind unit, then the unit type; the lifecycle state is the
+# register status, or the unit's own dates up to today where the status is empty.
 authorisations = (
     link_pairs(read_bronze(AUTHORISATION_BT), "GenMastrNummer", LINKED_UNITS)
     .groupBy(F.col("linked_id").alias("unit_id"))
@@ -196,8 +213,55 @@ repowerings = (
     .groupBy(F.col("linked_id").alias("renewable_energy_act_support_id"))
     .agg(F.countDistinct("parent_id").alias("repowering_count"))
 )
+# NUTS 3 code of the municipality and the person type of the operator
+municipalities = read_bronze(MUNICIPALITY_BT)
+if "NUTS3_CODE" not in municipalities.columns:
+    raise ValueError(f"{MUNICIPALITY_BT} has no NUTS3_CODE: stage and load it again")
+nuts_regions = (
+    municipalities.filter(F.col("NUTS3_CODE").isNotNull())
+    .groupBy(F.trim("AGS").alias("source_municipality_key"))
+    .agg(F.min(F.trim("NUTS3_CODE")).alias("nuts_region_code"))
+)
+operators = (
+    read_bronze("mastr_marktakteure")
+    .groupBy(F.col("MastrNummer").cast("string").alias("operator_id"))
+    .agg(F.min(strip_float_suffix("Personenart")).alias("_person_code"))
+    .select(
+        "operator_id",
+        lit_map(PERSON_TYPES)[F.col("_person_code")].alias("operator_person_type"),
+    )
+)
+
+
+def is_past(column):
+    return F.col(column) <= F.current_timestamp()
+
+
+state_from_dates = (
+    F.when(is_past("final_decommissioning_date"), "decommissioned")
+    .when(
+        is_past("provisional_shutdown_start_date")
+        & ~F.coalesce(
+            is_past("recommissioning_date")
+            & (
+                F.col("recommissioning_date")
+                >= F.col("provisional_shutdown_start_date")
+            ),
+            F.lit(False),
+        ),
+        "provisionally_shutdown",
+    )
+    .when(is_past("commissioning_date"), "operating")
+    .when(
+        F.coalesce("commissioning_date", "planned_commissioning_date").isNotNull(),
+        "planned",
+    )
+    .otherwise("unknown")
+)
 units = (
     units.join(authorisations, "unit_id", "left")
+    .join(nuts_regions, "source_municipality_key", "left")
+    .join(operators, "operator_id", "left")
     .join(repowerings, "renewable_energy_act_support_id", "left")
     .fillna(0, ["authorisation_count", "repowering_count"])
     .withColumn(
@@ -219,14 +283,10 @@ units = (
     )
     .withColumn(
         "lifecycle_state",
-        F.when(F.col("final_decommissioning_date").isNotNull(), "decommissioned")
-        .when(
-            F.col("provisional_shutdown_start_date").isNotNull(),
-            "provisionally_shutdown",
-        )
-        .when(F.col("commissioning_date").isNotNull(), "operating")
-        .when(F.col("planned_commissioning_date").isNotNull(), "planned")
-        .otherwise("unknown"),
+        F.coalesce(
+            lit_map(LIFECYCLE_OF_STATUS)[F.col("operating_status_code")],
+            state_from_dates,
+        ),
     )
 )
 units = units.withColumn("_srid", sha_key("unit_type", "unit_id"))
@@ -253,6 +313,10 @@ generation_unit = write_inspect_export(
             for r in t.groupBy("lifecycle_state").count().collect()
         },
         "units_without_a_carrier_key": t.filter(F.col("carrier_key").isNull()).count(),
+        "units_with_a_municipality_key_and_no_nuts_region": t.filter(
+            F.col("source_municipality_key").isNotNull()
+            & F.col("nuts_region_code").isNull()
+        ).count(),
     },
 )
 
@@ -317,6 +381,14 @@ STRUCTURES["market_actor"] = (
     .join(operated, "market_actor_id", "left")
     .join(roles_per_actor, "market_actor_id", "left")
     .fillna(0, ["operated_unit_count", "market_role_count"])
+)
+# The names of natural persons are not kept.
+is_person = strip_float_suffix("actor_person_type") == "518"
+STRUCTURES["market_actor"] = STRUCTURES["market_actor"].withColumns(
+    {
+        c: F.when(~F.coalesce(is_person, F.lit(False)), F.col(c))
+        for c in PERSON_NAME_COLUMNS
+    }
 )
 per_network = (
     STRUCTURES["grid_connection_point"]
@@ -455,7 +527,12 @@ write_inspect_export(
 events = []
 for kind, (bt, id_col) in DELETIONS.items():
     df = mastr_standardise(read_bronze(bt), NAME_MAP, CODED, table=bt)
-    df = df.withColumn("_srid", sha_key(F.lit(kind), F.col(id_col).cast("string")))
+    # an id can be deleted more than once: every event stays, with its number
+    df = within_group_ordinal(df, [id_col], [c for c in df.columns if c != id_col])
+    df = df.withColumn(
+        "_srid",
+        sha_key(F.lit(kind), F.col(id_col).cast("string"), "_source_id_ordinal"),
+    )
     events.append(
         add_semantic_provenance(df, SOURCE, bt, RID, "_srid").withColumn(
             "event_kind", F.lit(kind)
@@ -472,7 +549,7 @@ changes = within_group_ordinal(
 _registered = F.col("grid_operator_change_registered_date")
 _effective = F.col("grid_operator_change_effective_date")
 changes = (
-    changes.join(F.broadcast(commissioning), "unit_id", "left")
+    changes.join(commissioning, "unit_id", "left")
     .withColumn(
         "_date_order_violation_registered_before_effective", _registered < _effective
     )
@@ -630,7 +707,8 @@ link_ids = register_link_ids(
 )
 links = (
     links.unionByName(actor_roles)
-    .dropDuplicates(_link_key)
+    .groupBy(*_link_key)
+    .agg(*[F.min(c).alias(c) for c in ("parent_type", "linked_type", "source_dataset")])
     .join(
         link_ids.select(
             F.col("entity_type").alias("parent_type"),
@@ -682,4 +760,6 @@ write_inspect_export(
 # COMMAND ----------
 
 # DBTITLE 1,Check and export -- rejected values of the lenient date parser
-export_rejected_values(FINDINGS, COMPONENT)
+# one table at a time: the plans of the register tables are large
+export_rejected_values(FINDINGS, COMPONENT, parallel=1)
+stop_log_batch()

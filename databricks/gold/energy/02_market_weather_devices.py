@@ -20,13 +20,8 @@
 
 # COMMAND ----------
 
-# DBTITLE 1,Semantic structures library (meter channels, weather families, grain)
-# MAGIC %run ../../silver/_energy_commerce_common
-
-# COMMAND ----------
-
-# DBTITLE 1,Gold library
-# MAGIC %run ../_gold_common
+# DBTITLE 1,Common library
+# MAGIC %run ../../_common
 
 # COMMAND ----------
 
@@ -141,6 +136,7 @@ LINK_COLUMNS = [
     "source_record_id",
     "source_dataset",
     "source_system",
+    "linked_candidate_count",
 ]
 OBSERVATION_CONTEXT = [name for name, _ in [*_ENERGY_HEAD, *_TIME_COLUMNS]]
 PROVENANCE = [
@@ -151,6 +147,7 @@ PROVENANCE = [
 ]
 NO_TEXT = F.lit(None).cast("string")
 NO_FLAG = F.lit(None).cast("boolean")
+NO_COUNT = F.lit(None).cast("bigint")
 # Gold table -> the Silver tables it is built from (gold/energy/01 and 02,
 # gold/shared/01)
 GOLD_FEEDS = {
@@ -400,6 +397,7 @@ links = [
     silver["register_link"]
     .withColumn("link_basis", F.lit("register_link"))
     .withColumn("match_confidence", NO_TEXT)
+    .withColumn("linked_candidate_count", NO_COUNT)
     .select(*LINK_COLUMNS)
 ]
 for table, relationship, parent_id, linked_type, linked_id in ATTRIBUTE_LINKS:
@@ -419,6 +417,7 @@ for table, relationship, parent_id, linked_type, linked_id in ATTRIBUTE_LINKS:
             "source_record_id",
             "source_dataset",
             "source_system",
+            NO_COUNT.alias("linked_candidate_count"),
         )
     )
 
@@ -427,11 +426,14 @@ plant_name, event_name = [
     F.upper(F.trim(F.regexp_replace(column, r"\s+", " ")))
     for column in ("plant_name", "affected_unit_match_name")
 ]
+# A name can belong to several plants: the event links to each of them, and
+# `linked_candidate_count` says how many plants share the name.
 plants_by_name = (
     silver["power_plant_register"]
     .filter(F.col("plant_name").isNotNull())
-    .groupBy(plant_name.alias("_name"))
-    .agg(F.min("source_record_id").alias("_plant_id"))
+    .select(plant_name.alias("_name"), F.col("source_record_id").alias("_plant_id"))
+    .distinct()
+    .withColumn("_candidates", F.count(F.lit(1)).over(Window.partitionBy("_name")))
 )
 links.append(
     silver["grid_intervention_event"]
@@ -450,6 +452,7 @@ links.append(
         "source_record_id",
         "source_dataset",
         "source_system",
+        F.col("_candidates").alias("linked_candidate_count"),
     )
 )
 entity_link = links[0]
@@ -483,14 +486,4 @@ validate_tables(TABLES, **COMMON)
 # COMMAND ----------
 
 # DBTITLE 1,Validation -- every Silver energy table feeds a Gold table
-unfed = unfed_tables(GOLD_FEEDS, silver_tables(ENERGY_SILVER_SCHEMAS))
-check(
-    COMPONENT,
-    SOURCE,
-    "every_silver_table_feeds_a_gold_table",
-    not unfed,
-    detail=", ".join(unfed),
-    metric_value=float(len(unfed)),
-    rid=RID,
-)
-flush_logs()
+check_every_table_feeds(GOLD_FEEDS, ENERGY_SILVER_SCHEMAS, **GATE)

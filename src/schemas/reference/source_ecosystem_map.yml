@@ -10,7 +10,8 @@
 #
 # Rules (do not violate when editing):
 # - Allowed `ecosystem` values are a closed, governed vocabulary -- currently
-#   `energy`, `commerce` and `genomics` are populated. `mobility` / `healthcare` /
+#   `energy`, `commerce`, `genomics`, `literature` and `logistics` are populated
+#   (the last two hold Bronze files only). `mobility` / `healthcare` /
 #   `agriculture` are added here only once that ecosystem's sources are
 #   actually acquired -- adding a new ecosystem value to this file is a
 #   governed change requiring an architecture decision and review.
@@ -33,6 +34,8 @@ allowed_ecosystems:
   - energy
   - commerce
   - genomics        # added 2026-11-05
+  - literature      # added 2026-12-21: Bronze only until its Silver design
+  - logistics       # added 2026-12-21: Bronze only until its Silver design
   # - mobility      # add only when Mobility & Electrification sources are acquired, as a governed change
   # - healthcare    # add only when Healthcare sources are acquired, as a governed change
   # - agriculture   # add only when Agriculture sources are acquired, as a governed change
@@ -77,7 +80,41 @@ mappings:
   - source_system: vg250
     ecosystem: energy
     first_mapped: "2026-11-25"
-  # genomics: one entry per source folder of genomics_bronze
+  - source_system: hillstrom
+    ecosystem: commerce
+    first_mapped: "2026-12-21"
+  - source_system: asos_experiments
+    ecosystem: commerce
+    first_mapped: "2026-12-21"
+  # literature and logistics
+  - source_system: openalex
+    ecosystem: literature
+    first_mapped: "2026-12-21"
+  - source_system: lade
+    ecosystem: logistics
+    first_mapped: "2026-12-21"
+  - source_system: olist
+    ecosystem: logistics
+    first_mapped: "2026-12-21"
+  - source_system: deutsche_bahn
+    ecosystem: logistics
+    first_mapped: "2026-12-21"
+  - source_system: db_stations
+    ecosystem: logistics
+    first_mapped: "2026-12-21"
+  - source_system: ais_inland_vessels
+    ecosystem: logistics
+    first_mapped: "2026-12-21"
+  - source_system: freight_rail
+    ecosystem: logistics
+    first_mapped: "2026-12-21"
+  - source_system: supply_chain
+    ecosystem: logistics
+    first_mapped: "2026-12-21"
+  - source_system: inland_freight_hubs
+    ecosystem: logistics
+    first_mapped: "2026-12-21"
+  # genomics: one entry per source folder of the genomics Bronze Volume
   - source_system: genome_sequence
     ecosystem: genomics
     first_mapped: "2026-11-24"

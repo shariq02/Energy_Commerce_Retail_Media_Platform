@@ -36,20 +36,12 @@ ROW_CAP = 200
 ROW_CAP_MAX = 1000
 QUERY_TIMEOUT_SECONDS = 30
 TOKEN_KEY = "DATABRICKS_TOKEN_SQL"
+# The token of the hosted model endpoints for a run outside Databricks.
+SERVING_TOKEN_KEY = "ECRMAP_SERVING_TOKEN"
 SERVER_KEY = "ECRMAP_SERVER"
 AGENT_KEY = "ECRMAP_AGENT_ID"
-TOKEN_KEYS = {
-    "energy_tools": "ECRMAP_TOOLS_ENERGY_TOKEN",
-    "commerce_tools": "ECRMAP_TOOLS_COMMERCE_TOKEN",
-    "ml_tools": "ECRMAP_TOOLS_ML_TOKEN",
-    "dq_tools": "ECRMAP_TOOLS_DQ_TOKEN",
-}
-SECRET_NAMES = (
-    *TOKEN_KEYS.values(),
-    "DATABRICKS_TOKEN",
-    "DATABRICKS_TOKEN_SQL",
-    "DATABRICKS_TOKEN_ADMIN",
-)
+# The ecosystem value of a server that serves every ecosystem (models, quality...).
+SHARED_ECOSYSTEM = "both"
 ERROR_CODES = (
     "unknown_metric",
     "wrong_ecosystem",
@@ -60,6 +52,8 @@ ERROR_CODES = (
 )
 DEFAULT_DAYS = 30
 TEXT_LIMIT = 200
+# The one table of the shared dimensions that a server may list.
+METRIC_TABLE = "shared_conformed.metric_definition"
 # Result fields that carry text from source data or from generated files. The
 # invocation layer cleans them, cuts them (UNTRUSTED_LIMITS, default TEXT_LIMIT) and
 # returns them inside a marked data block, so a graph reads them as data.
@@ -90,6 +84,7 @@ _LIMIT = re.compile(r"\blimit\b", re.IGNORECASE)
 _PARAM = re.compile(r"(?<![:\w]):([A-Za-z_]\w*)")
 _TOOL_NAME = re.compile(r"^[A-Za-z0-9_]+$")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+_VALUE = re.compile(r"^(?:\*|[A-Za-z0-9_.:|\- ]{1,100})$")
 _FORBIDDEN_SCHEMAS = ("bronze", "silver", "gold", "shared_conformed")
 _FORBIDDEN_SUFFIXES = ("_silver", "_silver_reference", "_gold", "_ml_datasets")
 
@@ -156,13 +151,37 @@ def json_value(value: Any) -> Any:
     return value.isoformat() if isinstance(value, (date, datetime)) else value
 
 
+def number(value: Any) -> float | None:
+    return None if value is None else float(value)
+
+
+def check_text(name: str, value: str) -> str:
+    """A filter value of a caller; other characters are refused."""
+    if not _VALUE.match(value):
+        raise ToolFailure(
+            "invalid_argument",
+            f"{name} has characters that are not allowed",
+            "use letters, digits, space, '_', '-', '.', ':', '|', or '*' for all",
+        )
+    return value
+
+
+def cut_note(limit: int, what: str = "rows") -> str:
+    """The warning of a result that stops at its limit."""
+    return (
+        f"only {limit} {what} are shown and more exist, so {limit} is the limit of "
+        "this result, not a total or a count; narrow the filter"
+    )
+
+
 def default_range(as_of: date, days: int = DEFAULT_DAYS) -> tuple[date, date]:
     """The last `days` days up to `as_of`; the sources are static, not today."""
     return as_of - timedelta(days=days - 1), as_of
 
 
 def is_forbidden_schema(schema: str) -> bool:
-    """A raw layer, the ML datasets or the shared dimensions: no tool reads them."""
+    """A raw layer, the ML datasets or the shared dimensions: no tool reads them,
+    except the one table METRIC_TABLE."""
     return schema in _FORBIDDEN_SCHEMAS or schema.endswith(_FORBIDDEN_SUFFIXES)
 
 
@@ -203,6 +222,9 @@ class ServerScope:
     extra_tables: frozenset[str]
     allowed_agents: tuple[str, ...]
     tools: tuple[str, ...]
+    open_data: bool = False
+    tool_note: str = ""
+    route_terms: tuple[str, ...] = ()
 
     def allows(self, schema: str, table: str) -> bool:
         return schema in self.schemas or f"{schema}.{table}" in self.extra_tables
@@ -238,7 +260,7 @@ def load_scopes(path: Path = SERVERS_FILE) -> dict[str, ServerScope]:
             if is_forbidden_schema(schema):
                 raise ScopeError(f"{server}: schema {schema} is forbidden")
         for table in item["extra_tables"]:
-            if is_forbidden_schema(table.split(".")[0]):
+            if table != METRIC_TABLE and is_forbidden_schema(table.split(".")[0]):
                 raise ScopeError(f"{server}: table {table} is forbidden")
         unknown = set(item["allowed_agents"]) - agents
         if unknown:
@@ -250,8 +272,42 @@ def load_scopes(path: Path = SERVERS_FILE) -> dict[str, ServerScope]:
             extra_tables=frozenset(item["extra_tables"]),
             allowed_agents=tuple(item["allowed_agents"]),
             tools=tools,
+            open_data=bool(item.get("open_data", False)),
+            tool_note=str(item.get("tool_note") or ""),
+            route_terms=tuple(item.get("route_terms") or ()),
         )
     return scopes
+
+
+def token_keys(scopes: Mapping[str, ServerScope]) -> dict[str, str]:
+    """Server -> the `.env` key of its own token, for each server that reads
+    Databricks (a server with schemas)."""
+    return {
+        name: f"ECRMAP_TOOLS_{name.removesuffix('_tools').upper()}_TOKEN"
+        for name, scope in scopes.items()
+        if scope.schemas
+    }
+
+
+def domain_ecosystems(scopes: Mapping[str, ServerScope]) -> tuple[str, ...]:
+    """The ecosystems of the servers of one ecosystem, in the order of the file."""
+    return tuple(
+        dict.fromkeys(
+            scope.ecosystem
+            for scope in scopes.values()
+            if scope.ecosystem != SHARED_ECOSYSTEM
+        )
+    )
+
+
+TOKEN_KEYS = token_keys(load_scopes())
+SECRET_NAMES = (
+    *TOKEN_KEYS.values(),
+    SERVING_TOKEN_KEY,
+    "DATABRICKS_TOKEN",
+    "DATABRICKS_TOKEN_SQL",
+    "DATABRICKS_TOKEN_ADMIN",
+)
 
 
 @dataclass(frozen=True)

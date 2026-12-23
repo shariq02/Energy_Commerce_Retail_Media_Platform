@@ -96,6 +96,38 @@ def create_volume(name: str) -> None:
 # --- Files API ----------------------------------------------------------------
 
 UPLOAD_TIMEOUT = (30, 900)
+UPLOAD_REPORT_BYTES = 256 * 1024 * 1024
+
+
+class UploadReader:
+    """A file sent in one request: its length sets Content-Length, and it prints a
+    progress line every 256 MB."""
+
+    def __init__(self, handle, label: str):
+        self.handle = handle
+        self.label = label
+        self.size = os.fstat(handle.fileno()).st_size
+        self.done, self.next_report = 0, UPLOAD_REPORT_BYTES
+        self.started = time.monotonic()
+
+    def __len__(self) -> int:
+        return self.size
+
+    def read(self, amount: int = -1) -> bytes:
+        block = self.handle.read(amount)
+        self.done += len(block)
+        if self.done >= self.next_report or (block and self.done == self.size):
+            kc.show(
+                kc.progress_line(
+                    self.label,
+                    round(self.done / 1e6),
+                    round(self.size / 1e6),
+                    self.started,
+                    "MB",
+                )
+            )
+            self.next_report = self.done + UPLOAD_REPORT_BYTES
+        return block
 
 
 def file_settings(env=None) -> dict | None:
@@ -140,6 +172,9 @@ class FilesApi:
         response.raise_for_status()
 
     def upload(self, path: str, data) -> None:
+        """Send bytes or an open binary file (with progress lines) in one request."""
+        if hasattr(data, "read"):
+            data = UploadReader(data, path.rsplit("/", 1)[-1])
         response = self.session.put(
             f"{self.base}/files{path}",
             params={"overwrite": "true"},

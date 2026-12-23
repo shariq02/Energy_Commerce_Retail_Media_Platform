@@ -12,7 +12,7 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** create the six Silver schemas and the shared `quality.quarantine`
+# MAGIC **Purpose:** create the Silver schemas and the shared `quality.quarantine`
 # MAGIC table, and load `quality.field_class_registry` from `build_rows()` in
 # MAGIC `src/schemas/_generate_field_classes.py`. Setup fails at once if a
 # MAGIC `write_silver()` call has no declared classification. It asserts the `quality`
@@ -20,8 +20,8 @@
 
 # COMMAND ----------
 
-# DBTITLE 1,Shared library
-# MAGIC %run ./_silver_common
+# DBTITLE 1,Common library
+# MAGIC %run ../_common
 
 # COMMAND ----------
 
@@ -35,11 +35,17 @@ SILVER_SCHEMAS = (
     "energy_silver",
     "energy_silver_reference",
     "commerce_silver",
-    "commerce_silver_reference",
     "genomics_silver",
     "genomics_silver_reference",
+    "literature_silver",
+    "logistics_silver",
 )
+# a schema of an earlier design that no table uses
+UNUSED_SCHEMA = "commerce_silver_reference"
+# a source that is no longer in the project; its quarantine rows go
+REMOVED_SOURCE = "search_visibility_ramp_dryad"
 VALID_TARGET_SCHEMAS = set(SILVER_SCHEMAS)
+REQUIRED_COLUMNS = ("table_name", "column_name", "field_class", "target_schema")
 
 # COMMAND ----------
 
@@ -47,6 +53,8 @@ VALID_TARGET_SCHEMAS = set(SILVER_SCHEMAS)
 for schema in SILVER_SCHEMAS:
     spark.sql(f"CREATE SCHEMA IF NOT EXISTS {CATALOG}.{schema}")
     print(f"OK  schema ready: {CATALOG}.{schema}")
+# RESTRICT refuses a schema that holds a table
+spark.sql(f"DROP SCHEMA IF EXISTS {CATALOG}.{UNUSED_SCHEMA} RESTRICT")
 
 # COMMAND ----------
 
@@ -66,6 +74,7 @@ CREATE TABLE IF NOT EXISTS {QUARANTINE_TABLE} (
 USING DELTA
 COMMENT 'Slim Silver quarantine -- diagnostic fields only, shared across every ecosystem (disambiguated by source_system). Bronze is the authoritative raw record; complete rows are never duplicated here.'
 """)
+spark.sql(f"DELETE FROM {QUARANTINE_TABLE} WHERE source_system = '{REMOVED_SOURCE}'")
 print(f"OK  table ready: {QUARANTINE_TABLE}")
 
 # COMMAND ----------
@@ -81,7 +90,7 @@ CREATE TABLE IF NOT EXISTS {FIELD_CLASS_TABLE} (
     target_schema    STRING NOT NULL
 )
 USING DELTA
-COMMENT 'One central registry for every Silver table across every ecosystem. Seeded from the source contracts + mappings + the fixed Silver governance column set; target_schema resolves which of the six Silver schemas each table belongs to. Silver notebooks validate against it; they never author it.'
+COMMENT 'One central registry for every Silver table across every ecosystem. Seeded from the source contracts + mappings + the fixed Silver governance column set; target_schema resolves which Silver schema holds each table. Silver notebooks validate against it; they never author it.'
 """)
 print(f"OK  table ready: {FIELD_CLASS_TABLE}")
 
@@ -100,7 +109,7 @@ from src.schemas._generate_field_classes import (
 _generated_rows = build_rows()
 # Hard-fails here, before any Silver notebook runs, if a real write_silver()
 # or write_semantic() target has no declared classification -- never guessed,
-# never silently defaulted. Semantic structures come from _energy_commerce_common.
+# never silently defaulted. Semantic structures come from _common.
 assert_registry_complete(_generated_rows)
 
 rows = [
@@ -132,9 +141,13 @@ seed_df = spark.createDataFrame(
     "table_name string, column_name string, field_class string, "
     "derivation_rule string, source_reference string, target_schema string",
 )
-seed_df.write.format("delta").mode("overwrite").option(
-    "overwriteSchema", "true"
-).saveAsTable(FIELD_CLASS_TABLE)
+seed_df.write.format("delta").mode("overwrite").saveAsTable(FIELD_CLASS_TABLE)
+# An earlier load replaced the schema and lost these constraints.
+for field in spark.table(FIELD_CLASS_TABLE).schema.fields:
+    if field.nullable and field.name in REQUIRED_COLUMNS:
+        spark.sql(
+            f"ALTER TABLE {FIELD_CLASS_TABLE} ALTER COLUMN {field.name} SET NOT NULL"
+        )
 print(f"OK  {FIELD_CLASS_TABLE}: loaded {len(rows)} rows (generated in-process)")
 
 # COMMAND ----------

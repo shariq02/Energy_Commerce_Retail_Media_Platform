@@ -24,14 +24,13 @@
 
 # COMMAND ----------
 
-# DBTITLE 1,Semantic structures library
-# MAGIC %run ../_energy_commerce_common
+# DBTITLE 1,Common library
+# MAGIC %run ../../_common
 
 # COMMAND ----------
 
 # DBTITLE 1,Imports
 import re
-from functools import reduce
 
 from pyspark.sql import functions as F
 from pyspark.sql.window import Window
@@ -43,6 +42,7 @@ SOURCE = "energy"
 COMPONENT = "silver/energy/03_energy_observation"
 FINDINGS = "energy"
 RID = run_id()
+start_log_batch()  # the log rows are appended once, in the last cell or on a failure
 
 HONDA = "honda_iot"
 SITE_ID = "honda_site"
@@ -152,7 +152,7 @@ for t, cols in CHANNELS.items():
     kept[t], _q = resolve_conflicts(
         bronze, ["measurement_type", *KEY], cols, bronze_table=bt
     )
-    write_quarantine(_q.withColumn("source_system", F.lit(HONDA)), RID)
+    write_quarantine(_q.withColumn("source_system", F.lit(HONDA)), RID, bt)
     RECONCILIATION[bt] = reconciliation_stats(bronze, kept[t], _q)
 
 
@@ -191,6 +191,11 @@ if _agreement < DUPLICATE_AGREEMENT_THRESHOLD:
 # DBTITLE 1,Helper -- place and window columns of a Honda row
 
 
+def utc_offset_hours(local, utc):
+    """Hours that the local wall clock is ahead of UTC."""
+    return (F.unix_timestamp(local) - F.unix_timestamp(utc)) / 3600
+
+
 def honda_window(df):
     """The site place and the window columns of a Honda row."""
     df = (
@@ -199,7 +204,6 @@ def honda_window(df):
         .withColumn("market_area_code", NO_TEXT)
         .withColumn("observation_timestamp_native", F.col("datetime_utc"))
         .withColumn("time_basis", F.lit("utc"))
-        .withColumn("utc_offset_hours", NO_NUMBER)
         .withColumn(
             "observation_timestamp_utc", F.col("datetime_utc").cast("timestamp")
         )
@@ -213,7 +217,10 @@ def honda_window(df):
         .withColumn("source_system", F.lit(HONDA))
         .withColumn("source_dataset", F.lit(HONDA))
     )
-    return add_project_time(df)
+    return add_project_time(df).withColumn(
+        "utc_offset_hours",
+        utc_offset_hours("observation_timestamp_project", "observation_timestamp_utc"),
+    )
 
 
 # COMMAND ----------
@@ -224,20 +231,18 @@ thermal = any_present(
     p_wide.select(*KEY, *[F.col(src).alias(dst) for dst, src in THERMAL.items()]),
     list(THERMAL),
 )
-thermal = add_5sigma_outlier_flags(thermal, list(THERMAL))
+thermal = five_sigma_flags(thermal, {c: f"{c}_outlier_five_sigma" for c in THERMAL})
 thermal = add_stuck_reading_flags(
     thermal, list(THERMAL), STUCK_LOOKBACK_STEPS_BY_FREQ, _W
 )
 for c in THERMAL:
     thermal = thermal.withColumnRenamed(
-        f"_{c}_5sigma_outlier", f"{c}_outlier_five_sigma"
-    )
-    thermal = thermal.withColumnRenamed(
         f"_{c}_stuck_reading_flag", f"{c}_stuck_reading"
     )
 
 # Meter registers (W) are monotone in magnitude (generation counts down); a
-# violation is a drop in |reading|. Increment = next reading minus this one.
+# violation is a drop in |reading|. Increment = next reading minus this one. A
+# register has no five-sigma flag: its mean says nothing about one reading.
 meter = w_wide
 _ts = F.col("datetime_utc").cast("timestamp")
 _next_gap_s = F.unix_timestamp(F.lead(_ts).over(_W)) - F.unix_timestamp(_ts)
@@ -262,10 +267,8 @@ for c in meter_cols:
         F.coalesce(F.abs(F.col(c)) < F.abs(F.lag(F.col(c)).over(_W)), F.lit(False)),
     )
 meter = any_present(meter.drop(*W_COLS), meter_cols)
-meter = add_5sigma_outlier_flags(meter, meter_cols)
 meter = add_stuck_reading_flags(meter, meter_cols, STUCK_LOOKBACK_STEPS_BY_FREQ, _W)
 for c in meter_cols:
-    meter = meter.withColumnRenamed(f"_{c}_5sigma_outlier", f"{c}_outlier_five_sigma")
     meter = meter.withColumnRenamed(f"_{c}_stuck_reading_flag", f"{c}_stuck_reading")
 
 # One row per (frequency, instant): thermal power and meters side by side.
@@ -278,7 +281,7 @@ honda_observation = honda_window(honda_observation)
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- Honda electricity balance components (one row per channel)
-p_flagged = add_5sigma_outlier_flags(p_wide, list(HONDA_BALANCE))
+p_flagged = five_sigma_flags(p_wide, {c: f"_{c}_outlier" for c in HONDA_BALANCE})
 p_flagged = add_stuck_reading_flags(
     p_flagged, list(HONDA_BALANCE), STUCK_LOOKBACK_STEPS_BY_FREQ, _W
 )
@@ -297,7 +300,7 @@ for c, (kind, carrier) in HONDA_BALANCE.items():
         NO_TEXT.alias("source_filter_id"),
         NO_TEXT.alias("semantic_status"),
         NO_TEXT.alias("semantic_issue_ref"),
-        F.col(f"_{c}_5sigma_outlier").alias("is_outlier_five_sigma"),
+        F.col(f"_{c}_outlier").alias("is_outlier_five_sigma"),
         F.col(f"_{c}_stuck_reading_flag").alias("is_stuck_reading"),
     )
     honda_components = (
@@ -308,11 +311,20 @@ honda_components = honda_window(honda_components)
 # COMMAND ----------
 
 # DBTITLE 1,Read Bronze -- SMARD time series, deduplicated, with the five-sigma flag
-bronze_smard = read_bronze(SMARD_TABLE)
+# A later staging repeats weeks, with changed values: per key the newest staging wins
+# (the time in the folder name of a row; rows without one are the oldest).
+_staged_at = F.regexp_extract("_metadata.file_path", r"_chunk_\d{5}_(\d{12})\.", 1)
+bronze_smard = (
+    read_bronze(SMARD_TABLE)
+    .withColumn("_staged_at", _staged_at)
+    .withColumn("_newest", F.max("_staged_at").over(Window.partitionBy(*SMARD_KEY)))
+    .filter(F.col("_staged_at") == F.col("_newest"))
+    .drop("_staged_at", "_newest")
+)
 _kept, _q = resolve_conflicts(
     bronze_smard, SMARD_KEY, ["value"], bronze_table=SMARD_TABLE
 )
-write_quarantine(_q.withColumn("source_system", F.lit(SMARD)), RID)
+write_quarantine(_q.withColumn("source_system", F.lit(SMARD)), RID, SMARD_TABLE)
 RECONCILIATION[SMARD_TABLE] = reconciliation_stats(bronze_smard, _kept, _q)
 
 # Five-sigma per series: day and quarter-hour differ ~96x in scale.
@@ -322,19 +334,7 @@ long_df = (
     .filter(F.col("value").isNotNull())
     .withColumn("source_series", _series)
 )
-_stats = long_df.groupBy("source_series").agg(
-    F.mean("value").alias("_mean"), F.stddev("value").alias("_sd")
-)
-long_df = (
-    long_df.join(F.broadcast(_stats), "source_series")
-    .withColumn(
-        "_outlier",
-        F.coalesce(
-            F.abs(F.col("value") - F.col("_mean")) > 5 * F.col("_sd"), F.lit(False)
-        ),
-    )
-    .drop("_mean", "_sd")
-)
+long_df = five_sigma_flags(long_df, {"value": "_outlier"}, by="source_series")
 
 
 def smard_window(df, system=SMARD, dataset=SMARD_TABLE):
@@ -364,7 +364,7 @@ def smard_window(df, system=SMARD, dataset=SMARD_TABLE):
         .withColumn("market_area_code", area)
         .withColumn("observation_timestamp_native", F.col("timestamp_utc"))
         .withColumn("time_basis", F.lit("utc"))
-        .withColumn("utc_offset_hours", NO_NUMBER)
+        .withColumn("utc_offset_hours", utc_offset_hours(project, utc))
         .withColumn("observation_timestamp_utc", utc)
         .withColumn("observation_timestamp_project", project)
         .withColumn("local_date", F.to_date(project))
@@ -403,21 +403,50 @@ price = long_df.filter(F.col("metric").isin(PRICE_METRIC, *NEIGHBOUR_PRICES)).se
 # onto the German quarter-hour of the day-ahead price.
 
 
-def export_utc(column):
-    """A SMARD export time (local Europe/Berlin, English) as a UTC timestamp."""
-    return F.to_utc_timestamp(
-        F.to_timestamp(F.trim(F.col(column)), SMARD_EXPORT_TIME), PROJECT_TZ
+def export_rows(table):
+    """The rows of a SMARD export with `timestamp_utc` (text) and
+    `export_interval_seconds`. The export writes the repeated autumn hour twice with
+    the same local time, one hour (four rows) after the other: the second row in file
+    order is the later instant. Any other pattern stops the run."""
+    start = F.to_timestamp(F.trim("Start_date"), SMARD_EXPORT_TIME)
+    end = F.to_timestamp(F.trim("End_date"), SMARD_EXPORT_TIME)
+    first, repeated = local_to_utc(F.col("_start"))
+    same_time = Window.partitionBy("_file", "_start").orderBy("_row")
+    rows = (
+        read_bronze(table)
+        .select(
+            "*",
+            F.col("_metadata.file_path").alias("_file"),
+            F.col("_metadata.row_index").alias("_row"),
+        )
+        .withColumn("_start", start)
+        .withColumn("_end", end)
+        .withColumn("_first", first)
+        .withColumn("_repeated", repeated)
+        .withColumn("_occurrence", F.row_number().over(same_time))
+        .withColumn("_distance", F.col("_row") - F.lag("_row").over(same_time))
     )
-
-
-def export_window():
-    """(timestamp_utc text, export_interval_seconds) of a SMARD export row."""
-    start = export_utc("Start_date")
+    unexpected = rows.filter(
+        F.col("_repeated") & ((F.col("_occurrence") > 2) | (F.col("_distance") != 4))
+    ).count()
+    if unexpected:
+        message = f"{table}: {unexpected} rows of the repeated hour in no known order"
+        raise ValueError(message)
+    is_second = F.col("_repeated") & (F.col("_occurrence") == 2)
+    instant = F.when(is_second, F.col("_first") + F.expr("INTERVAL 1 HOUR")).otherwise(
+        F.col("_first")
+    )
+    # the end of a repeated time can be the ambiguous one: take the wall clock
+    end_utc = local_to_utc(F.col("_end"))[0]
+    seconds = F.when(
+        F.col("_repeated"), F.unix_timestamp("_end") - F.unix_timestamp("_start")
+    ).otherwise(F.unix_timestamp(end_utc) - F.unix_timestamp("_first"))
     return (
-        F.date_format(start, "yyyy-MM-dd'T'HH:mm:ss'+00:00'").alias("timestamp_utc"),
-        (F.unix_timestamp(export_utc("End_date")) - F.unix_timestamp(start)).alias(
-            "export_interval_seconds"
-        ),
+        rows.withColumn(
+            "timestamp_utc", F.date_format(instant, "yyyy-MM-dd'T'HH:mm:ss'+00:00'")
+        )
+        .withColumn("export_interval_seconds", seconds)
+        .drop(*[c for c in rows.columns if c.startswith("_")])
     )
 
 
@@ -430,11 +459,12 @@ def export_number(column):
     return F.when(text != "-", plain).cast("double")
 
 
-bronze_balancing = read_bronze(BALANCING_TABLE)
+bronze_balancing = export_rows(BALANCING_TABLE)
 price_column = next(c for c in bronze_balancing.columns if c.startswith("Price_"))
 balancing = (
     bronze_balancing.select(
-        *export_window(),
+        "timestamp_utc",
+        "export_interval_seconds",
         export_number(price_column).alias("balancing_price_eur_per_mwh"),
     )
     .filter(F.col("timestamp_utc").isNotNull())
@@ -447,7 +477,7 @@ _balancing_kept, _q = resolve_conflicts(
     ["balancing_price_eur_per_mwh"],
     bronze_table=BALANCING_TABLE,
 )
-write_quarantine(_q.withColumn("source_system", F.lit(SMARD)), RID)
+write_quarantine(_q.withColumn("source_system", F.lit(SMARD)), RID, BALANCING_TABLE)
 RECONCILIATION[BALANCING_TABLE] = reconciliation_stats(balancing, _balancing_kept, _q)
 german = F.col("market_area_code").isNull()
 price = smard_window(
@@ -513,39 +543,18 @@ smard_components = smard_window(balance.unionByName(forecast))
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- cross-border exchanges: SMARD commercial and Energy-Charts physical
-
-
-def five_sigma(df, value_col):
-    """`is_outlier_five_sigma` per `source_series`."""
-    stats = df.groupBy("source_series").agg(
-        F.mean(value_col).alias("_mean"), F.stddev(value_col).alias("_sd")
-    )
-    return (
-        df.join(F.broadcast(stats), "source_series")
-        .withColumn(
-            "is_outlier_five_sigma",
-            F.coalesce(
-                F.abs(F.col(value_col) - F.col("_mean")) > 5 * F.col("_sd"),
-                F.lit(False),
-            ),
-        )
-        .drop("_mean", "_sd")
-    )
-
-
 # SMARD scheduled commercial exchanges: one column per neighbour and direction (MWh per
 # quarter-hour) and the net export; the counterpart is the neighbour of the column.
-bronze_exchanges = read_bronze(EXCHANGES_TABLE)
-exchange_parts = []
+bronze_exchanges = export_rows(EXCHANGES_TABLE)
+exchange_values = []
 for column in bronze_exchanges.columns:
     match = re.match(EXCHANGE_COLUMN, column)
     if not match:
         continue
     neighbour, direction = match.group(1), match.group(2)
     net = neighbour.lower() == "net"
-    exchange_parts.append(
-        bronze_exchanges.select(
-            *export_window(),
+    exchange_values.append(
+        F.struct(
             F.lit("all_neighbours" if net else neighbour.lower()).alias(
                 "counterpart_area_code"
             ),
@@ -557,7 +566,11 @@ for column in bronze_exchanges.columns:
         )
     )
 exchanges = (
-    reduce(lambda a, b: a.unionByName(b), exchange_parts)
+    bronze_exchanges.select(
+        "timestamp_utc",
+        "export_interval_seconds",
+        F.inline(F.array(*exchange_values)),
+    )
     .filter(F.col("timestamp_utc").isNotNull() & F.col("energy_mwh").isNotNull())
     .withColumn("region", F.lit("DE-LU"))
     .withColumn("resolution", F.lit("quarterhour"))
@@ -571,15 +584,16 @@ _exchanges_kept, _q = resolve_conflicts(
     ["energy_mwh"],
     bronze_table=EXCHANGES_TABLE,
 )
-write_quarantine(_q.withColumn("source_system", F.lit(SMARD)), RID)
+write_quarantine(_q.withColumn("source_system", F.lit(SMARD)), RID, EXCHANGES_TABLE)
 RECONCILIATION[EXCHANGES_TABLE] = reconciliation_stats(exchanges, _exchanges_kept, _q)
+EXCHANGE_FLAG = {"energy_mwh": "is_outlier_five_sigma"}
 EXCHANGE_EMPTY = {
     "forecast_scope": NO_TEXT,
     "carrier_code": NO_TEXT,
     "source_filter_id": NO_TEXT,
 }
 commercial = smard_window(
-    five_sigma(_exchanges_kept, "energy_mwh")
+    five_sigma_flags(_exchanges_kept, EXCHANGE_FLAG, by="source_series")
     .withColumn("component_group", F.lit("exchange"))
     .withColumn("power_w", NO_NUMBER)
     .withColumns(EXCHANGE_EMPTY),
@@ -619,10 +633,10 @@ _flows_kept, _q = resolve_conflicts(
     ["energy_mwh"],
     bronze_table=FLOWS_TABLE,
 )
-write_quarantine(_q.withColumn("source_system", F.lit(FLOWS)), RID)
+write_quarantine(_q.withColumn("source_system", F.lit(FLOWS)), RID, FLOWS_TABLE)
 RECONCILIATION[FLOWS_TABLE] = reconciliation_stats(flows, _flows_kept, _q)
 physical = smard_window(
-    five_sigma(_flows_kept, "energy_mwh")
+    five_sigma_flags(_flows_kept, EXCHANGE_FLAG, by="source_series")
     .withColumn("component_group", F.lit("exchange"))
     .withColumns(EXCHANGE_EMPTY),
     system=FLOWS,
@@ -723,7 +737,7 @@ _zone_kept, _q = resolve_conflicts(
     ["price_eur_mean", "price_coverage"],
     bronze_table=ENTSOE_TABLE,
 )
-write_quarantine(_q.withColumn("source_system", F.lit(ENTSOE)), RID)
+write_quarantine(_q.withColumn("source_system", F.lit(ENTSOE)), RID, ENTSOE_TABLE)
 zone_price_stats = reconciliation_stats(bronze_zone_price, _zone_kept, _q)
 zone_price_daily = (
     _zone_kept.select(
@@ -763,3 +777,4 @@ write_inspect_export(
         )
     ],
 )
+stop_log_batch()

@@ -298,8 +298,8 @@ print(
 
 # COMMAND ----------
 
-# DBTITLE 1,Utility library
-# MAGIC %run ./_utility_common
+# DBTITLE 1,Common library
+# MAGIC %run ../_common
 
 # COMMAND ----------
 
@@ -470,3 +470,4 @@ findings_path = os.path.join(
 with open(findings_path, "w", encoding="utf-8") as fh:
     fh.write(findings_text)
 print(f"Written: {findings_path}")
+keep_newest_files(FINDINGS_DIR, "catalog_inventory_", keep=3)

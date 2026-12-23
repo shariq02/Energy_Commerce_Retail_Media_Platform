@@ -12,16 +12,17 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** 9 `energy_analytics` tables: installed capacity, unit lifecycle
-# MAGIC events, monthly utilisation, the yearly capacity margin, operator concentration,
-# MAGIC the support scheme build-out, daily site energy with the site weather, national
-# MAGIC weather against generation, and the station days beyond the percentile of their
-# MAGIC station and month. Runs after `01_market_marts`.
+# MAGIC **Purpose:** 11 `energy_analytics` tables: installed capacity, unit lifecycle
+# MAGIC events, monthly utilisation, the regional fleet, the yearly capacity margin,
+# MAGIC operator concentration, the support scheme build-out, the adoption of solar and
+# MAGIC battery units by region, daily site energy with the site weather, national
+# MAGIC weather against generation, and the station days beyond the percentile of the
+# MAGIC earlier years of their station and month. Runs after `01_market_marts`.
 
 # COMMAND ----------
 
-# DBTITLE 1,Gold library
-# MAGIC %run ../../gold/_gold_common
+# DBTITLE 1,Common library
+# MAGIC %run ../../_common
 
 # COMMAND ----------
 
@@ -36,13 +37,20 @@ COMMON = {**GATE, "schema": SCHEMA}
 HOME = RULES["home_market_area"]
 WEATHER_SOURCE = RULES["station_weather_source"]
 SITE_SOURCE = "honda_iot"
-STATION_DAY = ["location_key", "local_date"]
 # unit lifecycle dates -> event kind of fleet_lifecycle_event
 UNIT_DATES = {
     "commissioning_date": "commissioning",
     "provisional_shutdown_start_date": "provisional_shutdown",
     "final_decommissioning_date": "final_decommissioning",
 }
+# date columns of a register event, the first filled one is its date; the last one is
+# only the day of the last register update (`event_date_source` names the column)
+EVENT_DATES = (
+    "decision_date",
+    "recommissioning_date",
+    "grid_operator_change_effective_date",
+    "last_updated_at",
+)
 UNIT_ATTRIBUTES = [
     "unit_id",
     "unit_type",
@@ -109,6 +117,17 @@ consumption = gold["energy_component"].filter(
     & (F.col("component_group") == "balance")
     & (F.col("component_kind") == "consumption")
     & (F.col("market_area_code") == HOME)
+)
+
+# Units with the same carrier and dates count together: the period tables below cross
+# these groups with the periods, not the single units.
+unit_groups = units.groupBy(
+    "carrier_key",
+    F.to_date("commissioning_date").alias("commissioning_date"),
+    F.to_date("final_decommissioning_date").alias("final_decommissioning_date"),
+).agg(
+    F.sum("capacity_net_kw").alias("capacity_net_kw"),
+    F.count(F.lit(1)).alias("unit_count"),
 )
 
 # COMMAND ----------
@@ -181,14 +200,10 @@ lifecycle = (
         F.coalesce("_support_unit_type", "_authorisation_unit_type").alias(
             "event_unit_type"
         ),
-        F.to_date(
-            F.coalesce(
-                "decision_date",
-                "recommissioning_date",
-                "grid_operator_change_effective_date",
-                "last_updated_at",
-            )
-        ).alias("event_date"),
+        F.to_date(F.coalesce(*EVENT_DATES)).alias("event_date"),
+        F.coalesce(
+            *[F.when(F.col(name).isNotNull(), F.lit(name)) for name in EVENT_DATES]
+        ).alias("event_date_source"),
         "market_actor_id",
         "location_id",
         "change_type",
@@ -207,11 +222,13 @@ for column, kind in UNIT_DATES.items():
             "unit_id",
             F.col("unit_type").alias("event_unit_type"),
             F.to_date(column).alias("event_date"),
+            F.lit(column).alias("event_date_source"),
         ),
         allowMissingColumns=True,
     )
 # a unit listed under two unit types (same unit_id) keeps one row per unit type
 unit_attributes = units.select(*UNIT_ATTRIBUTES)
+one_event = Window.partitionBy("event_kind", "source_record_id")
 TABLES["fleet_lifecycle_event"] = (
     add_provenance(
         lifecycle.join(
@@ -224,7 +241,9 @@ TABLES["fleet_lifecycle_event"] = (
             "left",
         )
         .drop(unit_attributes["unit_id"])
-        .drop("event_unit_type"),
+        .drop("event_unit_type")
+        # one authorisation or support registration can cover several units
+        .withColumn("event_unit_count", F.count(F.lit(1)).over(one_event)),
         SOURCE,
         RID,
     ),
@@ -233,13 +252,71 @@ TABLES["fleet_lifecycle_event"] = (
 
 # COMMAND ----------
 
+# DBTITLE 1,Transform -- capacity in operation on each day with generation data
+# The capacity of a day is the running sum of the units that opened minus the units
+# that closed; a unit counts until the day before its closing date.
+generation_day = one_resolution(
+    generation_daily,
+    ["market_area_code", "carrier_key", "local_date"],
+    "resolution_seconds",
+    largest=False,
+).withColumn(
+    # a carrier with several source series has an interval of each series
+    "_hours",
+    F.col("interval_count")
+    * F.col("resolution_seconds")
+    / 3600.0
+    / F.greatest("filter_count", "source_count"),
+)
+opened = unit_groups.filter(F.col("commissioning_date").isNotNull())
+capacity_change = opened.select(
+    "carrier_key",
+    F.col("commissioning_date").alias("local_date"),
+    F.col("capacity_net_kw").alias("_change_kw"),
+).unionByName(
+    opened.filter(F.col("final_decommissioning_date").isNotNull()).select(
+        "carrier_key",
+        F.greatest("commissioning_date", "final_decommissioning_date").alias(
+            "local_date"
+        ),
+        (-F.col("capacity_net_kw")).alias("_change_kw"),
+    )
+)
+until_day = (
+    Window.partitionBy("carrier_key")
+    .orderBy("local_date")
+    .rangeBetween(Window.unboundedPreceding, Window.currentRow)
+)
+capacity_day = (
+    capacity_change.groupBy("carrier_key", "local_date")
+    .agg(F.sum("_change_kw").alias("_change_kw"))
+    .withColumn("_is_day", F.lit(False))
+    .unionByName(
+        generation_day.filter(F.col("market_area_code") == HOME)
+        .select("carrier_key", "local_date")
+        .distinct()
+        .withColumn("_is_day", F.lit(True)),
+        allowMissingColumns=True,
+    )
+    .withColumn("_capacity_mw", F.sum("_change_kw").over(until_day) / 1000.0)
+    .filter("_is_day")
+    .select(
+        F.lit(HOME).alias("market_area_code"),
+        "carrier_key",
+        "local_date",
+        "_capacity_mw",
+    )
+)
+
+# COMMAND ----------
+
 # DBTITLE 1,Transform -- capacity_utilisation_monthly (generation against capacity)
+# Generation, capacity and hours cover the same days, so a month with missing days is
+# not too low. The capacity and the unit count of the month end stay beside it.
+possible = F.col("_capacity_mw") * F.col("_hours")
 monthly_generation = (
-    one_resolution(
-        generation_daily,
-        ["market_area_code", "carrier_key", "local_date"],
-        "resolution_seconds",
-        largest=False,
+    generation_day.join(
+        capacity_day, ["market_area_code", "carrier_key", "local_date"], "left"
     )
     .groupBy(
         "market_area_code", "carrier_key", F.trunc("local_date", "month").alias("month")
@@ -247,6 +324,11 @@ monthly_generation = (
     .agg(
         F.sum("generation_mwh").alias("generation_mwh"),
         F.countDistinct("local_date").alias("generation_day_count"),
+        F.sum("_hours").alias("hours_with_data"),
+        F.sum(possible).alias("possible_generation_mwh"),
+    )
+    .withColumn(
+        "mean_capacity_net_mw", ratio("possible_generation_mwh", "hours_with_data")
     )
 )
 months = (
@@ -255,11 +337,11 @@ months = (
     .withColumn("_month_end", F.last_day("month"))
 )
 monthly_capacity = (
-    operating_at(units.crossJoin(F.broadcast(months)), F.col("_month_end"))
+    operating_at(unit_groups.crossJoin(F.broadcast(months)), F.col("_month_end"))
     .groupBy("carrier_key", "month")
     .agg(
         (F.sum("capacity_net_kw") / 1000.0).alias("capacity_net_mw"),
-        F.count(F.lit(1)).alias("unit_count"),
+        F.sum("unit_count").alias("unit_count"),
     )
     .withColumn("market_area_code", F.lit(HOME))
 )
@@ -269,10 +351,8 @@ TABLES["capacity_utilisation_monthly"] = (
     add_provenance(
         monthly_generation.join(monthly_capacity, utilisation_grain, "full")
         .withColumn("hours_in_month", hours)
-        .withColumn(
-            "utilisation",
-            ratio("generation_mwh", F.col("capacity_net_mw") * F.col("hours_in_month")),
-        ),
+        .withColumn("utilisation", ratio("generation_mwh", "possible_generation_mwh"))
+        .withColumn("utilisation_is_above_one", F.col("utilisation") > 1),
         SOURCE,
         RID,
     ),
@@ -285,18 +365,28 @@ TABLES["capacity_utilisation_monthly"] = (
 # Units commissioned or decommissioned before FLEET_START count in its first month (set).
 FLEET_START = "2000-01-01"
 fleet_grain = ["federal_state", "unit_type", "month"]
-regional = units.filter(F.col("federal_state").isNotNull()).select(
+# A unit without a commissioning date is not in the fleet yet.
+
+
+def fleet_month(column):
+    """The month of a date, FLEET_START at the earliest; an empty date stays empty
+    (`greatest` alone would skip it and give FLEET_START)."""
+    month = F.trunc(F.to_date(column), "month")
+    return F.when(month.isNotNull(), F.greatest(month, F.lit(FLEET_START).cast("date")))
+
+
+regional = units.filter(
+    F.col("federal_state").isNotNull() & F.col("commissioning_date").isNotNull()
+).select(
     "federal_state",
     "unit_type",
     "capacity_net_kw",
-    F.greatest(
-        F.trunc(F.to_date("commissioning_date"), "month"),
-        F.lit(FLEET_START).cast("date"),
-    ).alias("_start"),
-    F.greatest(
-        F.trunc(F.to_date("final_decommissioning_date"), "month"),
-        F.lit(FLEET_START).cast("date"),
-    ).alias("_end"),
+    fleet_month("commissioning_date").alias("_start"),
+    fleet_month("final_decommissioning_date").alias("_end"),
+)
+# a unit cannot leave the fleet before it joins
+regional = regional.withColumn(
+    "_end", F.when(F.col("_end").isNotNull(), F.greatest("_start", "_end"))
 )
 
 
@@ -354,9 +444,35 @@ TABLES["regional_fleet_monthly"] = (add_provenance(fleet, SOURCE, RID), fleet_gr
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- capacity_margin_yearly (capacity, plan and peak load per year)
-peak_load = consumption.groupBy(F.year("local_date").alias("year")).agg(
-    F.max(F.col("energy_mwh") / (F.col("interval_seconds") / 3600.0)).alias(
-        "peak_load_mw"
+# The peak is the highest hour; a year without hourly or quarter-hour values has only
+# the highest daily mean, which is no peak. A margin needs the hours of the full year,
+# because the peak can be in a missing month.
+load_year = F.year("local_date").alias("year")
+hourly_load = (
+    consumption.filter(F.col("interval_seconds") <= 3600)
+    .groupBy(
+        load_year,
+        F.date_trunc("hour", "observation_timestamp_utc").alias("_hour"),
+        "interval_seconds",
+    )
+    .agg(F.sum("energy_mwh").alias("_mwh"), F.count("energy_mwh").alias("_values"))
+    .filter(F.col("_values") * F.col("interval_seconds") == 3600)
+)
+peak_load = (
+    consumption.filter(F.col("interval_seconds") > 3600)
+    .groupBy(load_year)
+    .agg(
+        F.max(F.col("energy_mwh") / (F.col("interval_seconds") / 3600.0)).alias(
+            "highest_daily_mean_load_mw"
+        )
+    )
+    .join(
+        hourly_load.groupBy("year").agg(
+            F.max("_mwh").alias("peak_load_mw"),
+            F.countDistinct("_hour").alias("hourly_load_count"),
+        ),
+        "year",
+        "full",
     )
 )
 section = F.regexp_replace(F.lower(F.col("capacity_section")), "[^a-z0-9]+", "_")
@@ -370,10 +486,21 @@ planned = (
 )
 years = peak_load.select("year").union(planned.select("year")).distinct()
 year_ends = years.withColumn("_year_end", F.make_date("year", F.lit(12), F.lit(31)))
+is_firm = F.col("carrier_key").isNotNull() & ~F.col("carrier_key").isin(
+    RULES["not_firm_carriers"]
+)
 installed = (
-    operating_at(units.crossJoin(F.broadcast(year_ends)), F.col("_year_end"))
+    operating_at(unit_groups.crossJoin(F.broadcast(year_ends)), F.col("_year_end"))
     .groupBy("year")
-    .agg((F.sum("capacity_net_kw") / 1000.0).alias("installed_capacity_mw"))
+    .agg(
+        (F.sum("capacity_net_kw") / 1000.0).alias("installed_capacity_mw"),
+        (F.sum(F.when(is_firm, F.col("capacity_net_kw"))) / 1000.0).alias(
+            "firm_capacity_mw"
+        ),
+    )
+)
+peak_is_complete = F.coalesce(
+    F.col("hourly_load_count") >= RULES["peak_year_minimum_hours"], F.lit(False)
 )
 TABLES["capacity_margin_yearly"] = (
     add_provenance(
@@ -381,9 +508,18 @@ TABLES["capacity_margin_yearly"] = (
         .join(peak_load, "year", "left")
         .join(planned, "year", "left")
         .withColumn("market_area_code", F.lit(HOME))
-        .withColumn(
-            "capacity_margin_mw",
-            F.col("installed_capacity_mw") - F.col("peak_load_mw"),
+        .withColumn("peak_year_is_complete", peak_is_complete)
+        .withColumns(
+            {
+                name: F.when(
+                    F.col("peak_year_is_complete"),
+                    F.col(capacity) - F.col("peak_load_mw"),
+                )
+                for name, capacity in (
+                    ("capacity_margin_mw", "installed_capacity_mw"),
+                    ("firm_capacity_margin_mw", "firm_capacity_mw"),
+                )
+            }
         ),
         SOURCE,
         RID,
@@ -401,6 +537,9 @@ concentration_ends = spark.range(first_year, _dt.date.today().year + 1).select(
 )
 market = Window.partitionBy("carrier_key", "federal_state", "year")
 concentration_grain = ["operator_id", "carrier_key", "federal_state", "year"]
+# Units without an operator are no operator: the shares and the index leave them out,
+# and `capacity_share_without_operator` says how much of the market that is.
+no_operator = F.when(F.col("operator_id").isNull(), F.col("capacity_net_mw"))
 TABLES["operator_concentration"] = (
     add_provenance(
         operating_at(
@@ -411,6 +550,14 @@ TABLES["operator_concentration"] = (
             (F.sum("capacity_net_kw") / 1000.0).alias("capacity_net_mw"),
             F.count(F.lit(1)).alias("unit_count"),
         )
+        .withColumn(
+            "capacity_share_without_operator",
+            ratio(
+                F.coalesce(F.sum(no_operator).over(market), F.lit(0.0)),
+                F.sum("capacity_net_mw").over(market),
+            ),
+        )
+        .filter(F.col("operator_id").isNotNull())
         .withColumn("market_capacity_net_mw", F.sum("capacity_net_mw").over(market))
         .withColumn(
             "capacity_share", ratio("capacity_net_mw", "market_capacity_net_mw")
@@ -492,62 +639,109 @@ TABLES["support_scheme_buildout"] = (
 
 # COMMAND ----------
 
-# DBTITLE 1,Transform -- station day values (DWD rows: hourly, radiation true solar time)
-is_source = F.col("source_system") == WEATHER_SOURCE
-hourly = is_source & (
-    F.col("interval_seconds") == RULES["station_weather_interval_seconds"]
-)
-radiation_rows = is_source & (
-    F.col("interval_seconds") == RULES["station_radiation_interval_seconds"]
-)
-station_air = (
-    gold["weather_daily"]
-    .filter(is_source & (F.col("variable") == "air_temperature"))
-    .groupBy(*STATION_DAY)
-    .pivot("statistic", ["mean", "min", "max"])
-    .agg(F.first("value"))
+# DBTITLE 1,Transform -- solar_adoption_monthly (solar and battery units by region)
+# One row per region, unit group, size class, use area and month with a new unit. A
+# closed unit stays in the sums: the table shows the adoption, not the fleet.
+UNIT_GROUPS = {
+    "rooftop solar": "rooftop_solar",
+    "ground-mounted solar": "ground_mounted_solar",
+    "plug-in solar": "plug_in_solar",
+    "other solar": "other_solar",
+}
+capacity_gross = F.col("capacity_gross_kw")
+size_class = F.lit(None).cast("string")
+for entry in reversed(RULES["solar_size_classes"]):
+    below = capacity_gross.isNotNull()
+    if entry["limit"] is not None:
+        below = capacity_gross <= entry["limit"]
+    size_class = F.when(below, entry["name"]).otherwise(size_class)
+adoption_series = ["region_code", "unit_group", "size_class", "use_area"]
+adopted = (
+    units.filter(
+        F.col("unit_type").isin("solar", "electricity_storage")
+        & F.col("nuts_region_code").isNotNull()
+        & (F.to_date("commissioning_date") <= F.current_date())
+    )
     .select(
-        *STATION_DAY,
-        *[
-            F.col(statistic).alias(f"{statistic}_air_temperature_degc")
-            for statistic in ("mean", "min", "max")
-        ],
+        F.col("nuts_region_code").alias("region_code"),
+        F.when(F.col("unit_type") == "electricity_storage", F.lit("battery_storage"))
+        .otherwise(lit_map(UNIT_GROUPS)[F.col("solar_plant_type_label_en")])
+        .alias("unit_group"),
+        size_class.alias("size_class"),
+        F.col("use_area_label_en").alias("use_area"),
+        F.trunc(F.to_date("commissioning_date"), "month").alias("month"),
+        "capacity_gross_kw",
     )
-)
-weather = gold["weather_observation"]
-station_wind = (
-    weather.filter(
-        hourly
-        & (
-            F.col("wind_mean_speed_m_per_s").isNotNull()
-            | F.col("wind_max_gust_m_per_s").isNotNull()
-            | F.col("precipitation_mm").isNotNull()
-        )
-    )
-    .groupBy(*STATION_DAY)
+    .groupBy(*adoption_series, "month")
     .agg(
-        F.avg("wind_mean_speed_m_per_s").alias("mean_wind_speed_m_per_s"),
-        F.max("wind_max_gust_m_per_s").alias("max_wind_gust_m_per_s"),
-        F.sum("precipitation_mm").alias("precipitation_mm"),
+        F.count(F.lit(1)).alias("units_added"),
+        F.sum("capacity_gross_kw").alias("capacity_gross_added_kw"),
     )
 )
-station_radiation = (
-    weather.filter(radiation_rows & F.col("global_radiation_w_per_m2").isNotNull())
-    .groupBy(*STATION_DAY)
-    .agg(F.avg("global_radiation_w_per_m2").alias("mean_global_radiation_w_per_m2"))
+to_date = (
+    Window.partitionBy(*adoption_series)
+    .orderBy("month")
+    .rowsBetween(Window.unboundedPreceding, Window.currentRow)
 )
-station_sunshine = (
-    weather.filter(
-        hourly
-        & (F.col("interval_reference") == "clock")
-        & F.col("sunshine_duration_minutes").isNotNull()
+region_names = (
+    units.filter(F.col("nuts_region_code").isNotNull())
+    .groupBy(F.col("nuts_region_code").alias("region_code"))
+    .agg(
+        F.mode("district").alias("region_name"),
+        F.mode("federal_state").alias("federal_state"),
     )
-    .groupBy(*STATION_DAY)
-    .agg(F.sum("sunshine_duration_minutes").alias("sunshine_duration_minutes"))
 )
-station_day = station_air
-for part in (station_wind, station_radiation, station_sunshine):
-    station_day = station_day.join(part, STATION_DAY, "full")
+# population and gross domestic product per person of the year of the month, or of the
+# last year with a value (`region_statistic_year` names it)
+region_year = (
+    read_gold("economic_statistic", source="eurostat")
+    .filter(F.col("record_kind") == "region_statistic")
+    .groupBy("region_code", F.col("year").alias("region_statistic_year"))
+    .agg(
+        F.max(F.when(F.col("indicator") == "population", F.col("value") * 1000)).alias(
+            "population"
+        ),
+        F.max(F.when(F.col("unit_code") == "EUR_HAB", F.col("value"))).alias(
+            "gross_domestic_product_per_person_eur"
+        ),
+    )
+)
+year_range = region_year.agg(
+    F.min("region_statistic_year"), F.max("region_statistic_year")
+).first()
+statistic_year = F.least(
+    F.greatest(F.year("month"), F.lit(year_range[0])), F.lit(year_range[1])
+)
+TABLES["solar_adoption_monthly"] = (
+    add_provenance(
+        adopted.withColumns(
+            {
+                "units_added_to_date": F.sum("units_added").over(to_date),
+                "capacity_gross_added_to_date_kw": F.sum(
+                    "capacity_gross_added_kw"
+                ).over(to_date),
+                "region_statistic_year": statistic_year,
+            }
+        )
+        .join(F.broadcast(region_names), "region_code", "left")
+        .join(
+            F.broadcast(region_year), ["region_code", "region_statistic_year"], "left"
+        )
+        .withColumn(
+            "units_added_to_date_per_1000_people",
+            ratio(F.col("units_added_to_date") * 1000.0, "population"),
+        ),
+        SOURCE,
+        RID,
+    ),
+    [*adoption_series, "month"],
+)
+
+# COMMAND ----------
+
+# DBTITLE 1,Transform -- station day values (DWD stations, complete days)
+weather = gold["weather_observation"]
+station_day = station_days(gold["weather_daily"], weather, RULES)
 
 # COMMAND ----------
 
@@ -650,7 +844,15 @@ TABLES["weather_energy_daily"] = (
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- extreme_weather_stress_event (station days beyond the percentile)
-station_month = station_day.withColumn("month", F.month("local_date"))
+# The limit of a year comes from the same station and month in the years before it.
+station_month = station_day.withColumns(
+    {"month": F.month("local_date"), "year": F.year("local_date")}
+)
+earlier_years = (
+    Window.partitionBy("location_key", "month")
+    .orderBy("year")
+    .rangeBetween(Window.unboundedPreceding, -1)
+)
 intervention_day = (
     gold["grid_intervention_event"]
     .withColumn("local_date", F.to_date("event_start_project"))
@@ -663,19 +865,28 @@ intervention_day = (
 stress = None
 for kind, rule in RULES["stress_kinds"].items():
     value = F.col(rule["value"])
-    cutoff = station_month.groupBy("location_key", "month").agg(
-        F.percentile_approx(rule["value"], rule["percentile"]).alias("threshold")
-    )
+    complete = F.col(rule["complete"]) if "complete" in rule else value.isNotNull()
     beyond = value > F.col("threshold") if rule["above"] else value < F.col("threshold")
     part = (
-        station_month.join(cutoff, ["location_key", "month"])
-        .filter(beyond)
+        station_month.filter(complete & value.isNotNull())
+        .withColumn(
+            "threshold",
+            F.percentile_approx(rule["value"], rule["percentile"]).over(earlier_years),
+        )
+        .withColumn(
+            "threshold_year_count", F.size(F.collect_set("year").over(earlier_years))
+        )
+        .filter(
+            beyond
+            & (F.col("threshold_year_count") >= RULES["stress_minimum_earlier_years"])
+        )
         .select(
             F.lit(kind).alias("stress_kind"),
             *STATION_DAY,
             value.alias("value"),
             "threshold",
             F.lit(rule["percentile"]).alias("percentile"),
+            "threshold_year_count",
         )
     )
     stress = part if stress is None else stress.unionByName(part)
@@ -709,3 +920,32 @@ inspect_tables(TABLES, findings="energy", **COMMON)
 
 # DBTITLE 1,Validation -- every table exists and has rows
 validate_tables(TABLES, **COMMON)
+
+# COMMAND ----------
+
+# DBTITLE 1,Validation -- the last month of the regional fleet equals the register
+this_month = F.trunc(F.current_date(), "month")
+register_units = units.filter(
+    F.col("federal_state").isNotNull()
+    & (F.trunc(F.to_date("commissioning_date"), "month") <= this_month)
+    & (
+        F.col("final_decommissioning_date").isNull()
+        | (F.trunc(F.to_date("final_decommissioning_date"), "month") > this_month)
+    )
+).count()
+fleet_units = (
+    read_gold("regional_fleet_monthly", source=SOURCE, schema=SCHEMA)
+    .filter(F.col("month") == this_month)
+    .agg(F.sum("unit_count"))
+    .first()[0]
+)
+check(
+    COMPONENT,
+    SOURCE,
+    "last_fleet_month_equals_the_register",
+    fleet_units == register_units,
+    detail=f"fleet={fleet_units} register={register_units}",
+    metric_value=float((fleet_units or 0) - register_units),
+    rid=RID,
+)
+flush_logs()

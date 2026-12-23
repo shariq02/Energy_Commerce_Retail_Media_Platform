@@ -62,25 +62,25 @@ _DAY_NAMES = [
     "Sunday",
 ]
 
-# The 16 German Bundeslaender -- official AGS 2-digit "Land" codes. A fixed,
-# unchanging public administrative fact, not ecosystem evidence.
+# The 16 German Bundeslaender -- official AGS 2-digit "Land" codes and NUTS 1 codes.
+# A fixed, unchanging public administrative fact, not ecosystem evidence.
 _BUNDESLAENDER = [
-    ("01", "Schleswig-Holstein"),
-    ("02", "Hamburg"),
-    ("03", "Niedersachsen"),
-    ("04", "Bremen"),
-    ("05", "Nordrhein-Westfalen"),
-    ("06", "Hessen"),
-    ("07", "Rheinland-Pfalz"),
-    ("08", "Baden-Wuerttemberg"),
-    ("09", "Bayern"),
-    ("10", "Saarland"),
-    ("11", "Berlin"),
-    ("12", "Brandenburg"),
-    ("13", "Mecklenburg-Vorpommern"),
-    ("14", "Sachsen"),
-    ("15", "Sachsen-Anhalt"),
-    ("16", "Thueringen"),
+    ("01", "Schleswig-Holstein", "DEF"),
+    ("02", "Hamburg", "DE6"),
+    ("03", "Niedersachsen", "DE9"),
+    ("04", "Bremen", "DE5"),
+    ("05", "Nordrhein-Westfalen", "DEA"),
+    ("06", "Hessen", "DE7"),
+    ("07", "Rheinland-Pfalz", "DEB"),
+    ("08", "Baden-Wuerttemberg", "DE1"),
+    ("09", "Bayern", "DE2"),
+    ("10", "Saarland", "DEC"),
+    ("11", "Berlin", "DE3"),
+    ("12", "Brandenburg", "DE4"),
+    ("13", "Mecklenburg-Vorpommern", "DE8"),
+    ("14", "Sachsen", "DED"),
+    ("15", "Sachsen-Anhalt", "DEE"),
+    ("16", "Thueringen", "DEG"),
 ]
 
 # COMMAND ----------
@@ -110,6 +110,7 @@ CREATE TABLE IF NOT EXISTS {FQ}.dim_date (
     month_name     STRING  NOT NULL,
     day_of_month   SMALLINT NOT NULL,
     day_of_year    SMALLINT NOT NULL,
+    iso_year       SMALLINT NOT NULL,
     iso_week       SMALLINT NOT NULL,
     day_of_week    SMALLINT NOT NULL,
     day_name       STRING  NOT NULL,
@@ -206,6 +207,7 @@ while _d <= DATE_RANGE_END:
             _MONTH_NAMES[_d.month - 1],
             _d.day,
             _d.timetuple().tm_yday,
+            _iso_year,
             _iso_week,
             _iso_weekday,
             _DAY_NAMES[_iso_weekday - 1],
@@ -217,8 +219,8 @@ while _d <= DATE_RANGE_END:
 _date_df = spark.createDataFrame(
     _date_rows,
     "date_key int, calendar_date date, year short, quarter short, month short, "
-    "month_name string, day_of_month short, day_of_year short, iso_week short, "
-    "day_of_week short, day_name string, is_weekend boolean",
+    "month_name string, day_of_month short, day_of_year short, iso_year short, "
+    "iso_week short, day_of_week short, day_name string, is_weekend boolean",
 )
 _date_df.write.format("delta").mode("overwrite").option(
     "overwriteSchema", "true"
@@ -284,7 +286,7 @@ _geo_rows = [
         _now,
     )
 ]
-for _ags, _name in _BUNDESLAENDER:
+for _ags, _name, _nuts in _BUNDESLAENDER:
     _geo_rows.append(
         (
             _ags,
@@ -292,7 +294,7 @@ for _ags, _name in _BUNDESLAENDER:
             "bundesland",
             _name,
             "00",
-            None,
+            _nuts,
             _vf,
             None,
             "bkg_destatis_ags",
@@ -306,10 +308,19 @@ _geo_df = spark.createDataFrame(
     "parent_ags_code string, nuts_code string, valid_from date, valid_to date, "
     "source_system string, created_at timestamp",
 )
-_geo_df.write.format("delta").mode("overwrite").option(
-    "overwriteSchema", "true"
-).saveAsTable(f"{FQ}.dim_geography")
-print(f"OK  {FQ}.dim_geography: {len(_geo_rows)} rows (nation + 16 Bundeslaender)")
+# fill the NUTS code of the seed rows that an earlier run wrote without it
+_geo_df.createOrReplaceTempView("_geography_seed")
+spark.sql(f"""
+MERGE INTO {FQ}.dim_geography AS t
+USING _geography_seed AS s ON t.ags_code = s.ags_code
+WHEN MATCHED AND t.nuts_code IS NULL AND s.nuts_code IS NOT NULL
+    THEN UPDATE SET nuts_code = s.nuts_code
+""")
+# add only the rows that are missing: a finer level written later stays
+_known_geo = spark.table(f"{FQ}.dim_geography").select("ags_code")
+_new_geo = _geo_df.join(_known_geo, "ags_code", "left_anti")
+_new_geo.write.format("delta").mode("append").saveAsTable(f"{FQ}.dim_geography")
+print(f"OK  {FQ}.dim_geography: {_new_geo.count()} of {len(_geo_rows)} seed rows added")
 
 # COMMAND ----------
 
@@ -332,11 +343,16 @@ if _missing:
 
 _n_date = spark.table(f"{FQ}.dim_date").count()
 _n_time = spark.table(f"{FQ}.dim_time").count()
-_n_geo = spark.table(f"{FQ}.dim_geography").count()
+_geo = spark.table(f"{FQ}.dim_geography")
+_n_geo = _geo.count()
+_n_seed = _geo.filter("level in ('nation', 'bundesland')").count()
 if _n_time != 24 * 60:
     raise RuntimeError(f"FAIL  dim_time has {_n_time} rows, expected {24 * 60}")
-if _n_geo != 17:
-    raise RuntimeError(f"FAIL  dim_geography has {_n_geo} rows, expected 17")
+if _n_seed != 17:
+    raise RuntimeError(f"FAIL  dim_geography has {_n_seed} seed rows, expected 17")
+_n_no_nuts = _geo.filter("level = 'bundesland' AND nuts_code IS NULL").count()
+if _n_no_nuts:
+    raise RuntimeError(f"FAIL  {_n_no_nuts} Bundeslaender have no NUTS code")
 
 print("=" * 70)
 print("SHARED_CONFORMED SETUP SUMMARY")

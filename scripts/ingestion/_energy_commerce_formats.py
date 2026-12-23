@@ -22,12 +22,11 @@ from functools import cache
 from pathlib import Path
 
 import pandas as pd
-import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "download"))
 
-from _download_common import MANUAL
+from _download_common import MANUAL, get_url
 
 from config import DATA_RAW_DIR, get_logger
 
@@ -96,10 +95,12 @@ CAPACITY_ADDITION_COLUMNS = [
     "2026_2029_total",
 ]
 
-# The VG250 workbook sheet with the municipality points and the columns that Silver
-# reads; the header row is found by its content.
+# The VG250 workbook sheets that Silver reads, with their columns: the municipality
+# points, and the NUTS 3 region of each municipality. A header row is found by its content.
 VG250_SHEET = "VG250_PK"
 VG250_COLUMNS = ("AGS", "LON_DEZ", "LAT_DEZ")
+VG250_REGION_SHEET = "VGTB_VZ_GEM"
+VG250_REGION_COLUMNS = ("AGS_G", "NUTS3_CODE")
 VG250_SCAN_ROWS = 10
 
 EVENTS_CHUNK_ROWS = 300_000
@@ -169,7 +170,7 @@ GA4_BATCH_ROWS = 50_000
 
 def listing_text(url: str) -> str | None:
     """The page at `url`; None when it does not exist."""
-    response = requests.get(url, timeout=REQUEST_TIMEOUT)
+    response = get_url(url, timeout=REQUEST_TIMEOUT)
     if response.status_code == 404:
         return None
     response.raise_for_status()
@@ -473,6 +474,7 @@ def dwd_zip():
                         chunk = new_rows(chunk, seen[dataset])
                     yield {dataset: chunk}, read
 
+    parse.needs_all_files = True  # the metadata rows are kept once over all files
     return parse
 
 
@@ -597,37 +599,51 @@ def parse_redispatch(path: Path, tag: str):
     yield {"redispatch_measures": frame}, len(frame)
 
 
-def parse_vg250_points(path: Path, tag: str):
-    """The municipality points of the VG250 workbook: key and coordinates. A header
-    row without the three columns, or a coordinate that is no number, stops the stage."""
-    with zipfile.ZipFile(path) as archive:
-        member = next(n for n in archive.namelist() if n.lower().endswith(".xlsx"))
-        raw = pd.read_excel(
-            io.BytesIO(archive.read(member)),
-            sheet_name=VG250_SHEET,
-            header=None,
-            dtype=str,
-            keep_default_na=False,
-        )
+def _vg250_sheet(workbook, name: str, sheet: str, columns: tuple) -> pd.DataFrame:
+    """The `columns` of one VG250 sheet; the first column is the municipality key as
+    8 digits. A sheet without a header row that holds the columns stops the stage."""
+    raw = pd.read_excel(
+        workbook, sheet_name=sheet, header=None, dtype=str, keep_default_na=False
+    )
     header = next(
         (
             at
             for at in range(min(VG250_SCAN_ROWS, len(raw)))
-            if set(VG250_COLUMNS) <= {str(c).strip() for c in raw.iloc[at]}
+            if set(columns) <= {str(c).strip() for c in raw.iloc[at]}
         ),
         None,
     )
     if header is None:
-        raise RuntimeError(f"{path.name}: no header row with {VG250_COLUMNS}")
+        raise RuntimeError(f"{name}: {sheet} has no header row with {columns}")
     frame = raw.iloc[header + 1 :].copy()
     frame.columns = [str(c).strip() for c in raw.iloc[header]]
-    frame = frame[list(VG250_COLUMNS)]
-    frame = frame[frame["AGS"].str.strip() != ""].copy()
-    frame["AGS"] = (
-        frame["AGS"].str.strip().str.replace(r"\.0$", "", regex=True).str.zfill(8)
+    frame = frame[list(columns)]
+    key = columns[0]
+    frame = frame[frame[key].str.strip() != ""].copy()
+    frame[key] = (
+        frame[key].str.strip().str.replace(r"\.0$", "", regex=True).str.zfill(8)
     )
+    return frame
+
+
+def parse_vg250_points(path: Path, tag: str):
+    """The municipality points of the VG250 workbook with their NUTS 3 code. A sheet
+    without its columns, a coordinate that is no number, or a municipality without a
+    NUTS 3 code stops the stage."""
+    with zipfile.ZipFile(path) as archive:
+        member = next(n for n in archive.namelist() if n.lower().endswith(".xlsx"))
+        with pd.ExcelFile(io.BytesIO(archive.read(member))) as workbook:
+            frame = _vg250_sheet(workbook, path.name, VG250_SHEET, VG250_COLUMNS)
+            regions = _vg250_sheet(
+                workbook, path.name, VG250_REGION_SHEET, VG250_REGION_COLUMNS
+            )
     for column in ("LON_DEZ", "LAT_DEZ"):
         pd.to_numeric(frame[column])
+    codes = regions.drop_duplicates("AGS_G").set_index("AGS_G")["NUTS3_CODE"]
+    frame["NUTS3_CODE"] = frame["AGS"].map(codes).str.strip()
+    missing = int((frame["NUTS3_CODE"].fillna("") == "").sum())
+    if missing:
+        raise RuntimeError(f"{path.name}: {missing} municipalities have no NUTS 3 code")
     yield {"municipality_point": frame}, len(frame)
 
 

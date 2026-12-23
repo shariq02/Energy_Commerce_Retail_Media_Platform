@@ -17,15 +17,23 @@
 #
 # ChunkedJSONLWriter below is for sources whose staged records carry
 # nested/variable structure that a fixed CSV column order can't hold.
+#
+# `state()` and `restore()` let a stopped stage continue in the same chunk.
+# `compact_parquet` splits and combines copied Parquet files to the same byte cap.
 
 import gzip
 import json
 from pathlib import Path
 
 import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
 
 MAX_CHUNK_ROWS = 300_000
 MAX_CHUNK_BYTES = 80 * 1024 * 1024  # 80 MiB
+ROW_GROUP_BYTES = 16 * 1024 * 1024  # in memory, one row group of a Parquet part
+PARQUET_FILL = 0.9  # leaves room for the Parquet footer and the estimate
+READ_BATCH_ROWS = 20_000
 
 
 class ChunkedCSVWriter:
@@ -181,6 +189,41 @@ class ChunkedCSVWriter:
             self._append(data, len(head))
             start = end
 
+    def state(self) -> dict:
+        """What `restore` needs to continue after the last write."""
+        path = self._current_path
+        return {
+            "index": self._chunk_index,
+            "rows": self._current_rows,
+            "bytes": self._current_bytes,
+            "size": path.stat().st_size if path else None,
+            "total": self.total_rows,
+            "columns": self._columns,
+            "paths": [p.name for p in self.chunk_paths],
+        }
+
+    def restore(self, state: dict) -> None:
+        """Go back to `state`: rows written after it are cut away."""
+        self._chunk_index = state["index"]
+        self._current_rows = state["rows"]
+        self._current_bytes = state["bytes"]
+        self.total_rows = state["total"]
+        self._columns = state["columns"]
+        self.chunk_paths = [self.out_dir / name for name in state["paths"]]
+        self._current_path = None
+        self._current_has_header = False
+        if state["size"] is not None:
+            self._current_path = self._chunk_path(self._chunk_index)
+            self._current_has_header = True
+            with open(self._current_path, "r+b") as f:
+                f.truncate(state["size"])
+
+    def continue_after(self, index: int, columns: list[str] | None) -> None:
+        """Number new chunks after `index` and hold them to `columns`."""
+        self._chunk_index = index
+        if columns:
+            self._columns = list(columns)
+
     def close(self) -> None:
         self._current_path = None
         self._current_rows = 0
@@ -259,6 +302,40 @@ class ChunkedJSONLWriter:
             self._current_bytes += len(encoded)
             self.total_rows += 1
 
+    def state(self) -> dict:
+        """What `restore` needs to continue after the last write."""
+        size = None
+        if self._current_file is not None:
+            self._current_file.flush()
+            size = self._current_path.stat().st_size
+        return {
+            "index": self._chunk_index,
+            "rows": self._current_rows,
+            "bytes": self._current_bytes,
+            "size": size,
+            "total": self.total_rows,
+            "paths": [p.name for p in self.chunk_paths],
+        }
+
+    def restore(self, state: dict) -> None:
+        """Go back to `state`: records written after it are cut away."""
+        self._chunk_index = state["index"]
+        self._current_rows = state["rows"]
+        self._current_bytes = state["bytes"]
+        self.total_rows = state["total"]
+        self.chunk_paths = [self.out_dir / name for name in state["paths"]]
+        if state["size"] is not None:
+            self._current_path = self._chunk_path(self._chunk_index)
+            with open(self._current_path, "r+b") as f:
+                f.truncate(state["size"])
+            self._current_file = open(  # noqa: SIM115 -- closed on rotation/close()
+                self._current_path, "a", encoding="utf-8"
+            )
+
+    def continue_after(self, index: int, columns: list[str] | None) -> None:
+        """Number new chunks after `index`; JSON lines have no fixed columns."""
+        self._chunk_index = index
+
     def close(self) -> None:
         if self._current_file is not None:
             self._current_file.close()
@@ -266,3 +343,84 @@ class ChunkedJSONLWriter:
         self._current_path = None
         self._current_rows = 0
         self._current_bytes = 0
+
+
+def needs_compaction(files: list[Path], max_bytes: int = MAX_CHUNK_BYTES) -> bool:
+    """True when a file is over `max_bytes`, or two neighbours fill at most half a
+    part (the parts that `compact_parquet` writes are fuller, so they stay)."""
+    sizes = [f.stat().st_size for f in files]
+    if any(size > max_bytes for size in sizes):
+        return True
+    return any(
+        first + second <= max_bytes // 2 and pq.read_schema(a).equals(pq.read_schema(b))
+        for a, b, first, second in zip(files, files[1:], sizes, sizes[1:], strict=False)
+    )
+
+
+def compact_parquet(
+    files: list[Path], out_dir: Path, max_bytes: int = MAX_CHUNK_BYTES
+) -> list[Path]:
+    """Write the rows of `files`, in order and unchanged, to parts of about
+    `max_bytes` at most in `out_dir`. A file with another schema starts a new part,
+    so no value is converted."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    parts: list[Path] = []
+    writer = sink = None
+    held: list[pa.RecordBatch] = []
+    held_bytes = 0
+    # A row group is small beside the part, so the cap can be kept.
+    group_bytes = max(1, min(ROW_GROUP_BYTES, max_bytes // 4))
+    raw_written = 0  # in-memory bytes in the open part, to estimate its file size
+
+    def close() -> None:
+        nonlocal writer, sink, raw_written
+        if writer is not None:
+            writer.close()
+            sink.close()
+        writer, sink, raw_written = None, None, 0
+
+    def open_part(schema: pa.Schema) -> None:
+        nonlocal writer, sink
+        parts.append(out_dir / f"{len(parts) + 1:04d}.parquet")
+        sink = pa.OSFile(str(parts[-1]), "wb")
+        writer = pq.ParquetWriter(sink, schema, compression="zstd")
+
+    def flush() -> None:
+        nonlocal held, held_bytes, raw_written
+        if not held:
+            return
+        table = pa.Table.from_batches(held)
+        ratio = sink.tell() / raw_written if raw_written else 1.0
+        if raw_written and sink.tell() + held_bytes * ratio > max_bytes * PARQUET_FILL:
+            close()
+            open_part(table.schema)
+        writer.write_table(table)
+        raw_written += held_bytes
+        held, held_bytes = [], 0
+
+    for path in files:
+        source = pq.ParquetFile(path)
+        try:
+            schema = source.schema_arrow
+            if writer is None:
+                open_part(schema)
+            elif not writer.schema.equals(schema):
+                flush()
+                close()
+                open_part(schema)
+            rows = source.metadata.num_rows
+            width = sum(
+                source.metadata.row_group(i).total_byte_size
+                for i in range(source.metadata.num_row_groups)
+            ) // max(1, rows)
+            size = max(1, min(READ_BATCH_ROWS, group_bytes // max(1, width)))
+            for batch in source.iter_batches(batch_size=size):
+                held.append(batch)
+                held_bytes += batch.nbytes
+                if held_bytes >= group_bytes:
+                    flush()
+        finally:
+            source.close()
+    flush()
+    close()
+    return parts

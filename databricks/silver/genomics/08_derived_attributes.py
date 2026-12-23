@@ -19,8 +19,8 @@
 
 # COMMAND ----------
 
-# DBTITLE 1,Genomics library
-# MAGIC %run ../_genomics_common
+# DBTITLE 1,Common library
+# MAGIC %run ../../_common
 
 # COMMAND ----------
 
@@ -31,6 +31,7 @@ from pyspark.sql import functions as F
 SOURCE = "genomics"
 COMPONENT = "silver/genomics/08_derived_attributes"
 RID = run_id()
+start_log_batch()  # the log rows are appended once, in the last cell or on a failure
 FINDINGS = "genomics"
 RULES = load_genomics_rules()
 
@@ -57,7 +58,7 @@ claims = read_silver("entity_claim")
 names = read_silver("entity_name")
 xwalk = read_silver("entity_id_crosswalk")
 VERSION = genomics_rule_version(RULES)
-AS_OF = F.to_date(F.lit(RID.split("-")[1][:8]), "yyyyMMdd")
+AS_OF = F.to_date(F.lit(as_of_text(RULES, RID)), "yyyyMMdd")
 COMMON = {"rules": RULES, "version": VERSION, "as_of": AS_OF}
 RULE_FIELDS = {"version": VERSION, "as_of": AS_OF}
 none_text = F.lit(None).cast("string")
@@ -120,6 +121,52 @@ def flag_rows(
         method=method,
         text_source=source,
         **RULE_FIELDS,
+    )
+
+
+VALUE_KINDS = {"number": "number", "text": "text", "flag": "boolean"}
+
+
+def attribute_rows(df, entity_type, key, rule_name, source, specs):
+    """Rows of several attributes of one frame in one pass: `specs` lists
+    (attribute, Column, kind); kind `number`, `text` or `flag` (a flag gives a row
+    only when true, a number or text only when not null)."""
+    items = [
+        F.struct(
+            F.lit(attribute).alias("attribute"),
+            (value.cast("string") if kind == "text" else none_text).alias("value_text"),
+            (
+                value.cast("double") if kind == "number" else F.lit(None).cast("double")
+            ).alias("value_number"),
+            (F.when(value, F.lit(True)) if kind == "flag" else F.lit(None))
+            .cast("boolean")
+            .alias("value_boolean"),
+            F.lit(VALUE_KINDS[kind]).alias("value_type"),
+        )
+        for attribute, value, kind in specs
+    ]
+    rows = df.select(
+        F.col(key).cast("string").alias("entity_key"),
+        F.explode(F.array(*items)).alias("item"),
+    ).filter(F.col("entity_key").isNotNull())
+    return rows.filter(
+        F.col("item.value_text").isNotNull()
+        | F.col("item.value_number").isNotNull()
+        | F.col("item.value_boolean").isNotNull()
+    ).select(
+        F.lit(entity_type).alias("entity_type"),
+        "entity_key",
+        F.col("item.attribute").alias("attribute"),
+        F.col("item.value_text").alias("value_text"),
+        F.col("item.value_number").alias("value_number"),
+        F.col("item.value_boolean").alias("value_boolean"),
+        F.col("item.value_type").alias("value_type"),
+        F.lit("rule").alias("method"),
+        none_text.alias("matched_text"),
+        F.lit(source).alias("text_source"),
+        F.lit(rule_name).alias("rule_name"),
+        F.lit(VERSION).alias("rule_version"),
+        AS_OF.alias("as_of_date"),
     )
 
 
@@ -987,6 +1034,8 @@ impact = impact.withColumn(
         )
     ),
 )
+# many later steps read this frame: store it once
+impact = store_temporary(impact, "variant_impact_rows")
 high_from = RULES["high_impact_from"]
 very_high_from = RULES["very_high_impact_from"]
 high_impact = F.col("pathogenicity_score") >= F.when(
@@ -996,135 +1045,56 @@ very_high_impact = F.col("pathogenicity_score") >= F.when(
     F.col("has_conservation"), very_high_from["with_conservation"]
 ).otherwise(very_high_from["without_conservation"])
 SOURCE_TEXT = "variant_hgvs+variant_feature_overlap+locus_score"
+CONSERVED = F.col("phylop_score") > cutoffs["phylop_conserved_above"]
+DELETERIOUS = F.col("cadd_phred") > cutoffs["cadd_deleterious_above"]
 impact_rows = [
-    number_rows(
+    attribute_rows(
         impact,
         "variant",
         "variant_key",
-        "mutation_severity_score",
-        F.col("severity"),
         "protein_impact",
         SOURCE_TEXT,
-        method="rule",
+        [
+            ("mutation_severity_score", F.col("severity"), "number"),
+            ("protein_impact_category", F.col("impact_category"), "text"),
+            ("pathogenicity_score", F.col("pathogenicity_score"), "number"),
+            ("predicted_pathogenicity", F.col("predicted_pathogenicity"), "text"),
+            ("affects_functional_domain", F.col("affects_functional_domain"), "flag"),
+            ("is_high_impact", high_impact, "flag"),
+            ("is_very_high_impact", very_high_impact, "flag"),
+            ("is_loss_of_function", F.col("is_lof"), "flag"),
+            ("is_splice_affecting", F.col("is_splice"), "flag"),
+        ],
     ),
-    text_rows(
+    attribute_rows(
         impact,
         "variant",
         "variant_key",
-        "protein_impact_category",
-        F.col("impact_category"),
-        "protein_impact",
-        SOURCE_TEXT,
-    ),
-    number_rows(
-        impact,
-        "variant",
-        "variant_key",
-        "pathogenicity_score",
-        F.col("pathogenicity_score"),
-        "protein_impact",
-        SOURCE_TEXT,
-        method="rule",
-    ),
-    text_rows(
-        impact,
-        "variant",
-        "variant_key",
-        "predicted_pathogenicity",
-        F.col("predicted_pathogenicity"),
-        "protein_impact",
-        SOURCE_TEXT,
-    ),
-    number_rows(
-        impact.filter(F.col("conservation_level").isNotNull()),
-        "variant",
-        "variant_key",
-        "conservation_level",
-        F.col("conservation_level"),
         "conservation",
         "locus_score",
-        method="rule",
+        [
+            ("conservation_level", F.col("conservation_level"), "number"),
+            ("is_conservation_constrained", F.col("conservation_level") >= 1, "flag"),
+        ],
     ),
-    flag_rows(
+    attribute_rows(
         impact,
         "variant",
         "variant_key",
-        "affects_functional_domain",
-        F.col("affects_functional_domain"),
-        "protein_impact",
-        SOURCE_TEXT,
-    ),
-    flag_rows(
-        impact,
-        "variant",
-        "variant_key",
-        "is_high_impact",
-        high_impact,
-        "protein_impact",
-        SOURCE_TEXT,
-    ),
-    flag_rows(
-        impact,
-        "variant",
-        "variant_key",
-        "is_very_high_impact",
-        very_high_impact,
-        "protein_impact",
-        SOURCE_TEXT,
-    ),
-    flag_rows(
-        impact,
-        "variant",
-        "variant_key",
-        "is_loss_of_function",
-        F.col("is_lof"),
-        "protein_impact",
-        SOURCE_TEXT,
-    ),
-    flag_rows(
-        impact,
-        "variant",
-        "variant_key",
-        "is_splice_affecting",
-        F.col("is_splice"),
-        "protein_impact",
-        SOURCE_TEXT,
-    ),
-    flag_rows(
-        impact,
-        "variant",
-        "variant_key",
-        "is_highly_conserved_region",
-        F.col("phylop_score") > cutoffs["phylop_conserved_above"],
         "conservation",
         "locus_score.phylop_100way",
+        [("is_highly_conserved_region", CONSERVED, "flag")],
     ),
-    flag_rows(
+    attribute_rows(
         impact,
         "variant",
         "variant_key",
-        "is_conservation_constrained",
-        F.col("conservation_level") >= 1,
-        "conservation",
-        "locus_score",
-    ),
-    flag_rows(
-        impact,
-        "variant",
-        "variant_key",
-        "has_cadd_score",
-        F.col("cadd_phred").isNotNull(),
         "conservation",
         "locus_score.cadd_phred",
-    ),
-    flag_rows(
-        impact,
-        "variant",
-        "variant_key",
-        "is_deleterious_by_cadd",
-        F.col("cadd_phred") > cutoffs["cadd_deleterious_above"],
-        "conservation",
-        "locus_score.cadd_phred",
+        [
+            ("has_cadd_score", F.col("cadd_phred").isNotNull(), "flag"),
+            ("is_deleterious_by_cadd", DELETERIOUS, "flag"),
+        ],
     ),
 ]
 
@@ -1640,50 +1610,6 @@ FEATURES = {
         "population",
     )
 }
-VALUE_KINDS = {"number": "number", "text": "text", "flag": "boolean"}
-
-
-def attribute_rows(df, entity_type, key, rule_name, source, specs):
-    """Rows of several attributes of one frame in one pass: `specs` lists
-    (attribute, Column, kind); kind `number`, `text` or `flag` (a flag gives a row
-    only when true, a number or text only when not null)."""
-    items = [
-        F.struct(
-            F.lit(attribute).alias("attribute"),
-            (value.cast("string") if kind == "text" else none_text).alias("value_text"),
-            (
-                value.cast("double") if kind == "number" else F.lit(None).cast("double")
-            ).alias("value_number"),
-            (F.when(value, F.lit(True)) if kind == "flag" else F.lit(None))
-            .cast("boolean")
-            .alias("value_boolean"),
-            F.lit(VALUE_KINDS[kind]).alias("value_type"),
-        )
-        for attribute, value, kind in specs
-    ]
-    rows = df.select(
-        F.col(key).cast("string").alias("entity_key"),
-        F.explode(F.array(*items)).alias("item"),
-    ).filter(F.col("entity_key").isNotNull())
-    return rows.filter(
-        F.col("item.value_text").isNotNull()
-        | F.col("item.value_number").isNotNull()
-        | F.col("item.value_boolean").isNotNull()
-    ).select(
-        F.lit(entity_type).alias("entity_type"),
-        "entity_key",
-        F.col("item.attribute").alias("attribute"),
-        F.col("item.value_text").alias("value_text"),
-        F.col("item.value_number").alias("value_number"),
-        F.col("item.value_boolean").alias("value_boolean"),
-        F.col("item.value_type").alias("value_type"),
-        F.lit("rule").alias("method"),
-        none_text.alias("matched_text"),
-        F.lit(source).alias("text_source"),
-        F.lit(rule_name).alias("rule_name"),
-        F.lit(VERSION).alias("rule_version"),
-        AS_OF.alias("as_of_date"),
-    )
 
 
 def band(entries, value, default):
@@ -1798,6 +1724,7 @@ variant_base = (
     .withColumn("is_high_impact", high_impact)
     .withColumn("is_very_high_impact", very_high_impact)
 )
+variant_base = store_temporary(variant_base, "variant_base_rows")
 
 # -- Read Silver -- gene attributes (function flags, disease categories, expression,
 # cancer counts, PharmGKB and OMIM ids, protein domain flags)
@@ -1913,6 +1840,7 @@ for name in (
 gene_base = gene_base.withColumnRenamed("n", "cancer_mutation_count").withColumnRenamed(
     "samples", "cancer_samples"
 )
+gene_base = store_temporary(gene_base, "gene_base_rows")
 GENE_SOURCE = "gene attributes+entity_relation+gene_expression_median+somatic_mutation"
 VARIANT_SOURCE = "variant+variant_hgvs+variant_classification+locus_score"
 
@@ -4809,9 +4737,10 @@ consensus = link_entities(
 age_number = number_for(GENE_AGES)
 age_classes = depth["consensus_classes"]
 consensus_age = consensus.groupBy("gene_key").agg(
-    F.first(age_text("modeAge"), ignorenulls=True).alias("mode_age"),
+    F.min(age_text("modeAge")).alias("mode_age"),
     F.max(age_number("entropy")).alias("entropy"),
     F.max(age_number("NumDBsContributing")).alias("databases"),
+    F.max(age_number("NumDBsFiltered")).alias("filtered_databases"),
     F.max(age_number("NodeError")).alias("node_error"),
     F.max(age_number("Bimodality")).alias("bimodality"),
     F.max(F.lower(age_text("HGT_flag")) == "true").alias("transfer_flag"),
@@ -4851,6 +4780,7 @@ age_rows = attribute_rows(
         ("gene_age_consensus", F.col("mode_age"), "text"),
         ("gene_age_entropy", F.col("entropy"), "number"),
         ("gene_age_contributing_databases", F.col("databases"), "number"),
+        ("gene_age_filtered_databases", F.col("filtered_databases"), "number"),
         ("gene_age_node_error", F.col("node_error"), "number"),
         ("gene_age_bimodality", F.col("bimodality"), "number"),
         ("gene_age_horizontal_transfer_flag", F.col("transfer_flag"), "flag"),
@@ -5162,3 +5092,5 @@ write_inspect_export(
 
 # DBTITLE 1,Check and export -- rejected values of the lenient number reads
 export_rejected_values(FINDINGS, COMPONENT, read_genomics_bronze)
+drop_temporary_tables()
+stop_log_batch()

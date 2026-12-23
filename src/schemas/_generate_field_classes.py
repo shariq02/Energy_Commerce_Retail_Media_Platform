@@ -6,8 +6,8 @@ Date: September 2026
 
 Purpose: one authoritative place that enumerates every column every Silver
 notebook emits, with its class -- source_provided / derived / synthetic --
-and its target_schema (the energy, commerce and genomics Silver and Silver
-reference schemas), resolved from source_ecosystem_map.yml plus the fixed
+and its target_schema (the Silver and Silver reference schemas of every
+ecosystem), resolved from source_ecosystem_map.yml plus the fixed
 reference-table set. The Silver notebooks validate against this; they never
 author it.
 
@@ -471,9 +471,9 @@ TABLE_COLUMN_RENAME_OVERRIDES = {
 }
 
 # Semantic Silver structures: tables and columns are declared once in
-# databricks/silver/_energy_commerce_common.py (SEMANTIC_STRUCTURES). A column is
+# databricks/_common.py (SEMANTIC_STRUCTURES). A column is
 # derived when the build computes it; otherwise it carries source values.
-SEMANTIC_COMMON = SILVER_ROOT / "_energy_commerce_common.py"
+COMMON_LIBRARY = ROOT / "databricks" / "_common.py"
 SEMANTIC_DERIVED = {
     "observation_key",
     "location_key",
@@ -576,27 +576,186 @@ SEMANTIC_DERIVED = {
     "view_to_cart_rate",
     "cart_to_purchase_rate",
     "price_relative_to_category_median",
+    "accept_to_completion_minutes",
+    "area_type",
+    "arrival_cancellation_timestamp_utc",
+    "arrival_changed_path_first_station",
+    "arrival_changed_path_last_station",
+    "arrival_changed_path_station_count",
+    "arrival_changed_timestamp_utc",
+    "arrival_coupled_train_count",
+    "arrival_planned_path_first_station",
+    "arrival_planned_path_last_station",
+    "arrival_planned_path_station_count",
+    "arrival_planned_timestamp_utc",
+    "author_count",
+    "collected_timestamp_utc",
+    "continent_name",
+    "coordinate_reference_system",
+    "currency_code",
+    "customer_key",
+    "customer_ordinal",
+    "departure_cancellation_timestamp_utc",
+    "departure_changed_path_first_station",
+    "departure_changed_path_last_station",
+    "departure_changed_path_station_count",
+    "departure_changed_timestamp_utc",
+    "departure_coupled_train_count",
+    "departure_planned_path_first_station",
+    "departure_planned_path_last_station",
+    "departure_planned_path_station_count",
+    "departure_planned_timestamp_utc",
+    "detail_key",
+    "detail_type",
+    "expected_observation_count",
+    "incident_ordinal",
+    "indicator",
+    "ip_address_hash",
+    "link_ordinal",
+    "link_type",
+    "message_type",
+    "metric",
+    "nuts_region_code",
+    "official_municipality_key_level",
+    "operating_point_count",
+    "operation",
+    "operator_person_type",
+    "place_key",
+    "place_type",
+    "point_count",
+    "position_key",
+    "position_timestamp_utc",
+    "purchase_to_delivery_days",
+    "reference_count",
+    "region_level",
+    "series",
+    "snapshot_timestamp_utc",
+    "source_point_count",
+    "start_latitude",
+    "start_longitude",
+    "task_key",
+    "task_type",
+    "topic_count",
+    "track_type",
+    "treatment_group",
+    "utc_date",
+    "abstract_length",
+    "accept_hour",
+    "acceptance_to_completion_distance_km",
+    "acceptance_to_completion_distance_projected",
+    "acceptance_to_task_distance_km",
+    "acceptance_to_task_distance_projected",
+    "approval_to_handover_days",
+    "arrival_announced_delay_minutes",
+    "arrival_delay_minutes",
+    "arrival_minutes_before_planned_time",
+    "arrival_path_station_count_change",
+    "arrival_platform_is_changed",
+    "changed_stop_minutes",
+    "citations_from_collection_count",
+    "citations_per_year",
+    "completion_to_task_distance_km",
+    "completion_to_task_distance_projected",
+    "conductor_minutes_on_duty",
+    "days_after_estimated_delivery",
+    "delay_change_minutes",
+    "departure_announced_delay_minutes",
+    "departure_delay_minutes",
+    "departure_minutes_before_planned_time",
+    "departure_path_station_count_change",
+    "departure_platform_is_changed",
+    "derailed_car_count",
+    "difference_confidence_lower",
+    "difference_confidence_upper",
+    "difference_standard_error",
+    "distance_since_previous_position",
+    "engineer_minutes_on_duty",
+    "freight_share",
+    "handover_to_delivery_days",
+    "has_gap_before",
+    "incident_hour",
+    "information_desk_hours_per_week",
+    "is_completed_after_window",
+    "is_delivered_late",
+    "item_count",
+    "item_freight_share",
+    "item_freight_total",
+    "item_price_total",
+    "length_m",
+    "local_staff_hours_per_week",
+    "mean_difference",
+    "mean_review_score",
+    "minutes_after_window_end",
+    "mobility_staff_first_hours_per_week",
+    "mobility_staff_second_hours_per_week",
+    "order_value",
+    "origination_service",
+    "payment_value_total",
+    "planned_hour",
+    "planned_stop_minutes",
+    "planned_weekday",
+    "product_volume_cubic_cm",
+    "purchase_to_approval_hours",
+    "relative_mean_difference",
+    "revenue_per_carload_usd",
+    "revenue_per_ton_usd",
+    "search_theme_count",
+    "seconds_since_previous_position",
+    "seller_to_customer_distance_km",
+    "severity_class",
+    "speed_since_previous_position",
+    "standardized_effect_size",
+    "termination_service",
+    "train_speed_is_above_track_limit",
+    "window_length_minutes",
 }
 
 
-def _semantic_namespace() -> dict:
-    """The notebook's module-level names; it holds only constants and function
-    definitions at module level (a fixed repo-local file, so exec is safe)."""
+def _stub_missing_modules() -> None:
+    """Spark and plotting are imports only at module level of the common library;
+    a stub stands in when the package is not installed (no Spark runs here)."""
+    import importlib
+    import sys
+    import types
+
+    for name in (
+        "pyspark",
+        "pyspark.sql",
+        "pyspark.sql.functions",
+        "pyspark.sql.window",
+        "matplotlib",
+        "matplotlib.pyplot",
+    ):
+        try:
+            importlib.import_module(name)
+        except ImportError:
+            module = types.ModuleType(name)
+            module.Column = module.DataFrame = module.Window = object
+            sys.modules[name] = module
+            parent, _, child = name.rpartition(".")
+            if parent:
+                setattr(sys.modules[parent], child, module)
+
+
+def _common_namespace() -> dict:
+    """The module-level names of the common library; it holds only constants and
+    function definitions at module level (a fixed repo-local file, so exec is
+    safe)."""
+    _stub_missing_modules()
     ns: dict = {}
-    text = SEMANTIC_COMMON.read_text(encoding="utf-8")
-    exec(compile(text, str(SEMANTIC_COMMON), "exec"), ns)  # noqa: S102
+    text = COMMON_LIBRARY.read_text(encoding="utf-8")
+    exec(compile(text, str(COMMON_LIBRARY), "exec"), ns)  # noqa: S102
     return ns
 
 
-GENOMICS_COMMON = SILVER_ROOT / "_genomics_common.py"
+def _semantic_namespace() -> dict:
+    """The energy and commerce Silver names of the common library."""
+    return _common_namespace()
 
 
 def _genomics_namespace() -> dict:
-    """The genomics library's module-level names (runs without Spark)."""
-    ns: dict = {}
-    text = GENOMICS_COMMON.read_text(encoding="utf-8")
-    exec(compile(text, str(GENOMICS_COMMON), "exec"), ns)  # noqa: S102
-    return ns
+    """The genomics Silver names of the common library (runs without Spark)."""
+    return _common_namespace()
 
 
 def _semantic_structures() -> tuple[dict, str]:
@@ -973,7 +1132,7 @@ def build_rows() -> list[dict]:
                     "semantic",
                 )
 
-    # --- genomics Silver structures (declared in _genomics_common.py) ---
+    # --- genomics Silver structures (declared in _common.py) ---
     gns = _genomics_namespace()
     genomics_tables = gns["GENOMICS_REFERENCE_TABLES"] | gns["GENOMICS_MAIN_TABLES"]
     for table in sorted(genomics_tables):

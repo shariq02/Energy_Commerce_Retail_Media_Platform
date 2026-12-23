@@ -20,8 +20,8 @@
 
 # COMMAND ----------
 
-# DBTITLE 1,Gold library
-# MAGIC %run ../_gold_common
+# DBTITLE 1,Common library
+# MAGIC %run ../../_common
 
 # COMMAND ----------
 

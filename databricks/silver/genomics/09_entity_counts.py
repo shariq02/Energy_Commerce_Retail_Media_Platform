@@ -18,8 +18,8 @@
 
 # COMMAND ----------
 
-# DBTITLE 1,Genomics library
-# MAGIC %run ../_genomics_common
+# DBTITLE 1,Common library
+# MAGIC %run ../../_common
 
 # COMMAND ----------
 
@@ -31,11 +31,12 @@ from pyspark.sql import functions as F
 SOURCE = "genomics"
 COMPONENT = "silver/genomics/09_entity_counts"
 RID = run_id()
+start_log_batch()  # the log rows are appended once, in the last cell or on a failure
 FINDINGS = "genomics"
 RULES = load_genomics_rules()
 COUNTS = RULES["entity_counts"]
 VERSION = genomics_rule_version(RULES)
-AS_OF = F.to_date(F.lit(RID.split("-")[1][:8]), "yyyyMMdd")
+AS_OF = F.to_date(F.lit(as_of_text(RULES, RID)), "yyyyMMdd")
 WRITTEN_RULES = set()
 
 
@@ -241,7 +242,8 @@ disease_trials = (
 ancestor_trials = relation("clinical_trial", "mesh_condition_ancestor").select(
     "subject_id", F.col("object_key").alias("disease_key")
 )
-ontology = read_silver("ontology_relation")
+# direct parents only: an ancestor row or a row without a direction is no parent
+ontology = read_silver("ontology_relation").filter(F.col("direction") == "parent_child")
 child_side = ontology.join(disease_keys, F.col("child_key") == F.col("disease_key"))
 parent_side = ontology.join(disease_keys, F.col("parent_key") == F.col("disease_key"))
 disease_counts = [
@@ -640,3 +642,4 @@ write_inspect_export(
         "rules_written": lambda t: t.select("rule_name").distinct().count(),
     },
 )
+stop_log_batch()

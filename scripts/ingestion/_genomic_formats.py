@@ -70,7 +70,9 @@ def _read_csv(
 
 
 def _header(line: str, sep: str) -> list[str]:
-    names = [name.strip() for name in line.rstrip("\r\n").lstrip("﻿#").split(sep)]
+    names = [
+        name.strip().strip('"') for name in line.rstrip("\r\n").lstrip("﻿#").split(sep)
+    ]
     while names and not names[-1]:
         names.pop()
     return names

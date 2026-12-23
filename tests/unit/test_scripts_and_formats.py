@@ -22,19 +22,29 @@ from __future__ import annotations
 import gzip
 import importlib.util
 import json
+import os
 import re
 import shutil
 import sys
+import time
+import types
 import zipfile
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+import requests
 import yaml
 
-from scripts.ingestion._chunk_writer import ChunkedCSVWriter, ChunkedJSONLWriter
+from scripts.ingestion._chunk_writer import (
+    ChunkedCSVWriter,
+    ChunkedJSONLWriter,
+    compact_parquet,
+    needs_compaction,
+)
 from scripts.ingestion._genomic_formats import (
     GTF_ATTRIBUTE_PATTERN,
     GTF_COLUMNS,
@@ -47,13 +57,15 @@ from scripts.ingestion._genomic_formats import (
     stringify_nested,
 )
 from scripts.ingestion._memory_guard import MemoryLimitExceeded, PeakRSSMonitor
-from tests._notebook_loader import REPO_ROOT, genomics_bronze_sources
+from tests._notebook_loader import REPO_ROOT, genomics_bronze_sources, load_common
 
 pytestmark = [pytest.mark.unit]
 
 ROOT = REPO_ROOT
 INGESTION_DIR = ROOT / "scripts" / "ingestion"
 SOURCES_FILE = ROOT / "scripts" / "download" / "sources.yml"
+# The one host that serves a file over plain http (its TLS certificate is self-signed).
+PLAIN_HTTP_HOSTS = ("http://www.minethatdata.com/",)
 
 
 @pytest.fixture(scope="module")
@@ -449,7 +461,7 @@ def test_redispatch_archive_gets_the_regime_column_first(formats, tmp_path):
     assert read == 1
 
 
-def _vg250_zip(tmp_path, rows):
+def _vg250_zip(tmp_path, rows, regions=(("01001000", "DEF01"), ("02000000", "DE600"))):
     openpyxl = pytest.importorskip("openpyxl")
     workbook = openpyxl.Workbook()
     sheet = workbook.active
@@ -458,6 +470,10 @@ def _vg250_zip(tmp_path, rows):
     sheet.append(["LKZ", "AGS", "GEN", "LON_DEZ", "LAT_DEZ"])
     for row in rows:
         sheet.append(row)
+    region_sheet = workbook.create_sheet("VGTB_VZ_GEM")
+    region_sheet.append(["AGS_G", "NUTS3_CODE"])
+    for row in regions:
+        region_sheet.append(row)
     workbook_path = tmp_path / "v.xlsx"
     workbook.save(workbook_path)
     return _write_zip(
@@ -474,10 +490,18 @@ def test_vg250_points_keep_the_key_padded_and_the_coordinates(formats, tmp_path)
     path = _vg250_zip(tmp_path, rows)
     batches, read = _first(formats.parse_vg250_points, path, "12-31")[0]
     frame = batches["municipality_point"]
-    assert list(frame.columns) == ["AGS", "LON_DEZ", "LAT_DEZ"]
+    assert list(frame.columns) == ["AGS", "LON_DEZ", "LAT_DEZ", "NUTS3_CODE"]
+    assert frame["NUTS3_CODE"].tolist() == ["DEF01", "DE600"]
     assert frame["AGS"].tolist() == ["01001000", "02000000"]
     assert frame["LON_DEZ"].tolist() == ["9.43", "10"]
     assert read == 2
+
+
+def test_vg250_municipality_without_a_nuts_code_stops_the_stage(formats, tmp_path):
+    rows = [["DE", "01001000", "A", 9.43, 54.78]]
+    path = _vg250_zip(tmp_path, rows, regions=[("02000000", "DE600")])
+    with pytest.raises(RuntimeError, match="NUTS 3"):
+        _first(formats.parse_vg250_points, path, "12-31")
 
 
 def test_vg250_point_with_a_coordinate_that_is_no_number_stops_the_stage(
@@ -688,6 +712,12 @@ def test_a_quoted_field_keeps_its_separator_and_loses_its_quotes(tmp_path):
     assert quoted.loc[0, "brief_title"] == 'Trial A | B "x"'
     assert quoted.loc[0, "overall_status"] == "COMPLETED"
     assert plain.loc[0, "brief_title"].startswith('"')  # the default stays as it was
+
+
+def test_quoted_header_names_lose_their_quotes(tmp_path):
+    path = _plain(tmp_path / "orders.csv", '"order_id","price"\n"a","1"\n')
+    frame = pd.concat(read_table(path, sep=","))
+    assert list(frame.columns) == ["order_id", "price"]
 
 
 def test_skip_lines_finds_the_gct_header(tmp_path):
@@ -1011,6 +1041,11 @@ def test_every_stage_expands_to_files(genomics, config, monkeypatch):
         "ga4_tables",
         lambda dataset, variables: [("20210131", "bigquery:p.d.t", "t.jsonl")],
     )
+    monkeypatch.setitem(
+        genomics.LISTINGS,
+        "hf_files",
+        lambda dataset, variables, **options: [("t", "https://x/a.csv", "a.csv")],
+    )
     for entry in config["stages"]:
         files = genomics.stage_files(entry, config["vars"])
         label = f"{entry['source']}/{entry['datasets']}"
@@ -1019,7 +1054,8 @@ def test_every_stage_expands_to_files(genomics, config, monkeypatch):
         assert len(names) == len(set(names)), label
         for _, url, name in files:
             assert not re.search(r"[{}]", url + name), label
-            assert url.startswith(("https://", "manual:", "bigquery:")), label
+            allowed = (*PLAIN_HTTP_HOSTS, "https://", "manual:", "bigquery:")
+            assert url.startswith(allowed), label
 
 
 @pytest.mark.parametrize(
@@ -1471,20 +1507,20 @@ def _run_menu(genomics, monkeypatch, answers, recorded=()):
 def test_menu_stages_the_chosen_sources_in_file_order_and_comes_back(
     genomics, monkeypatch
 ):
-    staged, prompts = _run_menu(genomics, monkeypatch, ["1", "2,1", "2", "all", "4"])
+    staged, prompts = _run_menu(genomics, monkeypatch, ["1", "2,1", "2", "all", "6"])
     assert staged == ["a", "b", "c"]
     assert len(prompts) == 5
 
 
 def test_menu_rejects_a_number_outside_the_list(genomics, monkeypatch):
-    staged, _ = _run_menu(genomics, monkeypatch, ["9", "1", "3", "", "4"])
+    staged, _ = _run_menu(genomics, monkeypatch, ["9", "1", "3", "", "6"])
     assert staged == []
 
 
 def test_menu_asks_before_a_staged_source_runs_again(genomics, monkeypatch):
     done = [("a", "x")]
     staged, prompts = _run_menu(
-        genomics, monkeypatch, ["1", "1", "n", "1", "1", "y", "4"], recorded=done
+        genomics, monkeypatch, ["1", "1", "n", "1", "1", "y", "6"], recorded=done
     )
     assert staged == ["a"]
     assert prompts.count("a is staged. Stage it again? [y/N] ") == 2
@@ -1554,6 +1590,7 @@ def test_stage_writes_json_lines_through_a_fetch_and_deletes_the_raw_file(
     monkeypatch.setattr(common, "DATA_RAW_DIR", tmp_path / "raw")
     monkeypatch.setattr(common, "DATA_STAGING_DIR", tmp_path / "staging")
     monkeypatch.setattr(common, "RELEASE_RECORD", tmp_path / "record.csv")
+    monkeypatch.setattr(common, "MIN_FREE_BYTES", 0)
 
     def fetch(url, dest, timeout):
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -1577,6 +1614,903 @@ def test_stage_writes_json_lines_through_a_fetch_and_deletes_the_raw_file(
     assert "src,events,20210101" in (tmp_path / "record.csv").read_text(
         encoding="utf-8"
     )
+
+
+def _stage_dirs(monkeypatch, tmp_path):
+    common = sys.modules["_download_common"]
+    monkeypatch.setattr(common, "DATA_RAW_DIR", tmp_path / "raw")
+    monkeypatch.setattr(common, "DATA_STAGING_DIR", tmp_path / "staging")
+    monkeypatch.setattr(common, "RELEASE_RECORD", tmp_path / "record.csv")
+    monkeypatch.setattr(common, "MIN_FREE_BYTES", 0)
+
+
+def _write_parquet_fetch(url, dest, timeout):
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    pq.write_table(pa.table({"a": [1, 2, 3]}), dest)
+    return {"bytes": 1, "last_modified": ""}
+
+
+def test_stage_copies_parquet_files_into_numbered_part_files(
+    genomics, monkeypatch, tmp_path
+):
+    _stage_dirs(monkeypatch, tmp_path)
+    files = [
+        ("2024-07", "https://x/a", "a.parquet"),
+        ("2024-07", "https://x/b", "b.parquet"),
+        ("2024-08", "https://x/c", "c.parquet"),
+    ]
+    assert genomics.stage(
+        "src",
+        ["month"],
+        files,
+        genomics.parquet("month"),
+        fetch=_write_parquet_fetch,
+        copy=True,
+    )
+    staged = sorted(p.name for p in (tmp_path / "staging" / "src").glob("*.parquet"))
+    assert staged == [  # the two small files of one tag are one part
+        "src_month_part_2024-07__0001.parquet",
+        "src_month_part_2024-08__0001.parquet",
+    ]
+    july = tmp_path / "staging" / "src" / "src_month_part_2024-07__0001.parquet"
+    assert pq.read_table(july).column("a").to_pylist() == [1, 2, 3, 1, 2, 3]
+    assert not (tmp_path / "staging" / "_incomplete" / "src" / "month").exists()
+    assert not list((tmp_path / "raw" / "src").glob("*.parquet"))
+    record = (tmp_path / "record.csv").read_text(encoding="utf-8")
+    assert record.count("src,month,") == 3
+    assert ",3,3," in record
+
+
+def test_stage_copies_a_parquet_file_without_a_tag_as_a_whole_table(
+    genomics, monkeypatch, tmp_path
+):
+    _stage_dirs(monkeypatch, tmp_path)
+    assert genomics.stage(
+        "src",
+        ["whole"],
+        [("", "https://x/a", "a.parquet")],
+        genomics.parquet("whole"),
+        fetch=_write_parquet_fetch,
+        copy=True,
+    )
+    assert (tmp_path / "staging" / "src" / "src_whole.parquet").exists()
+
+
+@pytest.mark.parametrize("recorded_before", [False, True])
+def test_a_stopped_copy_stage_fetches_only_the_missing_files(
+    genomics, monkeypatch, tmp_path, recorded_before
+):
+    _stage_dirs(monkeypatch, tmp_path)
+    files = [
+        ("2024-07", "https://x/a", "a.parquet"),
+        ("2024-07", "https://x/b", "b.parquet"),
+    ]
+    fetched: list[str] = []
+    stop_at = {"url": None}
+
+    def fetch(url, dest, timeout):
+        if url == stop_at["url"]:
+            raise OSError("stopped")
+        fetched.append(url)
+        return _write_parquet_fetch(url, dest, timeout)
+
+    def run():
+        return genomics.stage(
+            "src",
+            ["month"],
+            files,
+            genomics.parquet("month"),
+            fetch=fetch,
+            copy=True,
+            force=True,
+        )
+
+    if recorded_before:
+        assert run()
+    stop_at["url"] = "https://x/b"
+    with pytest.raises(OSError, match="stopped"):
+        run()
+    stop_at["url"] = None
+    fetched.clear()
+    assert run()
+    assert fetched == ["https://x/b"]
+    (staged,) = (tmp_path / "staging" / "src").glob("*.parquet")
+    assert pq.read_table(staged).num_rows == 6
+
+
+def _text_fetch(url, dest, timeout):
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(url, encoding="utf-8")
+    return {"bytes": 1, "last_modified": ""}
+
+
+def _url_rows(path, tag):
+    yield {"events": pd.DataFrame({"tag": [tag]})}, 1
+
+
+def test_a_stopped_stage_continues_after_its_last_file_and_publishes_at_the_end(
+    genomics, monkeypatch, tmp_path
+):
+    _stage_dirs(monkeypatch, tmp_path)
+    files = [("a", "https://x/a", "a.csv"), ("b", "https://x/b", "b.csv")]
+    fetched: list[str] = []
+    stop_at = {"url": "https://x/b"}
+
+    def fetch(url, dest, timeout):
+        if url == stop_at["url"]:
+            raise OSError("stopped")
+        fetched.append(url)
+        return _text_fetch(url, dest, timeout)
+
+    def run():
+        return genomics.stage("src", ["events"], files, _url_rows, fetch=fetch)
+
+    chunk = tmp_path / "staging" / "src" / "src_events_chunk_00001.csv"
+    with pytest.raises(OSError, match="stopped"):
+        run()
+    assert not chunk.exists()  # an unfinished stage is not in the source folder
+    stop_at["url"] = None
+    fetched.clear()
+    assert run()
+    assert fetched == ["https://x/b"]
+    assert chunk.read_text(encoding="utf-8").split() == ["tag", "a", "b"]
+
+
+def test_new_only_adds_the_new_files_while_the_old_ones_are_staged(
+    genomics, monkeypatch, tmp_path
+):
+    _stage_dirs(monkeypatch, tmp_path)
+    fetched: list[str] = []
+
+    def fetch(url, dest, timeout):
+        fetched.append(url)
+        return _text_fetch(url, dest, timeout)
+
+    def run(tags):
+        files = [(tag, f"https://x/{tag}", f"{tag}.csv") for tag in tags]
+        assert genomics.stage(
+            "src",
+            ["events"],
+            files,
+            _url_rows,
+            fetch=fetch,
+            force=True,
+            new_only=True,
+        )
+        return sorted(p.name for p in (tmp_path / "staging" / "src").glob("*.csv"))
+
+    run(["a"])
+    fetched.clear()
+    assert run(["a", "b"]) == [
+        "src_events_chunk_00001.csv",
+        "src_events_chunk_00002.csv",
+    ]
+    assert fetched == ["https://x/b"]
+    (tmp_path / "staging" / "src" / "src_events_chunk_00001.csv").unlink()
+    fetched.clear()
+    run(["a", "b", "c"])  # an old file is gone: everything is staged again
+    assert fetched == ["https://x/a", "https://x/b", "https://x/c"]
+
+
+def test_plain_downloads_run_ahead_and_are_staged_in_list_order(
+    genomics, monkeypatch, tmp_path
+):
+    _stage_dirs(monkeypatch, tmp_path)
+    monkeypatch.setattr(sys.modules["_download_common"], "download", _text_fetch)
+    tags = [f"{number:02d}" for number in range(20)]
+    files = [(tag, f"https://x/{tag}", f"{tag}.csv") for tag in tags]
+    assert genomics.stage("src", ["events"], files, _url_rows)
+    chunk = tmp_path / "staging" / "src" / "src_events_chunk_00001.csv"
+    assert chunk.read_text(encoding="utf-8").split() == ["tag", *tags]
+
+
+def test_compact_parquet_splits_and_combines_without_changing_a_row(tmp_path):
+    whole = tmp_path / "whole.parquet"
+    values = np.random.default_rng(1).integers(0, 2**62, 200_000).tolist()
+    pq.write_table(pa.table({"a": values}), whole, compression="none")
+    parts = compact_parquet([whole], tmp_path / "parts", max_bytes=400_000)
+    assert len(parts) > 1
+    assert all(part.stat().st_size <= 400_000 for part in parts)
+    assert pa.concat_tables(map(pq.read_table, parts)).column("a").to_pylist() == values
+    assert not needs_compaction(parts, max_bytes=400_000)
+    (one,) = compact_parquet(parts, tmp_path / "one", max_bytes=10_000_000)
+    assert pq.read_table(one).column("a").to_pylist() == values
+
+
+def test_get_url_asks_again_after_a_server_error(genomics, monkeypatch):
+    monkeypatch.setattr(time, "sleep", lambda seconds: None)
+    answers = iter([_OpenAlexAnswer(503, {}), _OpenAlexAnswer(200, {})])
+    monkeypatch.setattr(genomics.requests, "get", lambda url, timeout: next(answers))
+    assert genomics.get_url("https://x", timeout=1).status_code == 200
+
+
+def test_a_repeated_finish_of_a_compaction_deletes_no_output(genomics, tmp_path):
+    common = sys.modules["_download_common"]
+    folder, scratch = tmp_path / "staged", tmp_path / "scratch"
+    folder.mkdir()
+    scratch.mkdir()
+    # The stop came after the move: the output has the name of an input.
+    (folder / "s_d__0001.parquet").write_text("output", encoding="utf-8")
+    (folder / "s_d__0002.parquet").write_text("input", encoding="utf-8")
+    plan = {
+        "inputs": ["s_d__0001.parquet", "s_d__0002.parquet"],
+        "outputs": {"0001.parquet": "s_d__0001.parquet"},
+    }
+    (scratch / "ready.json").write_text(json.dumps(plan), encoding="utf-8")
+    common._finish_compaction(folder, scratch)
+    assert [p.name for p in folder.iterdir()] == ["s_d__0001.parquet"]
+
+
+def test_the_count_file_lists_the_staged_files_and_their_rows(
+    genomics, monkeypatch, tmp_path
+):
+    _stage_dirs(monkeypatch, tmp_path)
+
+    def run(tags):
+        files = [(tag, f"https://x/{tag}", f"{tag}.csv") for tag in tags]
+        assert genomics.stage(
+            "src",
+            ["events"],
+            files,
+            _url_rows,
+            fetch=_text_fetch,
+            force=True,
+            new_only=True,
+        )
+        path = tmp_path / "staging" / "src" / "src_events.rows.json"
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    assert run(["a"]) == {"files": ["src_events_chunk_00001.csv"], "rows": 1}
+    assert run(["a", "b"])["rows"] == 2
+
+
+def test_an_old_unfinished_stage_starts_again(genomics, monkeypatch, tmp_path):
+    _stage_dirs(monkeypatch, tmp_path)
+    files = [("a", "https://x/a", "a.csv"), ("b", "https://x/b", "b.csv")]
+    fetched: list[str] = []
+    stop_at = {"url": "https://x/b"}
+
+    def fetch(url, dest, timeout):
+        if url == stop_at["url"]:
+            raise OSError("stopped")
+        fetched.append(url)
+        return _text_fetch(url, dest, timeout)
+
+    with pytest.raises(OSError, match="stopped"):
+        genomics.stage("src", ["events"], files, _url_rows, fetch=fetch)
+    journal = tmp_path / "staging" / "_incomplete" / "src" / "events" / "progress.json"
+    os.utime(journal, (0, 0))
+    stop_at["url"] = None
+    fetched.clear()
+    assert genomics.stage("src", ["events"], files, _url_rows, fetch=fetch)
+    assert fetched == ["https://x/a", "https://x/b"]
+
+
+def test_a_changed_file_is_not_continued(genomics, monkeypatch, tmp_path):
+    common = sys.modules["_download_common"]
+    dest = tmp_path / "file.bin"
+    dest.write_bytes(b"old!")
+
+    class Answer:
+        def __init__(self, status, body, stamp):
+            self.status_code = status
+            self.body = body
+            self.headers = {"Content-Length": str(len(body)), "Last-Modified": stamp}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *error):
+            return False
+
+        def raise_for_status(self):
+            pass
+
+        def iter_content(self, chunk_size):
+            yield self.body
+
+    later = "Fri, 01 Jan 2100 00:00:00 GMT"
+    answers = iter([Answer(206, b"tail", later), Answer(200, b"new file", later)])
+
+    class Session:
+        def get(self, url, **options):
+            return next(answers)
+
+    monkeypatch.setattr(common, "_session", Session)
+    monkeypatch.setattr(common, "MIN_FREE_BYTES", 0)
+    common.download("https://x/file", dest)
+    assert dest.read_bytes() == b"new file"
+
+
+def test_a_moving_window_names_its_files_by_the_staging_time(
+    genomics, monkeypatch, tmp_path
+):
+    _stage_dirs(monkeypatch, tmp_path)
+    files = [("a", "https://x/a", "a.csv")]
+    assert genomics.stage(
+        "src", ["events"], files, _url_rows, fetch=_text_fetch, moving_window=True
+    )
+    folder = tmp_path / "staging" / "src"
+    content = json.loads((folder / "src_events.rows.json").read_text("utf-8"))
+    assert content["moving_window"] is True
+    assert re.fullmatch(r"src_events_chunk_00001_\d{12}\.csv", content["files"][0])
+    assert (folder / content["files"][0]).exists()
+
+
+class _Item:
+    def __init__(self, path):
+        self.path = str(path)
+        self.name = path.name + ("/" if path.is_dir() else "")
+        self._dir = path.is_dir()
+
+    def isDir(self):
+        return self._dir
+
+
+class _FileSystem:
+    """The calls of `dbutils.fs` that the Bronze writer makes, on a local folder."""
+
+    def ls(self, path):
+        return [_Item(child) for child in sorted(Path(path).iterdir())]
+
+    def rm(self, path, recurse=False):
+        path = Path(path)
+        if path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink(missing_ok=True)
+
+    def mkdirs(self, path):
+        Path(path).mkdir(parents=True, exist_ok=True)
+
+    def mv(self, source, target, recurse=False):
+        Path(source).rename(target)
+
+
+class _Frame:
+    """A frame of (file name, rows) pairs; a write makes one folder per file."""
+
+    columns = ("load_file",)
+
+    def __init__(self, files):
+        self.files = files
+        self.write = self
+
+    def mode(self, *args):
+        return self
+
+    def option(self, *args):
+        return self
+
+    def partitionBy(self, *args):
+        return self
+
+    def parquet(self, folder):
+        for name, rows in self.files:
+            target = Path(folder) / f"load_file={name}"
+            target.mkdir(parents=True)
+            (target / "part.parquet").write_text("x\n" * rows, encoding="utf-8")
+
+
+def test_a_bronze_load_adds_and_replaces_by_file_name(tmp_path):
+    common = load_common()
+
+    def read(*folders):
+        rows = sum(
+            len(path.read_text("utf-8").splitlines())
+            for folder in folders
+            for path in Path(folder).rglob("*.parquet")
+        )
+        return types.SimpleNamespace(count=lambda: rows)
+
+    common["dbutils"] = types.SimpleNamespace(fs=_FileSystem())
+    common["read_bronze_folder"] = read
+    common["bronze_root"] = lambda: str(tmp_path)
+    common["_bronze_tables"] = {"t": "energy"}
+    old = tmp_path / "energy" / "t"
+    old.mkdir(parents=True)
+    (old / "exported.parquet").write_text("x\n", encoding="utf-8")
+
+    def load(files, rows, **options):
+        frame = _Frame(files)
+        return common["write_bronze_files"](frame, "energy", "t", rows, **options)
+
+    assert load([("a.csv", 2)], 2) == [(f"{tmp_path}/energy/t", 2)]
+    assert load([("b.csv", 3)], 3)[0][1] == 5  # added
+    assert load([("a.csv", 1)], 1)[0][1] == 4  # replaced
+    assert load([("c.csv", 1)], 1, stale=frozenset({"b.csv"}))[0][1] == 2
+    assert sorted(common["loaded_files"](str(old))) == ["a.csv", "c.csv"]
+    with pytest.raises(RuntimeError, match="unchanged"):
+        load([("d.csv", 1)], 2)
+    assert sorted(common["loaded_files"](str(old))) == ["a.csv", "c.csv"]
+
+
+def test_a_refused_replace_is_tried_again(genomics, monkeypatch, tmp_path):
+    common = sys.modules["_download_common"]
+    source, target = tmp_path / "new", tmp_path / "old"
+    source.write_text("x", encoding="utf-8")
+    replace, refused = Path.replace, [1, 2]
+
+    def locked(path, other):
+        if refused:
+            refused.pop()
+            raise PermissionError("Access is denied")
+        return replace(path, other)
+
+    monkeypatch.setattr(Path, "replace", locked)
+    monkeypatch.setattr(common.time, "sleep", lambda seconds: None)
+    common.replace_file(source, target)
+    assert target.read_text(encoding="utf-8") == "x"
+    assert not refused
+
+
+def test_a_complete_stage_leaves_no_work_folder(genomics, monkeypatch, tmp_path):
+    _stage_dirs(monkeypatch, tmp_path)
+    files = [("a", "https://x/a", "a.csv")]
+    assert genomics.stage("src", ["events"], files, _url_rows, fetch=_text_fetch)
+    assert not (tmp_path / "staging" / "_incomplete").exists()
+
+
+def test_stage_without_a_row_is_not_recorded(genomics, monkeypatch, tmp_path):
+    _stage_dirs(monkeypatch, tmp_path)
+
+    def fetch(url, dest, timeout):
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text("x", encoding="utf-8")
+        return {"bytes": 1, "last_modified": ""}
+
+    def parse(path, tag):
+        yield {"events": pd.DataFrame({"a": []})}, 0
+
+    assert not genomics.stage(
+        "src", ["events"], [("t", "https://x/a", "a.csv")], parse, fetch=fetch
+    )
+    assert not (tmp_path / "record.csv").exists()
+
+
+def test_stage_keeps_the_old_chunks_when_the_first_file_is_not_got(
+    genomics, monkeypatch, tmp_path
+):
+    _stage_dirs(monkeypatch, tmp_path)
+    old = tmp_path / "staging" / "src" / "src_events_chunk_00001.csv"
+    old.parent.mkdir(parents=True)
+    old.write_text("a\n1\n", encoding="utf-8")
+    assert not genomics.stage(
+        "src",
+        ["events"],
+        [("t", "https://x/a", "a.csv")],
+        lambda path, tag: iter(()),
+        fetch=lambda url, dest, timeout: None,
+    )
+    assert old.exists()
+
+
+def test_stage_stops_when_the_disk_is_nearly_full(genomics, monkeypatch, tmp_path):
+    _stage_dirs(monkeypatch, tmp_path)
+    monkeypatch.setattr(sys.modules["_download_common"], "MIN_FREE_BYTES", 1 << 62)
+    calls = []
+    assert not genomics.stage(
+        "src",
+        ["events"],
+        [("t", "https://x/a", "a.csv")],
+        lambda path, tag: iter(()),
+        fetch=lambda url, dest, timeout: calls.append(url),
+    )
+    assert not calls
+
+
+def test_hf_files_lists_every_page_and_names_the_part(genomics, config, monkeypatch):
+    pages = {
+        "first": (
+            [
+                {"type": "file", "path": "f/data-2024-07.parquet"},
+                {"type": "directory", "path": "f/sub"},
+            ],
+            {"next": {"url": "second"}},
+        ),
+        "second": (
+            [
+                {"type": "file", "path": "f/data-2024-08.parquet"},
+                {"type": "file", "path": "f/README.md"},
+            ],
+            {},
+        ),
+    }
+
+    class Page:
+        def __init__(self, key):
+            self.rows, self.links = pages[key]
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return self.rows
+
+    monkeypatch.setattr(
+        genomics.requests,
+        "get",
+        lambda url, timeout: Page("second" if url == "second" else "first"),
+    )
+    arguments = {
+        "repo": "a/b",
+        "folder": "f",
+        "match": "data-*.parquet",
+        "tag_pattern": r"data-(?P<month>\d{4}-\d{2})\.parquet",
+        "tag_format": "{month}",
+    }
+    files = genomics.hf_files("monthly", config["vars"], **arguments)
+    assert [(tag, name) for tag, _, name in files] == [
+        ("2024-07", "monthly__data-2024-07.parquet"),
+        ("2024-08", "monthly__data-2024-08.parquet"),
+    ]
+    assert files[0][1] == (
+        "https://huggingface.co/datasets/a/b/resolve/main/f/data-2024-07.parquet"
+    )
+    arguments["tag_pattern"] = r"never-(?P<month>\d+)\.parquet"
+    with pytest.raises(RuntimeError, match="does not fit"):
+        genomics.hf_files("monthly", config["vars"], **arguments)
+
+
+def test_the_tag_patterns_of_the_listed_stages_fit_real_file_names(config):
+    def tag_of(source, name):
+        entry = next(e for e in config["stages"] if e["source"] == source)
+        files = entry["files"]
+        fitted = re.fullmatch(files["tag_pattern"], name)
+        return files["tag_format"].format(**fitted.groupdict())
+
+    assert tag_of("deutsche_bahn", "data-2024-07.parquet") == "2024-07"
+    assert tag_of("supply_chain", "sampoq-supply-chain-2026-07-31.csv") == "2026-07-31"
+    ais = (
+        "test_channel_processed_kiel_AIS-data-for-ship-emission-measurement-on-the-"
+        "mesurementsite-Kiel-2025-01_01.parquet"
+    )
+    assert tag_of("ais_inland_vessels", ais) == "2025-01_kiel_channel_test"
+
+
+def test_every_logistics_and_literature_stage_has_its_ecosystem(config):
+    expected = {
+        "openalex": "literature",
+        "lade": "logistics",
+        "olist": "logistics",
+        "deutsche_bahn": "logistics",
+        "db_stations": "logistics",
+        "ais_inland_vessels": "logistics",
+        "freight_rail": "logistics",
+        "supply_chain": "logistics",
+        "inland_freight_hubs": "logistics",
+    }
+    found = {
+        e["source"]: e["ecosystem"] for e in config["stages"] if e["source"] in expected
+    }
+    assert found == expected
+    for entry in config["stages"]:
+        if entry.get("copy"):
+            assert len(entry["datasets"]) == 1
+
+
+def test_parse_openalex_decodes_the_abstract_and_keeps_the_ids_as_json(
+    genomics, tmp_path
+):
+    work = {
+        "id": "https://openalex.org/W1",
+        "doi": "https://doi.org/x",
+        "title": "A title",
+        "publication_year": 2020,
+        "abstract_inverted_index": {"world": [1], "Hello": [0]},
+        "cited_by_count": 3,
+        "language": "en",
+        "topics": [{"id": "T1"}, {"id": "T2"}],
+        "authorships": [{"author": {"id": "A1", "display_name": "Ann"}}],
+        "primary_location": {"source": {"display_name": "A journal"}},
+        "referenced_works": ["W9"],
+    }
+    path = tmp_path / "works.jsonl"
+    path.write_text(json.dumps(work) + "\n" + json.dumps(work) + "\n", encoding="utf-8")
+    ((batches, read),) = list(genomics.parse_openalex(path, ""))
+    row = batches["works"].iloc[0]
+    assert read == 2
+    assert row["abstract"] == "Hello world"
+    assert json.loads(row["topic_ids"]) == ["T1", "T2"]
+    assert json.loads(row["author_names"]) == ["Ann"]
+    assert row["journal"] == "A journal"
+    assert json.loads(row["referenced_works"]) == ["W9"]
+
+
+class _OpenAlexAnswer:
+    def __init__(self, status, payload):
+        self.status_code = status
+        self._payload = payload
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise RuntimeError(f"HTTP {self.status_code}")
+
+    def json(self):
+        return self._payload
+
+
+def test_fetch_openalex_pages_by_cursor_and_sends_the_key_in_a_header(
+    genomics, monkeypatch, tmp_path
+):
+    dest = tmp_path / "works.jsonl"
+    monkeypatch.delenv("OPENALEX_API_KEY", raising=False)
+    with pytest.raises(RuntimeError, match="OPENALEX_API_KEY"):
+        genomics.fetch_openalex("https://x/works?filter=a", dest, 5)
+    monkeypatch.setenv("OPENALEX_API_KEY", "secret")
+    monkeypatch.setattr(time, "sleep", lambda seconds: None)
+    pages = iter(
+        [
+            _OpenAlexAnswer(429, {}),  # too many calls: the same cursor is asked again
+            _OpenAlexAnswer(
+                200,
+                {
+                    "meta": {"count": 3, "next_cursor": "c2"},
+                    "results": [{"id": "W1"}, {"id": "W2"}],
+                },
+            ),
+            _OpenAlexAnswer(
+                200,
+                {"meta": {"count": 3, "next_cursor": "c3"}, "results": [{"id": "W3"}]},
+            ),
+            _OpenAlexAnswer(
+                200, {"meta": {"count": 3, "next_cursor": None}, "results": []}
+            ),
+        ]
+    )
+    sent = []
+
+    def get(url, params, headers, timeout):
+        sent.append((url, dict(params), dict(headers)))
+        return next(pages)
+
+    monkeypatch.setattr(genomics.requests, "get", get)
+    facts = genomics.fetch_openalex("https://x/works?filter=a", dest, 5)
+    assert [json.loads(line)["id"] for line in dest.read_text().splitlines()] == [
+        "W1",
+        "W2",
+        "W3",
+    ]
+    assert facts["bytes"] == dest.stat().st_size
+    assert [p["cursor"] for _, p, _ in sent] == ["*", "*", "c2", "c3"]
+    assert all(p["per_page"] == 100 for _, p, _ in sent)
+    assert all(h == {"Authorization": "Bearer secret"} for _, _, h in sent)
+    assert all("secret" not in url for url, _, _ in sent)
+    assert not dest.with_name("works.jsonl.partial").exists()
+
+
+def test_fetch_openalex_keeps_a_short_answer_apart(genomics, monkeypatch, tmp_path):
+    dest = tmp_path / "works.jsonl"
+    monkeypatch.setenv("OPENALEX_API_KEY", "secret")
+    monkeypatch.setattr(time, "sleep", lambda seconds: None)
+    answer = _OpenAlexAnswer(
+        200, {"meta": {"count": 5, "next_cursor": None}, "results": [{"id": "W1"}]}
+    )
+    monkeypatch.setattr(genomics.requests, "get", lambda *a, **k: answer)
+    with pytest.raises(RuntimeError, match="1 of 5"):
+        genomics.fetch_openalex("https://x/works?filter=a", dest, 5)
+    assert not dest.exists()
+    assert (tmp_path / "works.jsonl.partial").exists()
+
+
+def test_the_openalex_stage_asks_for_the_owner_filter(genomics, config):
+    entry, topics = [e for e in config["stages"] if e["source"] == "openalex"]
+    ((_, url, name),) = genomics.stage_files(entry, config["vars"])
+    assert entry["fetch"] == "openalex"
+    assert name == "works.jsonl"
+    assert url.count(" OR ") == 16  # 15 themes (14 joins) and 2 inside one theme
+    assert '"last-mile delivery"' in url
+    assert "type:article,publication_year:>2009,has_abstract:true" in url
+    assert "api_key" not in url
+    ((_, url, name),) = genomics.stage_files(topics, config["vars"])
+    assert (topics["datasets"], topics["fetch"]) == (["topics"], "openalex")
+    assert name == "topics.jsonl"
+    assert url.endswith("/topics?select=id,display_name")
+
+
+def test_parse_openalex_topics_gives_the_id_and_the_name(genomics, tmp_path):
+    path = tmp_path / "topics.jsonl"
+    lines = [{"id": "T1", "display_name": "Solar energy"}, {"id": "T2"}]
+    path.write_text("\n".join(json.dumps(line) for line in lines), encoding="utf-8")
+    ((batches, read),) = list(genomics.parse_openalex_topics(path, ""))
+    assert read == 2
+    assert list(batches["topics"].columns) == ["id", "display_name"]
+    assert batches["topics"].iloc[0]["display_name"] == "Solar energy"
+
+
+def test_dataset_files_name_each_dataset_by_the_tag_of_its_file(genomics, tmp_path):
+    path = tmp_path / "olist_orders_dataset.csv"
+    path.write_text('a,b\n1,"x, y"\n', encoding="utf-8")
+    parse = genomics.dataset_files(read={"sep": ",", "quoted": True})
+    ((batches, read),) = list(parse(path, "orders"))
+    assert read == 1
+    assert list(batches) == ["orders"]
+    assert batches["orders"].iloc[0]["b"] == "x, y"
+
+
+def test_the_olist_stage_reads_the_nine_csv_files_of_data_raw(genomics, config):
+    (entry,) = [e for e in config["stages"] if e["source"] == "olist"]
+    files = genomics.stage_files(entry, config["vars"])
+    assert [tag for tag, _, _ in files] == entry["datasets"]
+    assert all(url.startswith("manual:") for _, url, _ in files)
+    assert all(name.endswith(".csv") for _, _, name in files)
+
+
+def test_parse_db_stations_gives_one_row_per_eva_number(genomics, tmp_path):
+    point = {"type": "Point", "coordinates": [6.1, 50.7]}
+    payload = {
+        "total": 1,
+        "result": [
+            {
+                "number": 1,
+                "name": "Aachen",
+                "mailingAddress": {"city": "Aachen"},
+                "evaNumbers": [
+                    {"number": 8000001, "isMain": True, "geographicCoordinates": point},
+                    {"number": 8000002, "isMain": False},
+                ],
+            }
+        ],
+    }
+    path = tmp_path / "stations.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    ((batches, read),) = list(genomics.parse_db_stations(path, ""))
+    frame = batches["stations"]
+    assert read == 1
+    assert len(frame) == 2
+    assert frame.loc[0, "mailingAddress_city"] == "Aachen"
+    assert frame.loc[0, "eva_number"] == 8000001
+    assert (frame.loc[0, "longitude"], frame.loc[0, "latitude"]) == (6.1, 50.7)
+    assert frame["longitude"].isna().tolist() == [False, True]
+
+
+def test_fetch_stada_keeps_a_short_answer_apart_and_needs_both_keys(
+    genomics, monkeypatch, tmp_path
+):
+    dest = tmp_path / "stations.json"
+    monkeypatch.delenv("DB_STADA_CLIENT_ID", raising=False)
+    monkeypatch.delenv("DB_STADA_API_KEY", raising=False)
+    with pytest.raises(RuntimeError, match="DB_STADA_CLIENT_ID"):
+        genomics.fetch_stada("https://x", dest, 5)
+    monkeypatch.setenv("DB_STADA_CLIENT_ID", "id")
+    monkeypatch.setenv("DB_STADA_API_KEY", "key")
+    sent = {}
+
+    def get(url, params, headers, timeout):
+        sent.update(headers)
+        return _StadaAnswer(200, {"total": 3, "result": [{"number": 1}]})
+
+    monkeypatch.setattr(genomics.requests, "get", get)
+    with pytest.raises(RuntimeError, match="1 of 3"):
+        genomics.fetch_stada("https://x", dest, 5)
+    assert sent["DB-Client-Id"] == "id"
+    assert sent["DB-Api-Key"] == "key"
+    assert not dest.exists()
+    assert (tmp_path / "stations.json.partial").exists()
+    with pytest.raises(RuntimeError, match="is used"):
+        genomics.fetch_stada("https://x", dest, 5)
+
+
+class _StadaAnswer:
+    def __init__(self, status, payload):
+        self.status_code = status
+        self.headers = {}
+        self.content = json.dumps(payload).encode()
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.HTTPError(str(self.status_code))
+
+
+def test_fetch_stada_continues_a_short_list_on_a_later_day(
+    genomics, monkeypatch, tmp_path
+):
+    dest = tmp_path / "stations.json"
+    monkeypatch.setenv("DB_STADA_CLIENT_ID", "id")
+    monkeypatch.setenv("DB_STADA_API_KEY", "key")
+    pages = iter(
+        [
+            _StadaAnswer(200, {"total": 2, "result": [{"number": 1}]}),
+            _StadaAnswer(200, {"total": 2, "result": [{"number": 2}]}),
+        ]
+    )
+    sent = []
+
+    def get(url, params, headers, timeout):
+        sent.append(dict(params))
+        return next(pages)
+
+    monkeypatch.setattr(genomics.requests, "get", get)
+    with pytest.raises(RuntimeError, match="1 of 2"):
+        genomics.fetch_stada("https://x", dest, 5)
+    (tmp_path / "stations.json.call").write_text("2000-01-01", encoding="utf-8")
+    genomics.fetch_stada("https://x", dest, 5)
+    assert sent == [{}, {"offset": 1}]
+    saved = json.loads(dest.read_text(encoding="utf-8"))
+    assert [station["number"] for station in saved["result"]] == [1, 2]
+    assert not (tmp_path / "stations.json.partial").exists()
+
+
+@pytest.mark.parametrize(
+    ("error", "call_is_used"),
+    [
+        (requests.ConnectTimeout("no route"), False),
+        (requests.ConnectionError("Caused by NameResolutionError"), False),
+        (requests.ConnectionError("Connection aborted"), True),
+        (requests.ReadTimeout("read timed out"), True),
+    ],
+)
+def test_fetch_stada_counts_a_call_only_when_it_may_have_arrived(
+    genomics, monkeypatch, tmp_path, error, call_is_used
+):
+    dest = tmp_path / "stations.json"
+    monkeypatch.setenv("DB_STADA_CLIENT_ID", "id")
+    monkeypatch.setenv("DB_STADA_API_KEY", "key")
+
+    def get(url, params, headers, timeout):
+        raise error
+
+    monkeypatch.setattr(genomics.requests, "get", get)
+    with pytest.raises(type(error)):
+        genomics.fetch_stada("https://x", dest, 5)
+    assert (tmp_path / "stations.json.call").exists() is call_is_used
+    assert not dest.exists()
+
+
+def test_fetch_stada_keeps_the_answer_of_an_http_error(genomics, monkeypatch, tmp_path):
+    dest = tmp_path / "stations.json"
+    monkeypatch.setenv("DB_STADA_CLIENT_ID", "id")
+    monkeypatch.setenv("DB_STADA_API_KEY", "key")
+    answer = _StadaAnswer(429, {"message": "too many"})
+    monkeypatch.setattr(genomics.requests, "get", lambda *a, **k: answer)
+    with pytest.raises(requests.HTTPError):
+        genomics.fetch_stada("https://x", dest, 5)
+    (saved,) = tmp_path.glob("stations.json.answer-*")
+    assert saved.read_bytes() == answer.content
+    assert not dest.exists()
+
+
+def test_era5_city_years_make_one_call_per_city_and_year(genomics, config):
+    files = genomics.era5_city_years("city_daily", config["vars"])
+    assert len(files) == 5 * 1 + 27 * 3
+    tag, url, _ = files[0]
+    assert tag == "lade|Shanghai|2022"
+    assert "latitude=31.23&longitude=121.47" in url
+    assert "start_date=2022-01-01&end_date=2022-12-31" in url
+    assert "daily=temperature_2m_mean" in url
+    assert len({name for _, _, name in files}) == len(files)
+
+
+def test_parse_era5_city_daily_names_the_city_and_keeps_the_units(genomics, tmp_path):
+    payload = {
+        "latitude": 31.25,
+        "longitude": 121.5,
+        "daily_units": {"precipitation_sum": "mm"},
+        "daily": {
+            "time": ["2022-01-01", "2022-01-02"],
+            "precipitation_sum": [0.0, 1.5],
+        },
+    }
+    path = tmp_path / "era5.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    ((batches, read),) = list(
+        genomics.parse_era5_city_daily(path, "lade|Shanghai|2022")
+    )
+    frame = batches["city_daily"]
+    assert read == 2
+    assert frame["city"].tolist() == ["Shanghai", "Shanghai"]
+    assert frame["city_group"].tolist() == ["lade", "lade"]
+    assert frame["date"].tolist() == ["2022-01-01", "2022-01-02"]
+    assert frame.loc[1, "precipitation_sum"] == "1.5"
+    assert json.loads(frame.loc[0, "daily_units"]) == {"precipitation_sum": "mm"}
+
+
+def test_german_nuts3_filter_keeps_only_five_character_german_regions(genomics):
+    frame = pd.DataFrame(
+        {"geo": ["DE", "DE212", "DEA2C", "FR101", "DE21", None]}, dtype="string"
+    )
+    keep = genomics.FILTERS["german_nuts3"](frame)
+    assert keep.tolist() == [False, True, True, False, False, False]
 
 
 def test_html_table_rows_repeat_a_spanned_cell(genomics, tmp_path):

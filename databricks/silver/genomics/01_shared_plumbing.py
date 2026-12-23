@@ -17,8 +17,8 @@
 
 # COMMAND ----------
 
-# DBTITLE 1,Genomics library
-# MAGIC %run ../_genomics_common
+# DBTITLE 1,Common library
+# MAGIC %run ../../_common
 
 # COMMAND ----------
 
@@ -29,6 +29,7 @@ from pyspark.sql import functions as F
 SOURCE = "genomics"
 COMPONENT = "silver/genomics/01_shared_plumbing"
 RID = run_id()
+start_log_batch()  # the log rows are appended once, in the last cell or on a failure
 FINDINGS = "genomics"
 RULES = load_genomics_rules()
 
@@ -916,9 +917,11 @@ def drug_crosswalk(rules):
 
 
 def crosswalk_all(rules):
-    return _union(
+    """The id rows of all entity types. The gene rows and the other small types are
+    stored first (the variant rows store themselves), so the plan of the final write
+    is short."""
+    others = _union(
         [
-            gene_crosswalk(rules),
             transcript_crosswalk(rules),
             protein_crosswalk(rules),
             disease_crosswalk(rules),
@@ -929,6 +932,12 @@ def crosswalk_all(rules):
             cell_line_crosswalk(rules),
             test_crosswalk(rules),
             drug_crosswalk(rules),
+        ]
+    )
+    return _union(
+        [
+            store_temporary(gene_crosswalk(rules), "crosswalk_gene_rows"),
+            store_temporary(others, "crosswalk_other_rows"),
             variant_crosswalk(rules),
         ]
     )
@@ -1980,6 +1989,8 @@ def opentargets_nested_claims(rules, xwalk):
     none_number = F.lit(None).cast("double")
 
     def claim_rows(df, field, source_field, text=None, number=None):
+        if isinstance(field, str):
+            EXPECTED_CLAIMS.add(("gene", field, OPENTARGETS))
         field_column = F.lit(field) if isinstance(field, str) else field
         source = F.lit(source_field) if isinstance(source_field, str) else source_field
         return df.select(
@@ -1996,6 +2007,11 @@ def opentargets_nested_claims(rules, xwalk):
             F.lit("source").alias("source_type"),
             F.lit(None).cast("string").alias("source_snapshot"),
         ).filter(F.col("value_text").isNotNull() | F.col("value_number").isNotNull())
+
+    def pubmed_number(column):
+        """The PubMed id as digits (the source writes `26713367.0` or no number)."""
+        value = strip_float_suffix(column)
+        return F.when(value.rlike(r"^\d+$"), value)
 
     def exploded(column, schema):
         return target.select(
@@ -2028,16 +2044,21 @@ def opentargets_nested_claims(rules, xwalk):
     constraint = exploded(
         "constraint",
         "array<struct<constraintType:string,score:double,exp:double,obs:double,oe:double,"
-        "oeLower:double,oeUpper:double,upperRank:int,upperBin:int,upperBin6:int>>",
+        "oeLower:double,oeUpper:double,upperRank:double,upperBin:double,upperBin6:double>>",
     )
     hallmarks = target.select(
         "entity_key",
         F.from_json(
             F.col("hallmarks"),
-            "struct<attributes:array<struct<pmid:string,description:string,attribute_name:string>>,"
+            "struct<attributes:array<struct<pmid:string,description:string,name:string>>,"
             "cancerHallmarks:array<struct<description:string,impact:string,label:string,pmid:string>>>",
         ).alias("h"),
     )
+    attributes = hallmarks.select("entity_key", F.explode("h.attributes").alias("a"))
+    cancer = hallmarks.select("entity_key", F.explode("h.cancerHallmarks").alias("c"))
+    # the source field names the hallmark that a detail belongs to
+    attribute_source = F.concat_ws(":", F.lit("hallmarks"), F.col("a.name"))
+    cancer_source = F.concat_ws(":", F.lit("hallmarks"), F.col("c.label"))
     parts = [
         claim_rows(
             go,
@@ -2069,16 +2090,39 @@ def opentargets_nested_claims(rules, xwalk):
             text=F.col("e.id"),
         ),
         claim_rows(
-            hallmarks.select("entity_key", F.explode("h.attributes").alias("a")),
-            "hallmark_attribute",
-            "hallmarks",
-            text=F.col("a.attribute_name"),
+            go,
+            "go_evidence_code",
+            F.concat_ws(":", F.lit("go"), F.col("e.id")),
+            text=F.col("e.evidence"),
+        ),
+        claim_rows(attributes, "hallmark_attribute", "hallmarks", text=F.col("a.name")),
+        claim_rows(
+            attributes,
+            "hallmark_attribute_description",
+            attribute_source,
+            text=F.col("a.description"),
         ),
         claim_rows(
-            hallmarks.select("entity_key", F.explode("h.cancerHallmarks").alias("c")),
-            "cancer_hallmark",
-            "hallmarks",
-            text=F.col("c.label"),
+            attributes,
+            "hallmark_attribute_pubmed_id",
+            attribute_source,
+            text=pubmed_number("a.pmid"),
+        ),
+        claim_rows(cancer, "cancer_hallmark", "hallmarks", text=F.col("c.label")),
+        claim_rows(
+            cancer, "cancer_hallmark_impact", cancer_source, text=F.col("c.impact")
+        ),
+        claim_rows(
+            cancer,
+            "cancer_hallmark_description",
+            cancer_source,
+            text=F.col("c.description"),
+        ),
+        claim_rows(
+            cancer,
+            "cancer_hallmark_pubmed_id",
+            cancer_source,
+            text=pubmed_number("c.pmid"),
         ),
     ]
     metrics = [
@@ -2093,6 +2137,8 @@ def opentargets_nested_claims(rules, xwalk):
         ("upper_bin_six", "upperBin6"),
     ]
     for name, member in metrics:
+        for kind in ("syn", "mis", "lof"):
+            EXPECTED_CLAIMS.add(("gene", f"constraint_{kind}_{name}", OPENTARGETS))
         parts.append(
             claim_rows(
                 constraint,
@@ -2112,6 +2158,9 @@ def opentargets_nested_claims(rules, xwalk):
 # COMMAND ----------
 
 # DBTITLE 1,Build -- entity_id_crosswalk
+# -- Transform -- ClinVar rows with their key, stored once for all steps below
+store_clinvar_frame(RULES)
+
 # -- Transform -- ids of every entity type
 crosswalk = finish_crosswalk(keep_best_match_method(crosswalk_all(RULES), RULES))
 
@@ -2171,13 +2220,6 @@ write_inspect_export(
         .count(),
     },
 )
-
-print(
-    "STRING alias sources (add the ones that hold UniProt ids to string_alias_id_types):"
-)
-read_genomics_bronze("string_protein_aliases").groupBy("source").count().orderBy(
-    F.desc("count")
-).show(60, truncate=False)
 
 # COMMAND ----------
 
@@ -2309,6 +2351,8 @@ write_inspect_export(
                 .collect()
             }
         ),
+        # a field without rows is a wrong source name or an empty source
+        "expected_claim_fields_without_rows": claim_fields_without_rows(written),
         "claim_runs_in_current_clinvar": written.filter(
             F.col("last_source_snapshot") == RULES["clinvar_current_snapshot"]
         ).count(),
@@ -2390,3 +2434,5 @@ write_inspect_export(
 
 # DBTITLE 1,Check and export -- rejected values of the lenient number reads
 export_rejected_values(FINDINGS, COMPONENT, read_genomics_bronze)
+drop_temporary_tables()
+stop_log_batch()

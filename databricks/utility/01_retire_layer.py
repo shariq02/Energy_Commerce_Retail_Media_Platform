@@ -19,19 +19,22 @@
 # MAGIC is empty. A schema that does not exist is skipped, so the list may name layers
 # MAGIC that are not built yet.
 # MAGIC
-# MAGIC The `MODE` switch picks the list: `retire` (drop a Bronze layer after its Silver
-# MAGIC successor is checked), `fresh` (drop the tables of the six Silver schemas, keep
-# MAGIC the schemas, before a rebuild from Bronze; the Bronze schemas must hold tables)
-# MAGIC or `fresh_gold` (the same for the Gold schemas before a rebuild from Silver).
-# MAGIC `merged_parts` drops each Bronze table of `bronze_merges.yml` that a merge
-# MAGIC built from it, only when the merged table holds the same rows for its value.
-# MAGIC `stale_tables` drops, in the Gold and analytics schemas, only the tables that
-# MAGIC carry a provenance column and were last written before `CUTOFF` (found from the
-# MAGIC latest write when `CUTOFF` is `None`).
+# MAGIC The `MODE` switch picks the list: `export_bronze` (copy every table of the schemas
+# MAGIC `bronze` and `genomics_bronze` to the Bronze Volume as zstd Parquet folders,
+# MAGIC compare rows and columns with the table, and drop a table only when its folder
+# MAGIC matches; a merged table gets one folder per value; the earlier `current` ClinVar
+# MAGIC rows get their release tag), `fresh` (drop the tables of the Silver schemas,
+# MAGIC keep the schemas, before a rebuild from Bronze; the Bronze Volume must hold
+# MAGIC tables) or `fresh_gold` (the same for the Gold schemas before a rebuild from
+# MAGIC Silver). `stale_tables` drops, in the Gold and analytics schemas, only the tables
+# MAGIC that carry a provenance column and were last written before `CUTOFF` (found from
+# MAGIC the latest write when `CUTOFF` is `None`).
 # MAGIC
-# MAGIC The default is a dry run: the notebook lists what it would drop and writes the
-# MAGIC findings file. The three drop switches stay off until you have read the plan.
-# MAGIC Safe to re-run. The staged source files stay on the external disk.
+# MAGIC The default is a dry run: the notebook lists what it would export and drop and
+# MAGIC writes the findings file. The four switches (export and the three drops) stay off
+# MAGIC until you have read the plan. The Bronze Volumes are never dropped in
+# MAGIC `export_bronze` mode. Safe to re-run. The staged source files stay on the
+# MAGIC external disk.
 
 # COMMAND ----------
 
@@ -39,7 +42,6 @@
 import os
 from datetime import UTC, datetime, timedelta
 
-import yaml
 from pyspark.sql import functions as F
 
 # COMMAND ----------
@@ -48,14 +50,23 @@ from pyspark.sql import functions as F
 CATALOG = "energy_commerce_retail_media"
 FINDINGS_SUBDIR = "src/inventory"
 
-# "retire": drop a Bronze layer after its Silver successor is checked.
-# "fresh": drop the tables of the six Silver schemas (the schemas stay) before a
-# rebuild from Bronze; the Bronze schemas must hold tables first.
+# "export_bronze": copy the Bronze tables to the Bronze Volume, drop the tables whose
+# folder matches (the schema `genomics_bronze` goes with DROP_SCHEMAS).
+# "fresh": drop the tables of the Silver schemas (the schemas stay) before a
+# rebuild from Bronze; the Bronze Volume must hold tables first.
 # "fresh_gold": drop the tables of the Gold schemas before a rebuild from Silver.
-# "merged_parts": drop the Bronze tables that a merge of bronze_merges.yml holds.
 # "stale_tables": drop the Gold and analytics tables written before CUTOFF.
-MODE = "stale_tables"  # "retire", "fresh", "fresh_gold", "merged_parts"
-MERGES_FILE = "src/schemas/mappings/bronze_merges.yml"
+MODE = "export_bronze"  # "fresh", "fresh_gold", "stale_tables"
+EXPORT_BRONZE = False  # True: write the folders (the compare runs in both cases)
+
+# export_bronze: a table of `bronze` is commerce when its name starts with one of
+# these, else energy; a table of `genomics_bronze` is genomics.
+COMMERCE_TABLE_PREFIXES = ("rees46_", "ga4_", "eurostat_")
+# A table that gets one folder per value of a column, without a merge entry.
+EXPORT_PART_COLUMNS = {"clinvar_variant_summary": "snapshot"}
+# Earlier `current` ClinVar rows get the release tag of 2026-10-26, as the old genomics
+# loader did once; skipped when a row with the tag exists already.
+EXPORT_RETAGS = {"clinvar_variant_summary": ("snapshot", "current", "2026-10-26")}
 
 # stale_tables: a table is old when it has a provenance column and its last write is
 # before the cutoff; other tables stay. None finds the cutoff itself: the newest write
@@ -69,33 +80,32 @@ WRITE_OPERATIONS = "^(CREATE|REPLACE|WRITE|MERGE|COPY INTO|UPDATE|DELETE)"
 
 # name -> schemas to drop, and the schemas that must hold the data before the drop
 RETIREMENTS_BY_MODE = {
-    "retire": {
+    # The tables of `bronze` go to the Bronze Volume (the schema stays: it holds the
+    # Volumes); the schema `genomics_bronze` goes after its tables. The export cell
+    # sets the pass of each layer; no Silver successor is needed (Silver reads the
+    # folders).
+    "export_bronze": {
         "bronze (energy and commerce)": {
             "drop": ["bronze"],
-            "successor": [
-                "energy_silver",
-                "energy_silver_reference",
-                "commerce_silver",
-            ],
+            "successor": [],
+            "keep_schema": True,
         },
-        "genomics bronze": {
-            "drop": ["genomics_bronze"],
-            "successor": ["genomics_silver", "genomics_silver_reference"],
-        },
+        "genomics bronze": {"drop": ["genomics_bronze"], "successor": []},
     },
-    # `successor` holds the schemas the rebuild reads (Bronze); `keep_schema`
-    # drops the tables only.
+    # `successor` holds the schemas the rebuild reads; `keep_schema` drops the tables
+    # only. The Bronze Volume is checked in its own cell.
     "fresh": {
         "silver (fresh rebuild)": {
             "drop": [
                 "energy_silver",
                 "energy_silver_reference",
                 "commerce_silver",
-                "commerce_silver_reference",
                 "genomics_silver",
                 "genomics_silver_reference",
+                "literature_silver",
+                "logistics_silver",
             ],
-            "successor": ["bronze", "genomics_bronze"],
+            "successor": [],
             "keep_schema": True,
         },
     },
@@ -105,6 +115,8 @@ RETIREMENTS_BY_MODE = {
                 "energy_gold",
                 "commerce_gold",
                 "genomics_gold",
+                "literature_gold",
+                "logistics_gold",
                 "shared_conformed",
             ],
             "successor": [
@@ -113,11 +125,12 @@ RETIREMENTS_BY_MODE = {
                 "commerce_silver",
                 "genomics_silver",
                 "genomics_silver_reference",
+                "literature_silver",
+                "logistics_silver",
             ],
             "keep_schema": True,
         },
     },
-    "merged_parts": {},  # no whole layer is dropped in this mode
     # tables only; the cell "Pick the old tables" keeps what is written after CUTOFF
     "stale_tables": {
         "gold and analytics (old tables)": {
@@ -125,10 +138,14 @@ RETIREMENTS_BY_MODE = {
                 "energy_gold",
                 "commerce_gold",
                 "genomics_gold",
+                "literature_gold",
+                "logistics_gold",
                 "shared_conformed",
                 "energy_analytics",
                 "commerce_analytics",
                 "genomics_analytics",
+                "literature_analytics",
+                "logistics_analytics",
             ],
             "successor": [
                 "energy_silver",
@@ -136,6 +153,8 @@ RETIREMENTS_BY_MODE = {
                 "commerce_silver",
                 "genomics_silver",
                 "genomics_silver_reference",
+                "literature_silver",
+                "logistics_silver",
             ],
             "keep_schema": True,
         },
@@ -153,14 +172,15 @@ DROP_SCHEMAS = False  # True
 
 print(f"Catalog : {CATALOG}")
 print(f"Mode : {MODE}")
+print(f"Export Bronze folders : {EXPORT_BRONZE}")
 print(f"Drop tables and views : {DROP_TABLES}")
 print(f"Drop Volumes : {DROP_VOLUMES}")
 print(f"Drop schemas : {DROP_SCHEMAS}")
 
 # COMMAND ----------
 
-# DBTITLE 1,Utility library
-# MAGIC %run ./_utility_common
+# DBTITLE 1,Common library
+# MAGIC %run ../_common
 
 # COMMAND ----------
 
@@ -248,7 +268,9 @@ if MODE == "stale_tables":
                 stale_rows.append((schema, table, None, "no", "keep (no column)"))
                 continue
             at = last_write[schema, table]
-            if at is None or at < cutoff:
+            if at is None:  # no write in the history: the age is unknown
+                decision = "keep (no write in the history)"
+            elif at < cutoff:
                 old.append(table)
                 decision = "old"
             else:
@@ -292,6 +314,98 @@ for name, spec in RETIREMENTS.items():
     print(f"{'PASS' if ok else 'BLOCKED'}  {name}")
 for name, schema, n, detail, passes in checks:
     print(f"  {schema}: {n} tables  {'ok' if passes else 'NOT ok: ' + detail}")
+
+# COMMAND ----------
+
+# DBTITLE 1,Check the Bronze Volume (MODE fresh)
+if MODE == "fresh" and not bronze_tables():
+    raise RuntimeError(
+        f"FAIL  no table folder in {bronze_root()}; run the export first"
+    )
+
+# COMMAND ----------
+
+# DBTITLE 1,Export the Bronze tables to the Bronze Volume (MODE export_bronze)
+export_rows = []  # (schema, table, ecosystem, table rows, folder rows, decision)
+
+
+def export_ecosystem(schema: str, table: str) -> str:
+    if schema == "genomics_bronze":
+        return "genomics"
+    return "commerce" if table.startswith(COMMERCE_TABLE_PREFIXES) else "energy"
+
+
+def retag(df, table: str):
+    """Give the earlier `current` rows their release tag, once."""
+    column, old, new = EXPORT_RETAGS[table]
+    if df.filter(F.col(column) == new).limit(1).count():
+        return df
+    return df.withColumn(
+        column, F.when(F.col(column) == old, F.lit(new)).otherwise(F.col(column))
+    )
+
+
+def export_folders(df, ecosystem: str, table: str, column: str | None) -> None:
+    """Write the frame as one folder, or one folder per value of `column`."""
+    if not column:
+        write_bronze(df, ecosystem, table, None, df.count())
+        return
+    values = sorted(r[0] for r in df.select(column).distinct().collect() if r[0])
+    for value in values:
+        part = df.filter(F.col(column) == value)
+        write_bronze(part, ecosystem, table, str(value), part.count())
+
+
+def folder_rows(ecosystem: str, table: str, wanted: set) -> tuple[int | None, bool]:
+    """Rows of the table folder and whether its columns equal `wanted`."""
+    if table not in bronze_tables():
+        return None, False
+    back = read_bronze_folder(bronze_folder(ecosystem, table))
+    names = {(f.name, f.dataType.simpleString()) for f in back.schema.fields}
+    return back.count(), names == wanted
+
+
+if MODE == "export_bronze":
+    dbutils.fs.ls(bronze_root())  # fails when the Bronze Volume is not created
+    merged_columns = {
+        m["table"]: m["discriminator"] for m in load_merges() if m["discriminator"]
+    }
+    for name, spec in RETIREMENTS.items():
+        layer_passes[name] = True
+        for schema in spec["drop"]:
+            if schema not in inventory:
+                continue
+            inventory[schema]["volumes"] = []  # the Bronze Volumes stay
+            for table in inventory[schema]["tables"]:
+                ecosystem = export_ecosystem(schema, table)
+                df = spark.table(f"{CATALOG}.{schema}.{table}")
+                wanted = {(f.name, f.dataType.simpleString()) for f in df.schema.fields}
+                table_rows = df.count()
+                column = merged_columns.get(table) or EXPORT_PART_COLUMNS.get(table)
+                rows, same = folder_rows(ecosystem, table, wanted)
+                if rows != table_rows or not same:
+                    if bronze_files(ecosystem, table):
+                        # the loader added rows: never write the old table over
+                        decision = "kept, written by the loader"
+                    elif EXPORT_BRONZE:
+                        if table in EXPORT_RETAGS:
+                            df = retag(df, table)
+                        export_folders(df, ecosystem, table, column)
+                        rows, same = folder_rows(ecosystem, table, wanted)
+                        decision = "exported"
+                    else:
+                        decision = "would export"
+                else:
+                    decision = "already exported"
+                if rows != table_rows or not same:
+                    layer_passes[name] = False
+                    decision = f"{decision} (not matching: {rows} of {table_rows} rows)"
+                export_rows.append(
+                    (schema, table, ecosystem, table_rows, rows, decision)
+                )
+                print(f"{decision.upper()}  {schema}.{table} -> {ecosystem}")
+    for name in RETIREMENTS:
+        print(f"{'PASS' if layer_passes[name] else 'BLOCKED'}  {name}")
 
 # COMMAND ----------
 
@@ -341,6 +455,7 @@ findings_path = os.path.join(
 with open(findings_path, "w", encoding="utf-8") as fh:
     fh.write(findings_text)
 print(f"Written: {findings_path}")
+keep_newest_files(FINDINGS_DIR, "retirement_", keep=3)
 
 # COMMAND ----------
 
@@ -351,6 +466,18 @@ if MODE == "stale_tables":
         fh.write(
             f"\n## Tables by last write (cutoff {cutoff_text})\n\n"
             + markdown_table(columns, stale_rows)
+            + "\n"
+        )
+
+# COMMAND ----------
+
+# DBTITLE 1,Add the export list to the findings file (MODE export_bronze)
+if MODE == "export_bronze":
+    columns = ["schema", "table", "ecosystem", "table rows", "folder rows", "decision"]
+    with open(findings_path, "a", encoding="utf-8") as fh:
+        fh.write(
+            "\n## Bronze tables and their folders\n\n"
+            + markdown_table(columns, export_rows)
             + "\n"
         )
 
@@ -370,45 +497,6 @@ for name, spec in RETIREMENTS.items():
                     print(f"DROP  {sql_kind.lower()} {schema}.{obj}")
                 else:
                     print(f"WOULD DROP  {sql_kind.lower()} {schema}.{obj}")
-
-# COMMAND ----------
-
-# DBTITLE 1,Drop the Bronze tables merged into another table (MODE merged_parts)
-part_rows = []  # (merged table, value, part table, part rows, merged rows, decision)
-if MODE == "merged_parts":
-    with open(os.path.join(find_repo_root(), MERGES_FILE), encoding="utf-8") as fh:
-        merges = yaml.safe_load(fh)["merges"]
-    for merge in merges:
-        column = merge["discriminator"]
-        if merge.get("at_load") or not column:
-            continue
-        merged = spark.table(f"{CATALOG}.{merge['schema']}.{merge['table']}")
-        counts = {r[0]: r[1] for r in merged.groupBy(column).count().collect()}
-        for value, part in merge["parts"].items():
-            full = f"{CATALOG}.{merge['schema']}.{part}"
-            merged_rows = counts.get(value)
-            if not spark.catalog.tableExists(full):
-                part_rows.append(
-                    (merge["table"], value, part, None, merged_rows, "gone")
-                )
-                continue
-            rows = spark.table(full).count()
-            if merged_rows != rows:
-                decision = "keep (row counts differ)"
-            elif DROP_TABLES:
-                spark.sql(f"DROP TABLE IF EXISTS {full}")
-                decision = "drop"
-            else:
-                decision = "would drop"
-            part_rows.append((merge["table"], value, part, rows, merged_rows, decision))
-            print(f"{decision.upper()}  {part}: {rows} rows, merged {merged_rows}")
-    columns = ["merged table", "value", "part table", "part rows", "merged rows"]
-    with open(findings_path, "a", encoding="utf-8") as fh:
-        fh.write(
-            "\n## Bronze tables merged into another table\n\n"
-            + markdown_table([*columns, "decision"], part_rows)
-            + "\n"
-        )
 
 # COMMAND ----------
 

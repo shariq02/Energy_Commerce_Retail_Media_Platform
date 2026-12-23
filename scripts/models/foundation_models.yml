@@ -131,3 +131,13 @@ models:
   include:
   - src/*
   - pyproject.toml
+- key: smollm3_3b
+  repo_id: ggml-org/SmolLM3-3B-GGUF
+  ref: main
+  licence: apache-2.0
+  licence_restriction: none
+  pretraining_data: public web, code and math data named on the model card
+  include:
+  - SmolLM3-Q4_K_M.gguf
+  fetch: databricks
+  revision: 4965cb60b150737b68a0408c36aeefb65078f894

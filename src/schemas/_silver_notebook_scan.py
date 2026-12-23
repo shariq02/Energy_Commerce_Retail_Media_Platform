@@ -28,11 +28,7 @@ TABLE_ARG = {
 
 
 def silver_notebooks(silver_root: Path) -> list[Path]:
-    return sorted(
-        p
-        for p in silver_root.rglob("*.py")
-        if p.name != "_silver_common.py" and not p.name.startswith("_generate")
-    )
+    return sorted(p for p in silver_root.rglob("*.py") if not p.name.startswith("_"))
 
 
 def _module_str_constants(tree: ast.AST) -> dict[str, str]:

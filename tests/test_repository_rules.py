@@ -30,7 +30,9 @@ import ast
 import copy
 import datetime as dt
 import json
+import math
 import re
+import unicodedata
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -89,6 +91,9 @@ CALENDARS = [
     "buildout_month",
     "unit_year",
     "retail_month",
+    "olist_purchase",
+    "train_delay",
+    "publication_year",
 ]
 
 
@@ -430,7 +435,7 @@ def test_a_failed_check_inside_a_batch_is_still_stored(ml, appends):
     with pytest.raises(RuntimeError, match="ML GATE FAILED"), ml["batched_logs"]():
         ml["check"]("c", "s", "bad", False, detail="x", rid="r")
     ((table, rows),) = appends.appends
-    assert table == ml["AUDIT_TABLE"] and rows[0][7] == "FAIL"
+    assert table == ml["AUDIT_TABLE"] and rows[0][8] == "FAIL"
 
 
 def test_a_long_batch_is_flushed_by_size_and_stopped_at_the_end(ml, appends):
@@ -511,6 +516,8 @@ def test_the_registry_tables_that_every_ecosystem_shares_live_once(ml):
     assert ".energy_ml_datasets." in ml["ml_fqn"]("dataset_unit", "energy")
     assert ".commerce_ml_datasets." in ml["ml_fqn"]("dataset_lapse", "commerce")
     assert ".genomics_ml_datasets." in ml["ml_fqn"]("dataset_variant", "genomics")
+    assert ".logistics_ml_datasets." in ml["ml_fqn"]("dataset_logistics", "logistics")
+    assert ".literature_ml_datasets." in ml["ml_fqn"]("dataset_citation", "literature")
 
 
 def test_only_registry_tables_are_shared_and_there_are_seven(ml):
@@ -542,7 +549,7 @@ def test_every_dataset_belongs_to_a_family_of_its_ecosystem(ml):
 
 def test_every_built_dataset_declares_a_split_a_fit_and_a_known_calendar(ml):
     spec = ml["ML_SPEC"]
-    for ecosystem in ("energy", "commerce", "genomics"):
+    for ecosystem in ml["ML_SCHEMAS"]:
         for name in ml["built_datasets"](ecosystem):
             dataset = spec["datasets"][name]
             assert {"grain", "split", "fit", "target_name"} <= set(dataset), name
@@ -554,7 +561,7 @@ def test_every_built_dataset_declares_a_split_a_fit_and_a_known_calendar(ml):
 
 
 def test_every_built_dataset_declares_every_fit_key(ml):
-    for ecosystem in ("energy", "commerce", "genomics"):
+    for ecosystem in ml["ML_SCHEMAS"]:
         for name in ml["built_datasets"](ecosystem):
             fit = ml["ML_SPEC"]["datasets"][name]["fit"]
             assert set(ml["FIT_KEYS"]) <= set(fit), name
@@ -958,6 +965,74 @@ def test_repo_root_resolves_to_the_actual_repo(silver):
     assert Path(root) == REPO_ROOT
 
 
+def test_strict_faults_name_repeated_keys_and_a_wrong_row_count(silver):
+    faults = silver["strict_faults"]
+    assert faults({"duplicate_keys": 0, "rows": 5}, 5) == []
+    assert faults({"duplicate_keys": 0, "rows": 5}) == []
+    assert len(faults({"duplicate_keys": 2, "rows": 4}, 5)) == 2
+
+
+def test_quarantine_filter_names_the_table_and_its_rules(silver):
+    assert silver["quarantine_filter"]("t", ("a", "b")) == (
+        "bronze_table = 't' AND rule_id IN ('a', 'b')"
+    )
+
+
+def test_only_two_weather_families_have_a_stuck_reading_flag(silver):
+    names = silver["weather_flag_names"]
+    assert "stuck_reading" in names("temperature")
+    assert "stuck_reading" in names("solar_radiation")
+    assert "stuck_reading" not in names("precipitation")
+
+
+def test_a_failed_check_stops_the_run(silver):
+    results = silver["CHECK_RESULTS"]
+    before = list(results)
+    try:
+        results[:] = [("a", "PASS", ""), ("b", "INFO", "")]
+        silver["stop_on_failed_checks"]()
+        results.append(("c", "FAIL", "2 rows"))
+        with pytest.raises(RuntimeError, match=r"c \(2 rows\)"):
+            silver["stop_on_failed_checks"]()
+    finally:
+        results[:] = before
+
+
+def test_connected_labels_give_the_smallest_member_of_each_group(genomics):
+    labels = genomics["connected_labels"]([("c", "b"), ("b", "a"), ("x", "y")])
+    assert labels == {"a": "a", "b": "a", "c": "a", "x": "x", "y": "x"}
+
+
+def test_the_reference_day_is_the_rules_value_or_the_run_day(genomics):
+    day = genomics["as_of_text"]
+    assert day({"as_of_date": ""}, "silver-20261222T101112") == "20261222"
+    assert day({"as_of_date": "2026-11-30"}, "silver-20261222T101112") == "20261130"
+
+
+def test_keep_newest_files_keeps_the_newest_and_the_protected(silver, tmp_path):
+    for n in range(1, 7):
+        (tmp_path / f"x_schema_v{n:03d}.md").write_text("a", encoding="utf-8")
+    (tmp_path / "other_v001.md").write_text("a", encoding="utf-8")
+    removed = silver["keep_newest_files"](
+        str(tmp_path), "x_schema_v", 3, ("x_schema_v002.md",)
+    )
+    assert removed == ["x_schema_v001.md", "x_schema_v003.md"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "other_v001.md",
+        "x_schema_v002.md",
+        "x_schema_v004.md",
+        "x_schema_v005.md",
+        "x_schema_v006.md",
+    ]
+
+
+def test_the_snapshot_a_test_reads_by_name_is_protected_from_the_clean_up():
+    text = (REPO_ROOT / "databricks/schema_registry/01_snapshot_schema.py").read_text(
+        encoding="utf-8"
+    )
+    assert f'PINNED_SNAPSHOTS = ("{_SNAPSHOT.name}",)' in text
+
+
 def test_load_yaml_reads_a_real_file(silver):
     doc = silver["load_yaml"]("src/schemas/reference/source_ecosystem_map.yml")
     assert doc["version"] == 1
@@ -998,7 +1073,7 @@ def test_ecosystem_for_strict_accepts_a_mapped_source(silver):
 
 
 def test_ecosystem_for_unknown_source_falls_back_to_the_documented_default(silver):
-    # _DEFAULT_ECOSYSTEM in _silver_common.py -- asserted by value, not by
+    # _DEFAULT_ECOSYSTEM in _common.py -- asserted by value, not by
     # re-reading the constant, so this catches an accidental default change.
     assert silver["ecosystem_for"]("a_source_that_does_not_exist") == "energy"
 
@@ -1191,11 +1266,11 @@ def rules(genomics):
     return genomics["load_genomics_rules"]()
 
 
-def test_the_two_schemas_hold_twelve_and_twenty_eight_tables(genomics):
+def test_the_two_schemas_hold_twelve_and_thirty_tables(genomics):
     reference = genomics["GENOMICS_REFERENCE_TABLES"]
     main = genomics["GENOMICS_MAIN_TABLES"]
     assert len(reference) == 12
-    assert len(main) == 28
+    assert len(main) == 30
     assert reference.isdisjoint(main)
 
 
@@ -1849,7 +1924,7 @@ def test_every_gene_field_has_a_precedence_list_or_is_unranked(genomics, rules):
     assert set(genomics["GENE_FIELDS"]) == ranked | unranked
 
 
-def test_all_thirty_one_tables_have_a_declared_structure(genomics):
+def test_all_genomics_tables_have_a_declared_structure(genomics):
     declared = set(genomics["GENOMICS_STRUCTURES"])
     tables = genomics["GENOMICS_REFERENCE_TABLES"] | genomics["GENOMICS_MAIN_TABLES"]
     assert declared == tables
@@ -2023,10 +2098,97 @@ def test_no_declared_column_is_an_array_struct_or_map(layer, genomics) -> None:
     assert not nested, nested
 
 
-def test_the_energy_and_commerce_tables_number_36() -> None:
+def test_the_semantic_tables_number_54() -> None:
     ns = _semantic_namespace()
     tables = set(ns["SEMANTIC_STRUCTURES"]) | set(ns["SEMANTIC_MEMBER_STRUCTURES"])
-    assert len(tables) == 36
+    assert len(tables) == 54
+    schemas = [ns["semantic_target_schema"](t) for t in tables]
+    assert schemas.count("literature_silver") == 2
+    assert schemas.count("logistics_silver") == 13
+
+
+def test_no_semantic_structure_is_wider_than_140_columns_or_repeats_one() -> None:
+    for table, columns in _semantic_namespace()["SEMANTIC_STRUCTURES"].items():
+        names = [name for name, _ in columns]
+        assert len(names) == len(set(names)), table
+        if table in ("rail_incident", "logistics_place", "freight_statistic"):
+            assert len(names) <= 140, table
+
+
+def test_every_waybill_label_has_its_code_column_and_code_list() -> None:
+    ns = _semantic_namespace()
+    lists = yaml.safe_load(
+        (_SCHEMAS / "reference" / "rail_waybill_codes.yml").read_text(encoding="utf-8")
+    )
+    codes = {column for column, _ in ns["WAYBILL_COLUMNS"].values()}
+    for label, (code, code_list) in ns["WAYBILL_LABELS"].items():
+        assert code in codes, label
+        assert lists[code_list], label
+    for name, entries in lists.items():
+        assert all(isinstance(k, str) and v for k, v in entries.items()), name
+    assert all(len(code) == 5 for code in lists["commodity"])
+    assert {code[:2] for code in lists["commodity"]} <= set(lists["commodity_group"])
+
+
+def test_the_literature_themes_are_the_phrases_of_the_search() -> None:
+    config = yaml.safe_load(
+        (REPO_ROOT / "scripts" / "download" / "sources.yml").read_text(encoding="utf-8")
+    )
+    search = config["vars"]["openalex_search"].lower()
+    themes = _semantic_namespace()["LITERATURE_SEARCH_THEMES"]
+    assert len(themes) == 15
+    for theme, groups in themes.items():
+        assert all(term in search for terms in groups for term in terms), theme
+
+
+def test_every_silver_notebook_stores_its_held_log_rows() -> None:
+    """A notebook that holds the log rows appends them before it can stop the run,
+    and drops the temporary tables that it writes."""
+    for nb in silver_notebooks(_SILVER):
+        text = nb.read_text(encoding="utf-8")
+        if "start_log_batch()" not in text:
+            continue
+        end = text.rindex("stop_log_batch()")
+        assert text.index("start_log_batch()") < end, nb.name
+        if "stop_on_failed_checks()" in text:
+            assert end < text.rindex("stop_on_failed_checks()"), nb.name
+        if "store_temporary(" in text or "store_clinvar_frame(" in text:
+            assert "drop_temporary_tables()" in text, nb.name
+
+
+def test_a_failed_table_write_stores_the_held_log_rows(silver, monkeypatch) -> None:
+    class _Writer:
+        def saveAsTable(self, table):
+            raise RuntimeError("write failed")
+
+    flushed = []
+    monkeypatch.setitem(silver, "flush_log_batch", lambda: flushed.append(True))
+    with pytest.raises(RuntimeError, match="write failed"):
+        silver["save_table"](_Writer(), "a.b.c")
+    assert flushed == [True]
+
+
+def test_no_silver_notebook_writes_a_quarantine_without_its_table() -> None:
+    """`write_quarantine` replaces the rows of one table: the name is required."""
+    calls = 0
+    for nb in silver_notebooks(_SILVER):
+        for node in ast.walk(ast.parse(nb.read_text(encoding="utf-8"))):
+            if (
+                isinstance(node, ast.Call)
+                and getattr(node.func, "id", "") == "write_quarantine"
+            ):
+                calls += 1
+                assert len(node.args) >= 3, f"{nb.name}:{node.lineno}"
+    assert calls > 10
+
+
+def test_the_newest_smard_staging_wins() -> None:
+    """A later staging repeats weeks with changed values."""
+    text = (_SILVER / "energy" / "03_energy_observation.py").read_text(encoding="utf-8")
+    pattern = re.search(r'_staged_at = F\.regexp_extract\([^,]+, r"([^"]+)"', text)
+    found = re.search(pattern[1], "x/smard_chunk_00001_202612011530.parquet")
+    assert found[1] == "202612011530"
+    assert 'filter(F.col("_staged_at") == F.col("_newest"))' in text
 
 
 def test_every_member_structure_carries_its_members_and_discriminators(
@@ -2102,12 +2264,13 @@ def test_every_genomics_table_is_classified_in_its_own_schema(registry_rows):
         assert {r["target_schema"] for r in mine} == {expected}, table
 
 
-def test_the_registry_places_twelve_and_twenty_eight_genomics_tables(registry_rows):
+def test_the_registry_places_twelve_and_thirty_genomics_tables(registry_rows):
     per_schema: dict[str, set[str]] = {}
     for r in registry_rows:
         per_schema.setdefault(r["target_schema"], set()).add(r["table_name"])
     assert len(per_schema["genomics_silver_reference"]) == 12
-    assert len(per_schema["genomics_silver"]) == 28
+    assert len(per_schema["genomics_silver"]) == 30
+    assert "commerce_silver_reference" not in per_schema
 
 
 def test_every_gold_read_silver_target_is_registered(registry_rows) -> None:
@@ -2337,9 +2500,125 @@ def test_the_ml_eda_blocks_hold_the_tables_of_the_results(eda):
     assert "| demo | test | 4 | 0.25" in rows
     effect = blocks["Wikipedia lead components: correlation and shift"]
     assert "| demo | 16 | `wikipedia_lead_component_03` | -0.3" in effect
-    assert "demo: 1" in blocks["ML-Readiness Evidence"]
-    assert "['demo']" in blocks["ML-Readiness Evidence"]
+    evidence = blocks["ML-Readiness Evidence"]
+    assert "demo: 1" in evidence
+    assert "['demo']" in evidence
+    assert (
+        "**Class / label instability:** the target mean moves by: nothing" in evidence
+    )
+    assert "**Label availability lag:** the lag itself is not measured" in evidence
+    assert "or more from train, per dataset: demo: 1; bare: 0" in evidence
     assert blocks["Datasets without a readable target"] == "bare"
+
+
+def test_the_standard_readiness_entries_read_the_profile_of_the_group(eda):
+    kinds = {"demo": {"text": ["title"], "numeric": ["load_kw", "load_mw", "delay"]}}
+    profiles = {
+        "demo": {
+            "rows": 100,
+            "distinct": {
+                "event_key": 40,
+                "sparse_key": 10,
+                "title": 95,
+                "changed_time": 40,
+                "valid_from": 3,
+                "quality_code": 2,
+                "load_kw": 7,
+                "load_mw": 7,
+                "delay": 9,
+            },
+            "null_rate": {
+                "event_key": 0.0,
+                "sparse_key": 0.9,
+                "title": 0.0,
+                "changed_time": 0.1,
+                "valid_from": 0.0,
+                "quality_code": 0.0,
+                "load_kw": 0.0,
+                "load_mw": 0.0,
+                "delay": 0.0,
+            },
+        }
+    }
+    numerics = {"demo": {"delay": {"negative": 4, "zero": 0}}}
+    covered = {
+        "demo": {
+            "ga4": {"rows": 60, "columns": {"delay": {"null_rate": 0.0}}},
+            "rees46": {"rows": 40, "columns": {"delay": {"null_rate": 0.9}}},
+        }
+    }
+    found = dict(eda["profile_readiness"](kinds, profiles, numerics, covered))
+    repeats = found["Join multiplication (1:N / M:N expansion)"]
+    assert "`event_key` 2.5" in repeats
+    assert "sparse_key" not in repeats
+    assert "2 columns" in found["Temporal / post-event leakage"]
+    assert "`changed_time`, `delay`" in found["Temporal / post-event leakage"]
+    assert "1 near-unique text columns" in found["Proxy leakage"]
+    assert "`valid_from`" in found["Historical-reference (point-in-time) leakage"]
+    assert "`quality_code`" in found["Data-generation-process leakage"]
+    units = found["Unit / sign / circular-feature leakage"]
+    assert "load_kw/load_mw" in units
+    assert "1 numeric columns hold negative values" in units
+    assert "`delay`" in found["Missingness leakage"]
+    assert "ga4 60" in found["Source / version / regime change"]
+    assert "one value of `event_key`" in found["Split / entity leakage"]
+    assert found["Target contamination"] == eda["NO_LABEL_HERE"]
+
+
+def test_a_mark_counts_only_at_the_start_of_a_word_of_the_name(eda):
+    names = ["latest_version", "conversion_rate", "disclosed_value", "closed_date"]
+    assert eda["marked_columns"](names, ("version", "closed")) == [
+        "latest_version",
+        "closed_date",
+    ]
+
+
+def test_the_combined_profile_query_gives_the_rates_of_the_separate_checks(eda):
+    row = {"t0": 6, "f0": 3, "t1": None, "f1": None}
+    row.update({"n0": 8, "p0": 8, "lo0": -1.0, "hi0": 4.0, "mu0": 1.0, "sd0": 0.5})
+    row.update({"z0": 2, "ng0": 1})
+    assert eda["boolean_result"](["is_late", "is_empty"], row, 10) == {
+        "is_late": {"true": 0.6, "false": 0.3, "null": 0.1},
+        "is_empty": {"true": 0.0, "false": 0.0, "null": 1.0},
+    }
+    number = eda["numeric_result"](["delay"], row)["delay"]
+    assert (number["is_numeric"], number["zero"], number["negative"]) == (True, 2, 1)
+
+
+class _OneSourceTable:
+    columns = ("source_system", "delay")
+
+    def select(self, _name):
+        return self
+
+    def first(self):
+        return ("demo_source",)
+
+
+def test_a_table_with_one_source_is_not_read_again_for_the_source_groups(eda):
+    prof = {
+        "rows": 10,
+        "constant": ["source_system"],
+        "missing": {"source_system": 0, "delay": 4},
+        "null_rate": {"source_system": 0.0, "delay": 0.4},
+        "distinct": {"source_system": 1, "delay": 5},
+    }
+    assert eda["coverage_by_source"](_OneSourceTable(), prof) == {
+        "demo_source": {
+            "rows": 10,
+            "columns": {"delay": {"null_rate": 0.4, "distinct": 5}},
+        }
+    }
+
+
+def test_an_untested_key_never_shows_a_duplicate_count_of_zero(eda):
+    keys = {
+        "large": {"key": None, "tested": []},
+        "small": {"key": "a_key", "unique": True, "ratio": 1.0, "nulls": 0},
+    }
+    text = eda["key_block"](keys)
+    assert "| large | - | not tested | - | - | - | - |" in text
+    assert "| small | a_key | yes | 1.0 | 0 | 0 | 0 |" in text
 
 
 _DB = REPO_ROOT / "databricks"
@@ -2841,6 +3120,14 @@ def test_genomics_texts_hold_no_identifier():
     assert "GENOMICS_IDENTIFIER.search(" in gate
 
 
+def test_literature_texts_hold_no_identifier():
+    """Findings and cards of the literature ecosystem hold counts, rates and metrics
+    only: no DOI, work id, author id or ORCID."""
+    gate = _read(_MODELS / "approve" / "03_model_cards.py")
+    assert "literature_texts_hold_no_identifier" in gate
+    assert "LITERATURE_IDENTIFIER.search(" in gate
+
+
 # --- the findings call of the model notebooks ---------------------------------
 
 _FINDING_FILES = sorted(_MODEL_NOTEBOOKS)
@@ -2979,7 +3266,7 @@ def test_no_forbidden_silver_boundary_tokens(nb) -> None:
 
 
 def test_shared_library_has_no_forbidden_tokens() -> None:
-    code = _code_lines(_read(_SILVER / "_silver_common.py"))
+    code = _code_lines(_read(_SILVER.parent / "_common.py"))
     for token in _FORBIDDEN:
         assert token not in code
 
@@ -3000,9 +3287,7 @@ _REGISTRY_DIR = _SCHEMAS / "bronze_registry"
 _MERGES = _MAPPINGS / "bronze_merges.yml"
 _SNAPSHOT = _REGISTRY_DIR / "bronze_schema_v005.md"
 _MAP_PATH = _SCHEMAS / "reference" / "source_ecosystem_map.yml"
-_ENERGY_LOADER = (
-    REPO_ROOT / "databricks" / "bronze" / "01_load_energy_commerce_bronze.py"
-)
+_ENERGY_LOADER = REPO_ROOT / "databricks" / "bronze" / "01_load_bronze.py"
 _SHARED_CONFORMED = REPO_ROOT / "databricks" / "setup" / "02_create_shared_conformed.py"
 
 ENERGY_WEATHER_SOURCES = ("dwd", "smard", "power_plant_list", "redispatch", "mastr")
@@ -3344,7 +3629,13 @@ def test_file_exists_and_parses(doc):
 
 def test_allowed_ecosystems_is_closed_vocabulary(doc):
     allowed = doc["allowed_ecosystems"]
-    assert allowed == ["energy", "commerce", "genomics"], (
+    assert allowed == [
+        "energy",
+        "commerce",
+        "genomics",
+        "literature",
+        "logistics",
+    ], (
         "allowed_ecosystems must only grow via a governed change -- if this "
         "fails because a new value was added, confirm an architecture "
         "decision backs it."
@@ -3378,6 +3669,17 @@ def test_expected_current_scope_sources_present(doc):
         "ga4",
         "eurostat",
         "vg250",
+        "hillstrom",
+        "asos_experiments",
+        "openalex",
+        "lade",
+        "olist",
+        "deutsche_bahn",
+        "db_stations",
+        "ais_inland_vessels",
+        "freight_rail",
+        "supply_chain",
+        "inland_freight_hubs",
     } | _genomics_sources()
     assert sources == expected
 
@@ -3407,6 +3709,22 @@ def test_current_scope_sources_map_to_the_expected_ecosystem(doc):
         "ga4": "commerce",
         "eurostat": "commerce",
         "vg250": "energy",
+        "hillstrom": "commerce",
+        "asos_experiments": "commerce",
+        "openalex": "literature",
+        **dict.fromkeys(
+            (
+                "lade",
+                "olist",
+                "deutsche_bahn",
+                "db_stations",
+                "ais_inland_vessels",
+                "freight_rail",
+                "supply_chain",
+                "inland_freight_hubs",
+            ),
+            "logistics",
+        ),
         **dict.fromkeys(_genomics_sources(), "genomics"),
     }
     for entry in doc["mappings"]:
@@ -3549,5 +3867,146 @@ def test_dim_geography_seed_is_nation_plus_sixteen_states() -> None:
     consts = _module_consts()
     bl = consts["_BUNDESLAENDER"]
     assert len(bl) == 16
-    codes = [c for c, _ in bl]
+    codes = [c for c, _, _ in bl]
     assert codes == [f"{i:02d}" for i in range(1, 17)]
+    regions = {nuts for _, _, nuts in bl}
+    assert len(regions) == 16
+    assert all(re.fullmatch(r"DE[0-9A-G]", nuts) for nuts in regions)
+
+
+# --- the Gold and analytics additions --------------------------------------------
+
+# DWD station id -> the station name in the description file of the weather service
+_DWD_STATION_NAMES = {
+    "433": "Berlin-Tempelhof",
+    "662": "Braunschweig",
+    "691": "Bremen",
+    "880": "Cottbus",
+    "1048": "Dresden-Klotzsche",
+    "1262": "München-Flughafen",
+    "1270": "Erfurt-Weimar",
+    "1303": "Essen-Bredeney",
+    "1346": "Feldberg/Schwarzwald",
+    "1420": "Frankfurt/Main",
+    "1550": "Garmisch-Partenkirchen",
+    "1684": "Görlitz",
+    "1975": "Hamburg-Fuhlsbüttel",
+    "2014": "Hannover",
+    "2290": "Hohenpeißenberg",
+    "2564": "Kiel-Holtenau",
+    "2667": "Köln/Bonn",
+    "2928": "Leipzig-Holzhausen",
+    "3032": "List auf Sylt",
+    "3126": "Magdeburg",
+    "3631": "Norderney",
+    "3668": "Nürnberg",
+    "3987": "Potsdam",
+    "4271": "Rostock-Warnemünde",
+    "4336": "Saarbrücken-Ensheim",
+    "4928": "Stuttgart (Schnarrenberg)",
+    "5100": "Trier-Petrisberg",
+    "5792": "Zugspitze",
+}
+
+
+def _analytics_rules() -> dict:
+    path = REPO_ROOT / "src" / "schemas" / "mappings" / "analytics_rules.yml"
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def test_every_dwd_station_id_stands_beside_its_own_city() -> None:
+    """The contract pairs ids and cities by position; the download list knows which
+    station name belongs to a city."""
+    stations = _contract("dwd")["conventions"]["station_set"]
+    sources = yaml.safe_load(
+        (REPO_ROOT / "scripts" / "download" / "sources.yml").read_text(encoding="utf-8")
+    )
+    name_of_city = next(
+        block["dwd_stations"]
+        for block in [sources, *[b for b in sources.values() if isinstance(b, dict)]]
+        if "dwd_stations" in block
+    )
+    pairs = dict(zip(map(str, stations["ids"]), stations["cities"], strict=True))
+    assert pairs.keys() == _DWD_STATION_NAMES.keys()
+    for station_id, city in pairs.items():
+        name = unicodedata.normalize("NFKD", _DWD_STATION_NAMES[station_id])
+        name = name.encode("ascii", "ignore").decode()
+        assert name.startswith(name_of_city[city].strip()), (station_id, city)
+
+
+def test_the_p_value_coefficients_match_the_error_function(gold) -> None:
+    coefficients = gold["ERFC_COEFFICIENTS"]
+    for z_score in (0.0, 0.5, 1.96, 3.0, 6.0, 10.0):
+        x = z_score / math.sqrt(2)
+        t = 1 / (1 + x / 2)
+        series = coefficients[-1]
+        for coefficient in reversed(coefficients[:-1]):
+            series = coefficient + t * series
+        assert t * math.exp(series - x * x) == pytest.approx(math.erfc(x), rel=1e-6)
+
+
+def test_every_ecosystem_has_an_analytics_schema(gold) -> None:
+    text = _read(_GOLD / "00_gold_setup.py")
+    for ecosystem, schema in gold["ANALYTICS_SCHEMAS"].items():
+        assert schema == f"{ecosystem}_analytics"
+        assert f"{ecosystem}_gold" in text or ecosystem == "genomics"
+
+
+def test_the_rees46_funnel_has_no_cart_step() -> None:
+    steps = _analytics_rules()["funnel_steps"]
+    assert "cart" not in steps["rees46"]
+    assert "cart" in steps["ga4"]
+
+
+def test_the_solar_size_classes_rise_and_end_without_a_limit() -> None:
+    limits = [entry["limit"] for entry in _analytics_rules()["solar_size_classes"]]
+    assert limits[-1] is None
+    assert limits[:-1] == sorted(limits[:-1])
+
+
+def test_every_stress_kind_names_a_station_day_column() -> None:
+    text = _read(_DB / "_common.py")
+    for rule in _analytics_rules()["stress_kinds"].values():
+        for column in (rule["value"], rule.get("complete", rule["value"])):
+            name = re.sub(r"^(mean|min|max)(?=_air_)", "{statistic}", column)
+            assert f'"{name}"' in text, column
+
+
+def test_the_transport_and_trial_limits_are_plausible() -> None:
+    rules = _analytics_rules()
+    least, greatest = rules["train_plausible_delay_minutes"]
+    assert least < 0 < rules["train_late_minutes"] < greatest
+    assert rules["train_short_notice_minutes"] > 0
+    assert rules["rail_minimum_month_carloads"] > 0
+    assert 0 < rules["clinical_trial_significance_level"] < 1
+
+
+def test_every_rail_cause_letter_has_its_own_group() -> None:
+    path = _ANALYTICS / "logistics" / "01_transport_and_literature_marts.py"
+    groups = next(
+        ast.literal_eval(node.value)
+        for node in ast.parse(_read(path)).body
+        if isinstance(node, ast.Assign)
+        and getattr(node.targets[0], "id", "") == "RAIL_CAUSE_GROUPS"
+    )
+    assert set(groups) == set("EHMST")
+    assert len(set(groups.values())) == len(groups)
+
+
+def test_every_brazilian_state_has_a_weather_city() -> None:
+    tree = ast.parse(_read(_GOLD / "logistics" / "01_logistics.py"))
+    cities = next(
+        ast.literal_eval(node.value)
+        for node in tree.body
+        if isinstance(node, ast.Assign) and node.targets[0].id == "STATE_WEATHER_CITIES"
+    )
+    assert len(cities) == len(set(cities.values())) == 27
+
+
+def test_every_policy_event_has_a_date_and_a_source() -> None:
+    path = REPO_ROOT / "src" / "schemas" / "reference" / "policy_events.yml"
+    events = yaml.safe_load(path.read_text(encoding="utf-8"))["events"]
+    assert len({event["event_key"] for event in events}) == len(events)
+    for event in events:
+        assert isinstance(event["effective_date"], dt.date)
+        assert event["source_url"].startswith("https://")

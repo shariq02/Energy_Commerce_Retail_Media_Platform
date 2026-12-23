@@ -17,7 +17,7 @@
 
 # COMMAND ----------
 
-# MAGIC %run ./_eda_common
+# MAGIC %run ../_common
 
 # COMMAND ----------
 
@@ -55,47 +55,67 @@ KINDS, PROFILES, KEYS, BOOLEANS, NUMERICS, COVERAGE = STD
 
 # COMMAND ----------
 
-# DBTITLE 1,Label text -- rows per value
-LABEL_COUNTS = value_counts(FRAMES[CLINICAL], LABEL_TEXT)
-for value, rows, share in LABEL_COUNTS:
-    print(f"  {value:<45} {rows:>12,}  {share:.4f}")
+# DBTITLE 1,Label text, class flags, class balance and snapshot history in one query
+TARGET = with_target(FRAMES[CLINICAL], POSITIVE, NEGATIVE)
+flags_on = sum(F.when(qcol(f), 1).otherwise(0) for f in CLASS_FLAGS)
+known_class = qcol(POSITIVE) | qcol(NEGATIVE)
 
-# COMMAND ----------
 
-# DBTITLE 1,Class flags against the label text
-flag_sums = [F.sum(F.when(qcol(f), 1).otherwise(0)).alias(f) for f in CLASS_FLAGS]
+def rows_where(condition, name):
+    return F.sum(F.when(condition, 1).otherwise(0)).alias(name)
+
+
 CROSSTAB = (
     FRAMES[CLINICAL]
     .groupBy(qcol(LABEL_TEXT).cast("string").alias("label"))
-    .agg(F.count(F.lit(1)).alias("rows"), *flag_sums)
+    .agg(
+        F.count(F.lit(1)).alias("rows"),
+        *[rows_where(qcol(f), f) for f in CLASS_FLAGS],
+        rows_where(flags_on == 0, "no_flag"),
+        rows_where(flags_on > 1, "several_flags"),
+        rows_where(known_class, "known"),
+        rows_where(known_class & qcol(POSITIVE), "positive"),
+        rows_where(
+            qcol("clinvar_first_snapshot") == qcol("clinvar_last_snapshot"),
+            "single_snapshot",
+        ),
+        rows_where(qcol("clinvar_snapshot_count") > 1, "several_snapshots"),
+        rows_where(qcol("in_current_clinvar"), "current"),
+    )
     .orderBy(F.desc("rows"))
     .collect()
 )
-flags_on = sum(F.when(qcol(f), 1).otherwise(0) for f in CLASS_FLAGS)
-OVERLAP = (
-    FRAMES[CLINICAL]
-    .agg(
-        F.count(F.lit(1)).alias("rows"),
-        F.sum(F.when(flags_on == 0, 1).otherwise(0)).alias("no_flag"),
-        F.sum(F.when(flags_on > 1, 1).otherwise(0)).alias("several_flags"),
+
+
+def label_total(name):
+    return sum(row[name] for row in CROSSTAB)
+
+
+# COMMAND ----------
+
+# DBTITLE 1,Label text -- rows per value and class flags
+CLINICAL_ROWS = label_total("rows")
+LABEL_COUNTS = [
+    (
+        row["label"] if row["label"] is not None else "(missing)",
+        row["rows"],
+        row["rows"] / CLINICAL_ROWS,
     )
-    .first()
-    .asDict()
-)
+    for row in CROSSTAB[:30]
+]
+for value, rows, share in LABEL_COUNTS:
+    print(f"  {value:<45} {rows:>12,}  {share:.4f}")
+OVERLAP = {name: label_total(name) for name in ("rows", "no_flag", "several_flags")}
 print("rows with no class flag:", OVERLAP["no_flag"])
 print("rows with several class flags:", OVERLAP["several_flags"])
 for row in CROSSTAB:
-    print(row.asDict())
+    print(row["label"], {name: row[name] for name in ("rows", *CLASS_FLAGS)})
 
 # COMMAND ----------
 
 # DBTITLE 1,Class balance -- pathogenic against benign
-TARGET = with_target(FRAMES[CLINICAL], POSITIVE, NEGATIVE)
-balance = TARGET.agg(
-    F.count(F.lit(1)).alias("known"), F.sum("__pos").alias("positive")
-).first()
-KNOWN = balance["known"] or 0
-POSITIVE_ROWS = int(balance["positive"] or 0)
+KNOWN = label_total("known")
+POSITIVE_ROWS = label_total("positive")
 NEGATIVE_ROWS = KNOWN - POSITIVE_ROWS
 IMBALANCE = (
     round(max(POSITIVE_ROWS, NEGATIVE_ROWS) / min(POSITIVE_ROWS, NEGATIVE_ROWS), 3)
@@ -108,17 +128,39 @@ print(f"pathogenic {POSITIVE_ROWS:,}  benign {NEGATIVE_ROWS:,}  ratio {IMBALANCE
 # COMMAND ----------
 
 # DBTITLE 1,Review quality -- all rows and the rate of pathogenic per score
-QUALITY_ALL = value_counts(FRAMES[CLINICAL], "review_quality_score")
-QUALITY_RATE = (
-    TARGET.groupBy(qcol("review_quality_score").alias("score"))
-    .agg(F.count(F.lit(1)).alias("rows"), F.avg("__pos").alias("pathogenic_rate"))
+by_score = (
+    FRAMES[CLINICAL]
+    .groupBy(qcol("review_quality_score").alias("score"))
+    .agg(
+        F.first(as_str("review_quality_score")).alias("score_text"),
+        F.count(F.lit(1)).alias("rows"),
+        rows_where(known_class, "known"),
+        rows_where(known_class & qcol(POSITIVE), "positive"),
+    )
     .orderBy("score")
     .collect()
 )
+QUALITY_ALL = [
+    (
+        row["score_text"] if row["score_text"] is not None else "(missing)",
+        row["rows"],
+        row["rows"] / CLINICAL_ROWS,
+    )
+    for row in sorted(by_score, key=lambda row: -row["rows"])[:30]
+]
+QUALITY_RATE = [
+    {
+        "score": row["score"],
+        "rows": row["known"],
+        "pathogenic_rate": row["positive"] / row["known"],
+    }
+    for row in by_score
+    if row["known"]
+]
 for value, rows, share in QUALITY_ALL:
     print(f"  score {value:<10} {rows:>12,}  {share:.4f}")
 for row in QUALITY_RATE:
-    print(row.asDict())
+    print(row)
 
 # COMMAND ----------
 
@@ -137,23 +179,10 @@ print(len(PAIRS), "pairs; first 10:", PAIRS[:10])
 # COMMAND ----------
 
 # DBTITLE 1,Snapshot history and variants whose term changed
-SNAPSHOTS = (
-    FRAMES[CLINICAL]
-    .agg(
-        F.count(F.lit(1)).alias("rows"),
-        F.sum(
-            F.when(
-                qcol("clinvar_first_snapshot") == qcol("clinvar_last_snapshot"), 1
-            ).otherwise(0)
-        ).alias("single_snapshot"),
-        F.sum(F.when(qcol("clinvar_snapshot_count") > 1, 1).otherwise(0)).alias(
-            "several_snapshots"
-        ),
-        F.sum(F.when(qcol("in_current_clinvar"), 1).otherwise(0)).alias("current"),
-    )
-    .first()
-    .asDict()
-)
+SNAPSHOTS = {
+    name: label_total(name)
+    for name in ("rows", "single_snapshot", "several_snapshots", "current")
+}
 print(SNAPSHOTS)
 CHANGED_KEYS = FRAMES[CHANGES].select("variant_key").distinct()
 CHANGED_CLASS = (
@@ -377,8 +406,10 @@ for name, p in PROFILES.items():
 # DBTITLE 1,Class slice and association with the class
 LABEL = with_target(spark.table(f"{CATALOG}.{SCHEMA}.{CLINICAL}"), POSITIVE, NEGATIVE)
 LABEL = LABEL.select("variant_key", "__pos")
-LABEL_ROWS = LABEL.count()
-if LABEL_ROWS != LABEL.select("variant_key").distinct().count():
+LABEL_ROWS, LABEL_KEYS = LABEL.agg(
+    F.count(F.lit(1)), F.countDistinct("variant_key")
+).first()
+if LABEL_ROWS != LABEL_KEYS:
     raise ValueError(f"variant_key repeats in the class slice: {LABEL_ROWS} rows")
 print(f"labelled variants: {LABEL_ROWS:,}")
 ASSOC, LEAKING = class_association(
@@ -455,7 +486,7 @@ export_group(
 # MAGIC ## EDA -- GENOMICS GENE TABLES
 # MAGIC
 # MAGIC **Purpose:** Profile the gene tables of genomics Gold (`gene_profile`,
-# MAGIC `gene_disease_profile`, `relation_record`): nulls, constant columns,
+# MAGIC `relation_record`): nulls, constant columns,
 # MAGIC key, rates per column kind, coverage by source, the genes each table covers,
 # MAGIC the diseases per gene, and which gene columns carry the pathogenic or benign
 # MAGIC class of the variants of the gene -- as evidence.
@@ -470,7 +501,7 @@ NB_KEY = "03_gene_tables"
 SECTION_TITLE = "Gene tables and the variant class they carry"
 GENE = "gene_profile"
 LINKS = "relation_record"
-TABLES = [GENE, "gene_disease_profile", LINKS]
+TABLES = [GENE, LINKS]
 CLINICAL = "variant_profile"
 POSITIVE = "is_pathogenic"
 NEGATIVE = "is_benign"
@@ -592,7 +623,8 @@ export_group(
 # MAGIC
 # MAGIC **Purpose:** Profile the entity tables of genomics Gold (`disease_profile`,
 # MAGIC `drug_profile`, `protein_profile`, `transcript_profile`, `epitope_profile`,
-# MAGIC `genetic_test_profile`, `clinical_trial_profile`, `entity_article_link`,
+# MAGIC `genetic_test_profile`, `clinical_trial_profile`,
+# MAGIC `clinical_trial_outcome_record`, `entity_article_link`,
 # MAGIC `article_lead_component`): nulls, constant columns,
 # MAGIC key, rates per column kind, coverage by source, the fill of the link columns,
 # MAGIC date-like columns and the shape of the text columns -- as evidence.
@@ -616,6 +648,7 @@ run_groups(
                 "epitope_profile",
                 "genetic_test_profile",
                 "clinical_trial_profile",
+                "clinical_trial_outcome_record",
                 "entity_article_link",
                 "article_lead_component",
             ],
@@ -953,6 +986,7 @@ ALL_TABLES = [
     "benchmark_variant",
     "case_assay_record",
     "cell_line_profile",
+    "clinical_trial_outcome_record",
     "clinical_trial_profile",
     "clinvar_classification_change",
     "disease_profile",
@@ -964,7 +998,6 @@ ALL_TABLES = [
     "entity_identity_record",
     "epitope_profile",
     "relation_record",
-    "gene_disease_profile",
     "gene_measurement",
     "gene_profile",
     "genetic_test_profile",
@@ -987,10 +1020,14 @@ EXTRA_LINKS = [
     ("structural_variant_profile", "overlapping_gene_key", "gene_profile", "gene_key"),
     ("dms_assay_mutant", "assay_id", "dms_assay", "assay_id"),
 ]
+# `gene_disease_profile` has no writer any more: `relation_record` holds its rows. It
+# stays in the schema until it is dropped, so the check below accepts it as covered and
+# accepts its absence.
+RETIRED = ["gene_disease_profile"]
 IN_SCHEMA = sorted(
     r["tableName"] for r in spark.sql(f"SHOW TABLES IN {CATALOG}.{SCHEMA}").collect()
 )
-NOT_COVERED = sorted(set(IN_SCHEMA) - set(ALL_TABLES))
+NOT_COVERED = sorted(set(IN_SCHEMA) - set(ALL_TABLES) - set(RETIRED))
 NOT_FOUND = sorted(set(ALL_TABLES) - set(IN_SCHEMA))
 print(f"tables in the schema: {len(IN_SCHEMA)}; listed here: {len(ALL_TABLES)}")
 print("in the schema, not covered:", NOT_COVERED)

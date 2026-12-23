@@ -81,12 +81,13 @@ conventions:
           "1420", "1550", "1684", "1975", "2014", "2290", "2564", "2667",
           "2928", "3032", "3126", "3631", "3668", "3987", "4271", "4336",
           "4928", "5100", "5792"]
-    cities: [leipzig, essen, hohenpeissenberg, frankfurt_am_main,
-             garmisch_partenkirchen, berlin, stuttgart, bremen, nuremberg,
-             zugspitze, magdeburg, potsdam, kiel, trier, hannover, saarbruecken,
-             goerlitz, erfurt, norderney, rostock_warnemuende, hamburg, sylt,
-             cologne_bonn, dresden, feldberg_schwarzwald, braunschweig, cottbus,
-             munich]
+    # the city at a position belongs to the id at the same position
+    cities: [berlin, braunschweig, bremen, cottbus, dresden, munich, erfurt,
+             essen, feldberg_schwarzwald, frankfurt_am_main,
+             garmisch_partenkirchen, goerlitz, hamburg, hannover,
+             hohenpeissenberg, kiel, cologne_bonn, leipzig, sylt, magdeburg,
+             norderney, nuremberg, potsdam, rostock_warnemuende, saarbruecken,
+             stuttgart, trier, zugspitze]
     mapping_note: >
       one station per city; station<->city is 1:1 in the acquired measurement
       data. The `city` column is added by the Bronze load from the source

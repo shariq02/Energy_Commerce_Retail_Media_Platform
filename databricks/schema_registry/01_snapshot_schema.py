@@ -15,12 +15,20 @@
 # MAGIC **Purpose:** Capture the current schema (schema, table, column, datatype,
 # MAGIC nullable, ordinal position) of every table in each layer and store it as a
 # MAGIC versioned Markdown file. One notebook covers Bronze, Silver, Gold, analytics,
-# MAGIC ML and models. Schemas are found live with `SHOW SCHEMAS` and `SHOW TABLES`. A
-# MAGIC layer with no schema is skipped, so a layer built later needs no new
-# MAGIC notebook. Each series has its own versions: `v001` is the baseline; an
+# MAGIC ML and models. Schemas are found live with `SHOW SCHEMAS` and `SHOW TABLES`. The
+# MAGIC Bronze series also reads the Parquet folders of the Bronze Volume, because Bronze
+# MAGIC holds files and no tables; the schema column of a folder is its logical group
+# MAGIC (`bronze` for energy and commerce, `<ecosystem>_bronze` for the others). A layer
+# MAGIC with no schema is skipped, so a layer built later needs no new notebook. Each
+# MAGIC series has its own versions: `v001` is the baseline; an
 # MAGIC unchanged schema writes nothing; a changed schema is written as the next
-# MAGIC version with a short summary of what changed. Old versions are never
-# MAGIC overwritten.
+# MAGIC version with a short summary of what changed. A version is never overwritten;
+# MAGIC after a run each series keeps its newest 3 files (and the pinned one).
+
+# COMMAND ----------
+
+# DBTITLE 1,Common library
+# MAGIC %run ../_common
 
 # COMMAND ----------
 
@@ -35,6 +43,18 @@ import os as _os
 CATALOG = "energy_commerce_retail_media"
 SHARED_CONFORMED_SCHEMA = "shared_conformed"
 SCHEMAS_SUBDIR = "src/schemas"
+# A series keeps its newest versions; an older file is deleted after each run (the
+# diff of a change stays in the newest file and in git). A file that a test reads by
+# name stays.
+KEEP_VERSIONS = 3
+PINNED_SNAPSHOTS = ("bronze_schema_v005.md",)
+# The logical Bronze group of an ecosystem folder (the other ecosystems use
+# `<ecosystem>_bronze`); the group is the schema column of the Bronze snapshot.
+BRONZE_GROUPS = {
+    "energy": "bronze",
+    "commerce": "bronze",
+    "genomics": "genomics_bronze",
+}
 
 # series -> (folder, file prefix, hash tag, title, which schemas belong to it)
 SERIES = {
@@ -85,41 +105,7 @@ SERIES = {
 # COMMAND ----------
 
 # DBTITLE 1,Repo-root discovery
-
-
-def _repo_root():
-    p = _os.path.abspath(_os.getcwd())
-    for _ in range(12):
-        if _os.path.isdir(_os.path.join(p, "src", "schemas")) and _os.path.isdir(
-            _os.path.join(p, "databricks")
-        ):
-            return p
-        if _os.path.dirname(p) == p:
-            break
-        p = _os.path.dirname(p)
-    try:
-        wp = (
-            dbutils.notebook.entry_point.getDbutils()
-            .notebook()
-            .getContext()
-            .notebookPath()
-            .get()
-        )
-    except Exception as exc:
-        raise RuntimeError(
-            "repo root not found -- run from inside the repo's Databricks Git folder"
-        ) from exc
-    i = wp.rfind("/databricks/")
-    if i > 0:
-        for cand in (wp[:i], "/Workspace" + wp[:i]):
-            if _os.path.isdir(_os.path.join(cand, "src", "schemas")):
-                return cand
-    raise RuntimeError(
-        "repo root not found -- run from inside the repo's Databricks Git folder"
-    )
-
-
-SCHEMAS_DIR = _os.path.join(_repo_root(), SCHEMAS_SUBDIR)
+SCHEMAS_DIR = _os.path.join(find_repo_root(), SCHEMAS_SUBDIR)
 print(f"OK  schemas directory: {SCHEMAS_DIR}")
 
 # COMMAND ----------
@@ -154,6 +140,31 @@ def capture_rows(schemas):
                 out.append(
                     (schema, t, i, f.name, f.dataType.simpleString(), bool(f.nullable))
                 )
+    return out
+
+
+def capture_bronze_folders():
+    """The same rows for every Parquet table folder of the Bronze Volume; the schema
+    column is the logical group of the ecosystem, as in `bronze_merges.yml`."""
+    out = []
+    for table, ecosystem in sorted(bronze_tables().items()):
+        group = BRONZE_GROUPS.get(ecosystem, f"{ecosystem}_bronze")
+        try:
+            fields = read_bronze_folder(bronze_folder(ecosystem, table)).schema.fields
+        except Exception as exc:
+            print(f"  SKIP {ecosystem}/{table}: {exc}")
+            continue
+        for i, f in enumerate(fields, start=1):
+            out.append(
+                (
+                    group,
+                    table,
+                    i,
+                    f.name,
+                    f.dataType.simpleString(),
+                    bool(f.nullable),
+                )
+            )
     return out
 
 
@@ -301,6 +312,8 @@ def snapshot(name):
         return "skipped:no schema"
     folder = _os.path.join(SCHEMAS_DIR, folder_name)
     rows = capture_rows(schemas)
+    if name == "bronze":
+        rows += capture_bronze_folders()
     table_count = len({(r[0], r[1]) for r in rows})
     print(f"{name}: captured {len(rows)} column(s) across {table_count} table(s)")
     current_hash = schema_hash(rows)
@@ -318,6 +331,7 @@ def snapshot(name):
 
     if latest and latest_hash == current_hash:
         print(f"{name}: schema unchanged vs {latest[1]} -- nothing written.")
+        keep_newest_files(folder, f"{prefix}_v", KEEP_VERSIONS, PINNED_SNAPSHOTS)
         return f"unchanged:{latest[1]}"
 
     next_version = (latest[0] + 1) if latest else 1
@@ -335,6 +349,7 @@ def snapshot(name):
         "",
         f"**Captured:** {captured}",
         f"**Catalog / schemas:** `{CATALOG}.{{{', '.join(schemas)}}}`",
+        *([f"**Bronze Volume:** `{bronze_root()}`"] if name == "bronze" else []),
         f"**Tables:** {table_count}  |  **Columns:** {len(rows)}",
         "",
         "## Change summary",
@@ -354,6 +369,7 @@ def snapshot(name):
     with open(out_path, "w", encoding="utf-8") as fh:
         fh.write("\n".join(lines))
     print(f"{name}: wrote {out_path} ({table_count} tables, {len(rows)} columns)")
+    keep_newest_files(folder, f"{prefix}_v", KEEP_VERSIONS, PINNED_SNAPSHOTS)
     return f"written:{out_name}"
 
 

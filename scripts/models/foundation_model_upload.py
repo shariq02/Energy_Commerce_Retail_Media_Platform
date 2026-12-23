@@ -8,17 +8,23 @@ Reads foundation_models.yml, downloads each model at a pinned revision from the
 Hugging Face Hub, or from GitHub when `source: github` (files that match `include`),
 hashes every file, sends the files to
 /Volumes/<catalog>/energy_ml_models/foundation_models/<key>/<revision>/ through the
-Databricks Files API and writes foundation_manifest.json there. A model whose
-revision is not pinned is skipped; --pin writes the latest revision of its `ref`
-into foundation_models.yml first (after y or yes). A licence written as `hub` is read
-from the Hub model card and the command stops when the card names none. A file is sent only when it is
-missing there or its size differs. It prints the plan and asks before writing (y or
-yes); --apply writes without asking, --dry-run never writes. Settings come from .env:
-DATABRICKS_HOST and DATABRICKS_TOKEN for the files; DATABRICKS_TOKEN_SQL and
-DATABRICKS_HTTP_PATH for the volume; HF_TOKEN only for a gated repository.
+Databricks Files API and writes foundation_manifest.json there. For a model whose
+revision is not pinned, it shows the latest revision of its `ref` and asks (y or yes)
+before it writes that revision into foundation_models.yml; on no, the model is
+skipped. A licence written as `hub` is read from the Hub model card and the command
+stops when the card names none. A file is sent only when it is missing there or its
+size differs; a model with no file to send whose manifest entry has the same revision
+is not downloaded again. A model with `fetch: databricks` is pinned here but not
+sent: a Databricks notebook downloads it from the Hub straight into the volume with
+`fetch_into_volume` (large files; an upload from the laptop is too slow). It prints
+the plan and asks before writing (y or yes);
+--apply writes without asking, --dry-run never writes. --model limits the run to one
+model key. Settings come from .env: DATABRICKS_HOST and DATABRICKS_TOKEN for the
+files; DATABRICKS_TOKEN_SQL and DATABRICKS_HTTP_PATH for the volume; HF_TOKEN only
+for a gated repository.
 
 Usage (repository root):
-    python -m scripts.models.foundation_model_upload [--model KEY] [--pin]
+    python -m scripts.models.foundation_model_upload
 """
 
 from __future__ import annotations
@@ -47,6 +53,8 @@ MANIFEST_NAME = "foundation_manifest.json"
 CACHE = Path.home() / ".cache" / "ecrmap" / "foundation"
 TIMEOUT = (30, 900)
 BLOCK = 8 * 1024 * 1024
+FETCH_LAPTOP = "laptop"
+FETCH_DATABRICKS = "databricks"
 
 
 def load_config(path: Path = CONFIG) -> list[dict]:
@@ -61,7 +69,16 @@ def load_config(path: Path = CONFIG) -> list[dict]:
         ]
         if missing:
             raise ValueError(f"{m.get('key')}: missing {missing}")
+        if m.get("fetch", FETCH_LAPTOP) not in (FETCH_LAPTOP, FETCH_DATABRICKS):
+            raise ValueError(f"{m['key']}: fetch must be laptop or databricks")
     return models
+
+
+def model_config(key: str, path: Path = CONFIG) -> dict:
+    found = [m for m in load_config(path) if m["key"] == key]
+    if not found:
+        raise ValueError(f"{key}: not in {path.name}")
+    return found[0]
 
 
 def save_config(models: list[dict], path: Path = CONFIG) -> None:
@@ -89,6 +106,12 @@ def merge_manifest(old: dict | None, entry: dict) -> dict:
     models = dict((old or {}).get("models", {}))
     models[entry["model_key"]] = entry
     return {"models": models}
+
+
+def up_to_date(manifest: dict | None, model: dict) -> bool:
+    """True when the volume manifest has the model at its pinned revision."""
+    entry = ((manifest or {}).get("models") or {}).get(model["key"]) or {}
+    return entry.get("revision") == model["revision"]
 
 
 def manifest_entry(model: dict, revision: str, hashes: dict) -> dict:
@@ -271,12 +294,43 @@ def send(session, api: FilesApi, plan: dict, old_manifest: dict | None) -> dict:
     return merge_manifest(old_manifest, manifest_entry(model, revision, hashes))
 
 
+def fetch_into_volume(model: dict, root: Path = Path(ROOT), session=None) -> str:
+    """Download a pinned model from the Hub straight into the volume and record it
+    in the manifest; runs inside Databricks. A file of the right size stays. The
+    model folder is returned."""
+    if not model.get("revision"):
+        raise ValueError(f"{model['key']}: no pinned revision; run the upload command")
+    session = session or hub_session()
+    plan = plan_model(session, model, None)
+    revision = model["revision"]
+    folder = root / model["key"] / revision
+    hashes = {}
+    for number, file in enumerate(plan["files"], 1):
+        local = download(
+            session,
+            model["repo_id"],
+            revision,
+            file,
+            folder,
+            model.get("source", "hub"),
+        )
+        hashes[file["path"]] = sha256_file(local)
+        print(
+            f"Fetched {number}/{len(plan['files'])}: {model['key']}/{file['path']} "
+            f"({file['size'] / 1e6:.0f} MB)"
+        )
+    manifest_path = root / MANIFEST_NAME
+    old = json.loads(manifest_path.read_text()) if manifest_path.is_file() else None
+    manifest = merge_manifest(old, manifest_entry(plan["model"], revision, hashes))
+    manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+    return str(folder)
+
+
 def main(
     argv: list[str] | None = None, session=None, api=None, make_volume=None
 ) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--model", action="append", help="only this model key")
-    parser.add_argument("--pin", action="store_true", help="pin the latest revision")
     kc.add_write_mode(parser)
     args = parser.parse_args(argv)
 
@@ -293,9 +347,7 @@ def main(
         print(
             f"Not pinned: {m['key']} ({m['repo_id']}@{m['ref']}) latest {m['latest']}"
         )
-    if unpinned and args.pin:
-        if not kc.writing(args):
-            return 0
+    if unpinned and kc.writing(args):
         latest = {m["key"]: m["latest"] for m in unpinned}
         everything = load_config()
         for m in everything:
@@ -306,10 +358,13 @@ def main(
         models = [
             {**m, "revision": latest.get(m["key"], m.get("revision"))} for m in models
         ]
-    ready = [m for m in models if m.get("revision")]
+    in_databricks = [m["key"] for m in models if m.get("fetch") == FETCH_DATABRICKS]
+    if in_databricks:
+        print(f"Fetched by the Databricks notebook: {', '.join(in_databricks)}")
+    ready = [m for m in models if m.get("revision") and m["key"] not in in_databricks]
     if not ready:
-        print("No pinned model to send. Use --pin to pin the latest revisions.")
-        return 1
+        print("No pinned model to send.")
+        return 0 if in_databricks else 1
     if api is None:
         settings = file_settings()
         if settings is None:
@@ -318,7 +373,18 @@ def main(
             )
             return 1
         api = FilesApi(settings)
-    plans = [plan_model(session, m, api) for m in ready]
+    text = api.read_text(f"{ROOT}/{MANIFEST_NAME}")
+    manifest = json.loads(text) if text else None
+    plans = []
+    for m in ready:
+        plan = plan_model(session, m, api)
+        if not plan["todo"] and up_to_date(manifest, m):
+            print(f"Up to date: {m['key']} @ {m['revision'][:12]}")
+            continue
+        plans.append(plan)
+    if not plans:
+        print("Nothing to send.")
+        return 0
     for plan in plans:
         size = sum(f["size"] for f in plan["todo"]) / 1e6
         print(
@@ -329,8 +395,6 @@ def main(
         return 0
     (make_volume or (lambda: tr.create_volume(VOLUME)))()
     api.make_dir(ROOT)
-    text = api.read_text(f"{ROOT}/{MANIFEST_NAME}")
-    manifest = json.loads(text) if text else None
     for plan in plans:
         manifest = send(session, api, plan, manifest)
     api.upload(

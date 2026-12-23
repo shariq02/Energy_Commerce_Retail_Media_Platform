@@ -12,12 +12,12 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** 19 `genomics_gold` tables: ten entity profiles (the entity rows
+# MAGIC **Purpose:** 20 `genomics_gold` tables: ten entity profiles (the entity rows
 # MAGIC with every attribute of their type; somatic mutations are keyed by their Silver
 # MAGIC record id), every relation row (`relation_record`), structural
 # MAGIC variants (variant rows and variant x gene rows), somatic sites, the ClinVar
-# MAGIC class changes in snapshot order and four typed tables that hold the many-side
-# MAGIC Silver rows (`record_kind` names the Silver table of a row). The 19th table,
+# MAGIC class changes in snapshot order and five typed tables that hold the many-side
+# MAGIC Silver rows (`record_kind` names the Silver table of a row). The 20th table,
 # MAGIC `entity_article_link`, holds the part of the Wikipedia corpus that ML needs: the
 # MAGIC kept article whose title equals a gene, drug or disease name, its lead text and a
 # MAGIC type check of the lead (a homonym fails it). It is read in place from
@@ -25,8 +25,8 @@
 
 # COMMAND ----------
 
-# DBTITLE 1,Gold library
-# MAGIC %run ../_gold_common
+# DBTITLE 1,Common library
+# MAGIC %run ../../_common
 
 # COMMAND ----------
 
@@ -141,6 +141,10 @@ MANY_SIDE = {
         "faers_case_drug": SEQUENCE,
         "faers_case_item": RECORD,
         "epitope_mhc_assay": ["assay_id"],
+    },
+    "clinical_trial_outcome_record": {
+        "clinical_trial_outcome": ["outcome_id"],
+        "clinical_trial_outcome_analysis": ["analysis_id"],
     },
     "entity_identity_record": {
         "entity_id_crosswalk": [

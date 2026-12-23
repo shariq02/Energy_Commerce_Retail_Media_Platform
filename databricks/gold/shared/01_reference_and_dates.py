@@ -15,12 +15,12 @@
 # MAGIC **Purpose:** the `shared_conformed` tables: the carrier map and carriers,
 # MAGIC the reference code list, the date dimension (widened to the oldest Gold date),
 # MAGIC the places, the weather series coverage and `metric_definition` (one row per
-# MAGIC energy and commerce metric, read from `analytics_rules.yml`).
+# MAGIC metric of an ecosystem, read from `analytics_rules.yml`).
 
 # COMMAND ----------
 
-# DBTITLE 1,Gold library
-# MAGIC %run ../_gold_common
+# DBTITLE 1,Common library
+# MAGIC %run ../../_common
 
 # COMMAND ----------
 
@@ -106,6 +106,9 @@ dim_date = (
     .withColumn("month_name", F.date_format("calendar_date", "MMMM"))
     .withColumn("day_of_month", F.dayofmonth("calendar_date").cast("short"))
     .withColumn("day_of_year", F.dayofyear("calendar_date").cast("short"))
+    .withColumn(
+        "iso_year", F.expr("extract(YEAROFWEEK FROM calendar_date)").cast("short")
+    )
     .withColumn("iso_week", F.weekofyear("calendar_date").cast("short"))
     .withColumn("day_of_week", F.expr("weekday(calendar_date) + 1").cast("short"))
     .withColumn("day_name", F.date_format("calendar_date", "EEEE"))

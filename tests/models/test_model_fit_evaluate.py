@@ -237,10 +237,16 @@ def test_only_train_and_validation_may_be_read(c):
 
 def test_task_file_is_complete(c):
     tasks = c["TASKS"]
-    assert len(tasks) == 56
-    assert len({t["task_id"] for t in tasks}) == 56
+    assert len(tasks) == 61
+    assert len({t["task_id"] for t in tasks}) == 61
     by_ecosystem = {e: sum(t["ecosystem"] == e for t in tasks) for e in c["ECOSYSTEMS"]}
-    assert by_ecosystem == {"energy": 21, "commerce": 10, "genomics": 25}
+    assert by_ecosystem == {
+        "energy": 21,
+        "commerce": 11,
+        "genomics": 25,
+        "logistics": 3,
+        "literature": 1,
+    }
     runners = load_model_libs()["RUNNERS"]
     for t in tasks:
         assert t["ecosystem"] in c["MODEL_SCHEMAS"]

@@ -14,23 +14,27 @@ SHA-256. The check compares the code with the lock:
   name: it must be a new tool name, and the old tool is marked deprecated;
 - a compatible change (an optional input or output field, a new error code, a
   changed description) needs a higher version and a line in `changes`;
-- a new tool starts at version 1; a removed tool needs the owner's approval, which
-  the writer asks for.
+- a new tool starts at version 1; a removed tool needs the owner's approval.
 
 The rules for what breaks a caller are ours, not MCP rules.
 
+The command prints the check. When only the lock is behind the code, it prints the
+plan and writes the lock after the owner answers y or yes; that answer is also the
+approval to remove a tool. Nothing is written while the check finds an error. The
+`evaluated_version` values already in the lock are kept.
+
 Usage (repository root):
-    python3 -m ai.mcp_servers.contracts
+    python -m ai.mcp_servers.contracts
 """
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
-import importlib
 import json
 import re
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -81,11 +85,12 @@ def definition_hash(definition: dict) -> str:
 
 
 def current_definitions() -> dict[str, dict]:
-    """Tool name -> {server, definition}, from the server modules of this process."""
+    """Tool name -> {server, definition}, from the servers built in this process."""
+    from ai.mcp_servers import server as servers
+
     found: dict[str, dict] = {}
     for server in cm.load_scopes():
-        module = importlib.import_module(f"ai.mcp_servers.{server}")
-        for tool in asyncio.run(module.app.list_tools()):
+        for tool in asyncio.run(servers.build(server).list_tools()):
             dumped = tool.model_dump(mode="json", exclude_none=True)
             found[tool.name] = {
                 "server": server,
@@ -458,7 +463,7 @@ def render_lock(lock: dict) -> str:
     return json.dumps(lock, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
 
 
-def main() -> int:
+def main(ask: Callable[[str], str] = input) -> int:
     a = analyse_repository()
     print(f"tool contracts: {len(a.lock['tools'])} tool(s), lock {LOCK_FILE.name}")
     for text in a.errors:
@@ -471,12 +476,18 @@ def main() -> int:
         print("OK: the code matches the lock")
         return 0
     if a.errors:
-        print("STOP: fix the errors above")
-    else:
-        print(
-            "The lock is behind the code: run python3 -m ai.mcp_servers.contracts_write"
-        )
-    return 1
+        print("STOP: nothing written; fix the errors above")
+        return 1
+    try:
+        answer = ask(f"Write {LOCK_FILE.name}? Answer y or yes: ")
+    except EOFError:
+        answer = ""
+    if answer.strip().lower() not in ("y", "yes"):
+        print("nothing written")
+        return 1
+    LOCK_FILE.write_text(render_lock(a.lock), encoding="utf-8")
+    print(f"written {LOCK_FILE}")
+    return 0
 
 
 if __name__ == "__main__":
