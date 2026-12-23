@@ -9826,6 +9826,8 @@ MISSING_GAP = 0.2
 TEXT_ENUM_MAX = 20
 NEAR_UNIQUE = 0.9
 LIST_LIMIT = 15
+PROFILE_COLUMN_BATCH = 100  # columns of one profile query
+REPEATED_KEY_ROWS = 1.2  # above the error of the approximate distinct count
 GROUP_EDGES = ((1, "1"), (2, "2"), (3, "3 to 5"), (6, "6 or more"))
 
 # COMMAND ----------
@@ -10378,9 +10380,17 @@ def continuity_grid(df, ts_col, step, entity_col=None, grid_start=None, grid_end
     from pyspark.sql import Window as _W
 
     win = _W.partitionBy(*gkeys).orderBy("e") if gkeys else _W.orderBy("e")
+    # Every figure comes from the distinct timestamps, so the series is read once.
     dist = base.select(*gkeys, "e").distinct().withColumn("ss", step_s_col)
     dist = dist.withColumn("d", F.col("e") - F.lag("e").over(win))
-    gap = dist.groupBy(*gkeys).agg(
+    if gkeys:  # rows without an entity are no series: no expected grid, no gaps
+        named = F.col("k").isNotNull()
+        dist = dist.withColumn("ss", F.when(named, F.col("ss")))
+        dist = dist.withColumn("d", F.when(named, F.col("d")))
+    g = dist.groupBy(*gkeys).agg(
+        F.min("e").alias("mn"),
+        F.max("e").alias("mx"),
+        F.count(F.lit(1)).alias("obs"),
         F.first("ss").alias("ss"),
         F.max(F.when(F.col("d") > F.col("ss"), (F.col("d") / F.col("ss")) - 1)).alias(
             "gap_steps"
@@ -10388,15 +10398,6 @@ def continuity_grid(df, ts_col, step, entity_col=None, grid_start=None, grid_end
         F.sum((F.col("d") == F.col("ss")).cast("long")).alias("on_step"),
         F.sum(F.col("d").isNotNull().cast("long")).alias("intervals"),
     )
-    g = base.groupBy(*gkeys).agg(
-        F.min("e").alias("mn"),
-        F.max("e").alias("mx"),
-        F.countDistinct("e").alias("obs"),
-    )
-    if gkeys:
-        g = g.join(gap, on=gkeys, how="left")
-    else:
-        g = g.crossJoin(gap)
     lo = start_e if start_e is not None else F.col("mn")
     hi = end_e if end_e is not None else F.col("mx")
     g = g.withColumn("expected", F.floor((hi - lo) / F.col("ss")) + F.lit(1))
@@ -10921,25 +10922,31 @@ def profile_frame(df, extra=None):
 
 
 def numeric_scan(df, cols):
-    # Per-column numeric parse yield and moments in ONE aggregation. A column is
-    # numeric only if ~all non-empty values parse (>= 95%).
+    # Per-column numeric parse yield and moments in ONE aggregation.
     if not cols:
         return {}
-    exprs = []
+    exprs = [e.alias(name) for name, e in numeric_exprs(cols).items()]
+    return numeric_result(cols, df.agg(*exprs).first().asDict())
+
+
+def numeric_exprs(cols):
+    # {name: aggregate} of numeric_result, to run in the pass of another check.
+    out = {}
     for i, c in enumerate(cols):
         v = to_double(c)
-        good = ~is_missing(c)
-        exprs += [
-            F.sum(good.cast("long")).alias(f"n{i}"),
-            F.sum(v.isNotNull().cast("long")).alias(f"p{i}"),
-            F.min(v).alias(f"lo{i}"),
-            F.max(v).alias(f"hi{i}"),
-            F.avg(v).alias(f"mu{i}"),
-            F.stddev(v).alias(f"sd{i}"),
-            F.sum((v == 0).cast("long")).alias(f"z{i}"),
-            F.sum((v < 0).cast("long")).alias(f"ng{i}"),
-        ]
-    r = df.agg(*exprs).first().asDict()
+        out[f"n{i}"] = F.sum((~is_missing(c)).cast("long"))
+        out[f"p{i}"] = F.sum(v.isNotNull().cast("long"))
+        out[f"lo{i}"] = F.min(v)
+        out[f"hi{i}"] = F.max(v)
+        out[f"mu{i}"] = F.avg(v)
+        out[f"sd{i}"] = F.stddev(v)
+        out[f"z{i}"] = F.sum((v == 0).cast("long"))
+        out[f"ng{i}"] = F.sum((v < 0).cast("long"))
+    return out
+
+
+def numeric_result(cols, r):
+    # A column is numeric only if ~all non-empty values parse (>= 95%).
     out = {}
     for i, c in enumerate(cols):
         nn = r[f"n{i}"] or 0
@@ -10958,14 +10965,23 @@ def numeric_scan(df, cols):
     return out
 
 
+def constant_exprs(cols):
+    # {name: aggregate}: true when a column has at most one value. The smallest and
+    # the largest value are equal then; no exact distinct count is needed.
+    return {
+        f"same{i}": F.min(qcol(c)).eqNullSafe(F.max(qcol(c)))
+        for i, c in enumerate(cols)
+    }
+
+
 def constant_column_names(df, prof):
     # Exact check of the columns that approx_count_distinct shows with one value.
     cands = [c for c in prof["cols"] if prof["acd"][c] <= 1]
     if not cands:
         return []
-    r = df.agg(*[F.countDistinct(qcol(c)).alias(f"k{i}") for i, c in enumerate(cands)])
+    r = df.agg(*[e.alias(name) for name, e in constant_exprs(cands).items()])
     r = r.first().asDict()
-    return sorted(c for i, c in enumerate(cands) if (r[f"k{i}"] or 0) <= 1)
+    return sorted(c for i, c in enumerate(cands) if r[f"same{i}"])
 
 
 def quantiles(df, name, probs=(0.01, 0.25, 0.5, 0.75, 0.99)):
@@ -11448,22 +11464,43 @@ def column_kinds(df):
 
 
 def table_profile(df):
-    prof = profile_frame(df)
-    total = prof["total"]
-    empty = [c for c in prof["cols"] if total and prof["miss"][c] == total]
-    constant = [c for c in constant_column_names(df, prof) if c not in empty]
-    return {
+    """The profile, the boolean rates and the numeric scan of a table. One query does
+    every check of a column; a wide table takes one query per PROFILE_COLUMN_BATCH
+    columns, so each column is read once."""
+    kinds = column_kinds(df)
+    total, missing, distinct, same = 0, {}, {}, []
+    booleans, numerics = {}, {}
+    for group in batches(df.columns, PROFILE_COLUMN_BATCH):
+        flags = [c for c in group if c in kinds["boolean"]]
+        numbers = [c for c in group if c in kinds["numeric"]]
+        part = profile_frame(
+            df.select(*[qcol(c) for c in group]),
+            extra={
+                **constant_exprs(group),
+                **boolean_exprs(flags),
+                **numeric_exprs(numbers),
+            },
+        )
+        total, found = part["total"], part["extra"]
+        missing.update(part["miss"])
+        distinct.update(part["acd"])
+        same += [c for i, c in enumerate(group) if found[f"same{i}"]]
+        booleans.update(boolean_result(flags, found, total))
+        numerics.update(numeric_result(numbers, found))
+    empty = [c for c in df.columns if total and missing[c] == total]
+    profile = {
         "rows": total,
-        "columns": len(prof["cols"]),
-        "kinds": {k: len(v) for k, v in column_kinds(df).items()},
+        "columns": len(df.columns),
+        "kinds": {k: len(v) for k, v in kinds.items()},
         "empty": empty,
-        "constant": constant,
+        "constant": sorted(c for c in same if c not in empty),
+        "missing": missing,
         "null_rate": {
-            c: round(prof["miss"][c] / total, 4) if total else None
-            for c in prof["cols"]
+            c: round(missing[c] / total, 4) if total else None for c in df.columns
         },
-        "distinct": prof["acd"],
+        "distinct": distinct,
     }
+    return profile, booleans, numerics
 
 
 def table_key_report(df, preferred=("source_record_id",)):
@@ -11489,17 +11526,17 @@ def table_key_report(df, preferred=("source_record_id",)):
     return out
 
 
-def boolean_rates(df, cols):
-    if not cols:
-        return {}
-    exprs = [F.count(F.lit(1)).alias("__n")]
+def boolean_exprs(cols):
+    # {name: aggregate} of boolean_result, to run in the pass of another check.
+    out = {}
     for i, c in enumerate(cols):
-        exprs += [
-            F.sum(F.when(qcol(c), 1).otherwise(0)).alias(f"t{i}"),
-            F.sum(F.when(~qcol(c), 1).otherwise(0)).alias(f"f{i}"),
-        ]
-    r = df.agg(*exprs).first().asDict()
-    n = r["__n"] or 0
+        out[f"t{i}"] = F.sum(F.when(qcol(c), 1).otherwise(0))
+        out[f"f{i}"] = F.sum(F.when(~qcol(c), 1).otherwise(0))
+    return out
+
+
+def boolean_result(cols, r, n):
+    # Per flag the share of the n rows that is true, false and null.
     out = {}
     for i, c in enumerate(cols):
         t, f = r[f"t{i}"] or 0, r[f"f{i}"] or 0
@@ -11664,6 +11701,20 @@ def coverage_by_source(df, prof, group_col="source_system", limit=40):
     ]
     if not partly:
         return {}
+    if group_col in prof["constant"] and not prof["missing"][group_col]:
+        # one source: its rates are the rates of the table, no second read
+        return {
+            str(df.select(group_col).first()[0]): {
+                "rows": prof["rows"],
+                "columns": {
+                    c: {
+                        "null_rate": prof["null_rate"][c],
+                        "distinct": prof["distinct"][c],
+                    }
+                    for c in partly[:limit]
+                },
+            }
+        }
     return population_by_group(df, group_col, partly[:limit])
 
 
@@ -11790,16 +11841,19 @@ def quality_block(profiles):
 def key_block(keys):
     rows = []
     for name, k in keys.items():
+        unique = k.get("unique")
+        # an untested key has no duplicate count: "-", never 0
         dup = k.get("duplicates") or {}
+        none_found = "-" if unique is None else 0
         rows.append(
             (
                 name,
                 k["key"] or "-",
-                "yes" if k.get("unique") else "no",
+                "not tested" if unique is None else ("yes" if unique else "no"),
                 k.get("ratio", "-"),
                 k.get("nulls", "-"),
-                dup.get("dup_groups", 0),
-                dup.get("conflicting", 0),
+                dup.get("dup_groups", none_found),
+                dup.get("conflicting", none_found),
             )
         )
     header = ("table", "key", "unique", "distinct/rows", "nulls", "dups", "conflicting")
@@ -11852,11 +11906,13 @@ def distribution_block(profiles, kinds, booleans, scans):
 
 def table_findings_lines(profiles, keys):
     rows = sum(p["rows"] or 0 for p in profiles.values())
-    repeated = [n for n, k in keys.items() if not k.get("unique")]
+    repeated = [n for n, k in keys.items() if k.get("unique") is False]
+    untested = [n for n, k in keys.items() if k.get("unique") is None]
     with_empty = {n: len(p["empty"]) for n, p in profiles.items() if p["empty"]}
     lines = [
         f"- {len(profiles)} tables, {rows:,} rows in total.",
         f"- tables whose best key is not unique: {', '.join(repeated) or 'none'}.",
+        f"- tables whose key is not tested here: {', '.join(untested) or 'none'}.",
         "- tables with fully empty columns: "
         + (", ".join(f"{n} ({c})" for n, c in with_empty.items()) or "none")
         + ".",
@@ -11884,29 +11940,40 @@ def association_lines(label, flags, scores):
     return "\n".join(lines)
 
 
-def profile_standard(frames, tables, coverage=True):
+# (table, Delta version) -> the profile and the key report of this session, so a table
+# that two sections of a notebook use is read once.
+_PROFILED = {}
+
+
+def profile_standard(frames, tables, coverage=True, skip_keys=(), versions=None):
     """The standard profile of a table group: column kinds, profiles, keys, boolean
-    and numeric rates and, when asked, coverage by source. One line per table."""
+    and numeric rates and, when asked, coverage by source. One line per table. A table
+    in `skip_keys` gets no key report: the exact distinct count of its key candidates
+    reads a table of hundreds of millions of rows again, and the grain gate of the
+    layer has already proved its key. `versions` (table -> name and Delta version)
+    lets a later section use the profile of an earlier one again."""
     kinds = {name: column_kinds(frame) for name, frame in frames.items()}
-    profiles = {}
+    profiles, keys, booleans, numerics = {}, {}, {}, {}
     for name, frame in frames.items():
-        profiles[name] = table_profile(frame)
+        known = _PROFILED.setdefault((versions or {}).get(name, name), {})
+        if versions is None:
+            known.clear()
+        if "profile" not in known:
+            known["profile"] = table_profile(frame)
+        profiles[name], booleans[name], numerics[name] = known["profile"]
         p = profiles[name]
         print(
             f"{name}: rows={p['rows']:,} columns={p['columns']} "
             f"empty={len(p['empty'])} constant={len(p['constant'])}"
         )
-    keys = {name: table_key_report(frame) for name, frame in frames.items()}
+        if name in skip_keys:
+            keys[name] = {"key": None, "tested": []}
+            continue
+        if "key" not in known:
+            known["key"] = table_key_report(frame)
+        keys[name] = known["key"]
     for name, key in keys.items():
         print(name, key)
-    booleans = {
-        name: boolean_rates(frame, kinds[name]["boolean"])
-        for name, frame in frames.items()
-    }
-    numerics = {
-        name: numeric_scan(frame, kinds[name]["numeric"])
-        for name, frame in frames.items()
-    }
     for name in tables:
         print(
             name,
@@ -11931,11 +11998,22 @@ def profile_standard(frames, tables, coverage=True):
     return kinds, profiles, keys, booleans, numerics, covered
 
 
-def open_group(catalog, schema, tables, coverage=True):
+def table_version(full):
+    """The name and the current Delta version of a table."""
+    return full, spark.sql(f"DESCRIBE HISTORY {full} LIMIT 1").first()["version"]
+
+
+def open_group(catalog, schema, tables, coverage=True, skip_keys=()):
     """Read a table group and run the standard profile. Returns the frames and the six
     profile results (kinds, profiles, keys, booleans, numerics, coverage)."""
+    versions = {name: table_version(f"{catalog}.{schema}.{name}") for name in tables}
     frames = read_tables(catalog, schema, tables)
-    return (frames, *profile_standard(frames, tables, coverage=coverage))
+    return (
+        frames,
+        *profile_standard(
+            frames, tables, coverage=coverage, skip_keys=skip_keys, versions=versions
+        ),
+    )
 
 
 def leaking_columns(flags, scores):
@@ -12019,6 +12097,205 @@ def leak_entries(leaking, prefix="", noun=""):
     ]
 
 
+# Marks in a column name that the standard readiness entries below read; a mark counts
+# only at the start of a word of the name. A column named after a later event cannot be
+# known when the first event happens; a point-in-time column states which version of a
+# row holds; a process column records a decision of the pipeline, not a measured value;
+# a unit suffix tells the same measure twice.
+LATER_EVENT_WORDS = (
+    "changed",
+    "delay",
+    "delivered",
+    "to_delivery",
+    "completion",
+    "completed",
+    "updated",
+    "answer",
+    "approved",
+    "approval",
+    "handed",
+    "handover",
+    "closed",
+    "cancel",
+    "after",
+)
+POINT_IN_TIME_WORDS = (
+    "valid_from",
+    "valid_to",
+    "snapshot",
+    "is_current",
+    "version",
+    "as_of",
+)
+PROCESS_WORDS = (
+    "quality",
+    "qn",
+    "resolved",
+    "conflict",
+    "imputed",
+    "estimated",
+    "provisional",
+    "suspected",
+    "assumed",
+    "stuck",
+    "outlier",
+    "unmatched",
+)
+UNIT_SUFFIXES = (
+    "_kw",
+    "_mw",
+    "_w",
+    "_kwh",
+    "_mwh",
+    "_km",
+    "_m",
+    "_cm",
+    "_kg",
+    "_g",
+    "_minutes",
+    "_hours",
+    "_days",
+    "_degc",
+    "_native",
+)
+# A Gold table group holds no model label, so these categories are measured later.
+NO_LABEL_HERE = (
+    "not measured here: a Gold table group carries no model label; the ML gate and the "
+    "ML EDA check it on the built datasets."
+)
+
+
+def marked_columns(columns, words):
+    """The columns with one of the words at the start of a word of the name, so
+    `version` marks `latest_version` and not `conversion`."""
+    return [c for c in columns if any(f"_{w}" in f"_{c.lower()}" for w in words)]
+
+
+def profile_readiness(kinds, profiles, numerics, covered):
+    """The readiness entries of the standard profile. Measured: how often a key value
+    repeats, near-unique text, negative values, null rates per source group. Read from
+    the column names only: later-event, point-in-time, process and unit columns. One
+    entry per category; a section's own entry of the same name replaces it."""
+
+    def _names(found):
+        return ", ".join(f"`{c}`" for c in sorted(found)[:LIST_LIMIT]) or "none"
+
+    repeats, split, proxy, later, history = [], [], [], [], []
+    process, units, missing, regime = [], [], [], []
+    for name, p in profiles.items():
+        rows = p["rows"] or 0
+        distinct = p["distinct"]
+        columns = [c for c in p["null_rate"] if c not in PROVENANCE_COLUMNS]
+        key_cols = [c for c in columns if c.endswith(KEY_SUFFIXES)]
+        # rows with a value per distinct value; an empty key repeats nothing
+        per_value = {
+            c: rows * (1 - p["null_rate"][c]) / distinct[c]
+            for c in key_cols
+            if rows and distinct.get(c)
+        }
+        many = {c: n for c, n in per_value.items() if n >= REPEATED_KEY_ROWS}
+        shown = sorted(many.items(), key=lambda t: -t[1])[:LIST_LIMIT]
+        repeats.append(
+            para(
+                f"{name}: {len(many)} key columns repeat a value, rows per value",
+                "(approximate distinct count):",
+                ", ".join(f"`{c}` {n:,.1f}" for c, n in shown) or "none",
+            )
+        )
+        split.append(
+            f"{name}: a split by row divides the rows of one value of "
+            f"{', '.join(f'`{c}`' for c, _n in shown)}; split by group instead"
+            if many
+            else f"{name}: no column ending in _key or _id repeats a value"
+        )
+        shape = shape_lists(p, kinds[name])
+        proxy.append(
+            para(
+                f"{name}: {len(key_cols)} identifier columns,",
+                f"{len(shape['near_unique'])} near-unique text columns",
+                f"({_names(shape['near_unique'])})",
+            )
+        )
+        after = marked_columns(columns, LATER_EVENT_WORDS)
+        later.append(
+            f"{name}: {len(after)} columns named after a later event ({_names(after)})"
+        )
+        versioned = marked_columns(columns, POINT_IN_TIME_WORDS)
+        history.append(
+            para(
+                f"{name}: {len(versioned)} columns named after a version or a validity",
+                f"time ({_names(versioned)})",
+            )
+        )
+        marked = marked_columns(columns, PROCESS_WORDS)
+        process.append(
+            para(
+                f"{name}: {len(marked)} columns named after a pipeline or quality",
+                f"decision ({_names(marked)})",
+            )
+        )
+        bases = {}
+        for c in kinds[name]["numeric"]:
+            for suffix in UNIT_SUFFIXES:
+                if c.endswith(suffix):
+                    bases.setdefault(c[: -len(suffix)], []).append(c)
+                    break
+        pairs = ["/".join(sorted(v)) for v in bases.values() if len(v) > 1]
+        negative = [c for c, v in numerics[name].items() if (v["negative"] or 0) > 0]
+        units.append(
+            para(
+                f"{name}: {len(pairs)} measures with names in two units",
+                f"({'; '.join(sorted(pairs)[:5]) or 'none'});",
+                f"{len(negative)} numeric columns hold negative values",
+            )
+        )
+        groups = (covered or {}).get(name) or {}
+        if groups:
+            compared = next(iter(groups.values()))["columns"]
+            spread = {}
+            for c in compared:
+                rates = [g["columns"][c]["null_rate"] for g in groups.values()]
+                rates = [r for r in rates if r is not None]
+                if len(rates) > 1:
+                    spread[c] = max(rates) - min(rates)
+            wide = sorted(
+                (c for c, s in spread.items() if s >= MISSING_GAP),
+                key=lambda c: -spread[c],
+            )
+            missing.append(
+                para(
+                    f"{name}: {len(wide)} of {len(compared)} partly filled columns have",
+                    f"a null rate that differs by {MISSING_GAP} or more between the",
+                    f"source groups ({_names(wide)}); an is-missing feature carries the",
+                    "source",
+                )
+            )
+            regime.append(
+                para(
+                    f"{name}: source groups {len(groups)}, rows per group",
+                    ", ".join(f"{g} {v['rows']:,}" for g, v in groups.items()),
+                )
+            )
+        else:
+            missing.append(f"{name}: no source groups to compare")
+            regime.append(f"{name}: no source group to compare")
+    return [
+        ("Join multiplication (1:N / M:N expansion)", "; ".join(repeats)),
+        ("Temporal / post-event leakage", "; ".join(later)),
+        ("Proxy leakage", "; ".join(proxy)),
+        ("Split / entity leakage", "; ".join(split)),
+        ("Historical-reference (point-in-time) leakage", "; ".join(history)),
+        ("Missingness leakage", "; ".join(missing)),
+        ("Unit / sign / circular-feature leakage", "; ".join(units)),
+        ("Data-generation-process leakage", "; ".join(process)),
+        ("Source / version / regime change", "; ".join(regime)),
+        ("Target contamination", NO_LABEL_HERE),
+        ("Target / feature temporal misalignment", NO_LABEL_HERE),
+        ("Class / label instability", NO_LABEL_HERE),
+        ("Label availability lag", NO_LABEL_HERE),
+    ]
+
+
 def export_group(
     source,
     nb_key,
@@ -12053,10 +12330,15 @@ def export_group(
         figures = rows_per_table_figure(profiles, f"{source}_{nb_key[:2]}_rows.png")
     ready = {
         "Grain / grain drift": "; ".join(
-            f"`{n}` key `{k['key']}` unique: {k.get('unique')}" for n, k in keys.items()
+            f"`{n}` key not tested here"
+            if k.get("unique") is None
+            else f"`{n}` key `{k['key']}` unique: {k['unique']}"
+            for n, k in keys.items()
         ),
         "Duplicate-event leakage": "; ".join(
-            para(
+            f"{n} not tested here"
+            if k.get("unique") is None
+            else para(
                 f"{n} dup groups {(k.get('duplicates') or {}).get('dup_groups', 0)},",
                 f"conflicting {(k.get('duplicates') or {}).get('conflicting', 0)}",
             )
@@ -12070,6 +12352,7 @@ def export_group(
             for n, p in profiles.items()
         ),
     }
+    ready.update(dict(profile_readiness(kinds, profiles, numerics, covered)))
     ready.update(dict(readiness))
     ready["Sample-vs-full divergence"] = (
         "every count and rate is read from the whole table; no sample is used."
@@ -12124,10 +12407,17 @@ def export_group(
 
 def run_groups(catalog, source, sections):
     """The standard EDA of every plain table group of a notebook: read, profile and
-    export. A section is a dict with `schema`, `nb_key`, `title` and `tables`."""
+    export. A section is a dict with `schema`, `nb_key`, `title` and `tables`, and may
+    set `coverage`, `links` and `skip_keys`."""
     for s in sections:
         print("=" * 90, f"\n{s['nb_key']}: {s['title']}")
-        _, *std = open_group(catalog, s["schema"], s["tables"], s.get("coverage", True))
+        _, *std = open_group(
+            catalog,
+            s["schema"],
+            s["tables"],
+            coverage=s.get("coverage", True),
+            skip_keys=s.get("skip_keys", ()),
+        )
         export_group(source, s["nb_key"], s["title"], std, links=s.get("links", True))
 
 
@@ -12351,7 +12641,7 @@ def link_integrity(child_df, child_col, parent_df, parent_col, child, parent):
         .asDict()
     )
     parent_keys = parents.count()
-    referenced = joined.where(~orphan).count()
+    referenced = int(s["keys"] or 0) - int(s["orphan_keys"] or 0)
     return {
         "child": child,
         "parent": parent,
@@ -12995,7 +13285,46 @@ def ml_eda_blocks(results):
     blocks = [(titles[k], md_table(headers[k], rows[k])) for k in titles if rows[k]]
     contaminated = [f"{r[0]}: {r[2]}" for r in rows["association"] if r[2]]
     gapped = sorted({r[0] for r in rows["gaps"] if r[4]})
+    unstable, lagged, misaligned = [], [], []
+    for ds, r in results.items():
+        means = [
+            p["mean"]
+            for p in r.get("partitions", {}).values()
+            if p.get("mean") is not None
+        ]
+        fold_means = [m for _n, m in r.get("folds", {}).values() if m is not None]
+        spread = max(means) - min(means) if len(means) > 1 else None
+        fold_spread = max(fold_means) - min(fold_means) if len(fold_means) > 1 else None
+        if spread or fold_spread:
+            unstable.append(
+                f"{ds}: between partitions {fmt_num(spread)},"
+                f" between train folds {fmt_num(fold_spread)}"
+            )
+        target = r.get("target")
+        if target and marked_columns([target], LATER_EVENT_WORDS):
+            lagged.append(f"{ds}: `{target}`")
+        moved = sum(
+            1
+            for by_partition in r.get("shift", {}).values()
+            for shift, _outside in by_partition.values()
+            if shift is not None and abs(shift) >= 1
+        )
+        misaligned.append(f"{ds}: {moved}")
     ready = [
+        (
+            "Class / label instability",
+            "the target mean moves by: " + ("; ".join(unstable) or "nothing"),
+        ),
+        (
+            "Label availability lag",
+            "the lag itself is not measured here; targets named after a later event: "
+            + ("; ".join(lagged) or "none"),
+        ),
+        (
+            "Target / feature temporal misalignment",
+            "feature and partition pairs whose mean moves by one train deviation or "
+            "more from train, per dataset: " + ("; ".join(misaligned) or "none"),
+        ),
         (
             "Target contamination",
             f"numeric features at or above {LEAK_CORRELATION} with the target (train): "

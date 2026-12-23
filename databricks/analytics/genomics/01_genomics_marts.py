@@ -185,21 +185,46 @@ TABLES["disease_overview"] = (
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- genetic_test_panel (one row per test and gene)
+# Gold holds the genes and the conditions of a test in rows of their own (`link_kind`),
+# and a condition row carries no gene. The conditions are therefore counted per test and
+# joined to every gene of that test: a condition belongs to the test, not to one gene.
 panel_grain = ["test_key", "gene_key"]
+test_conditions = (
+    genetic_test.filter(F.col("link_kind") == "condition")
+    .groupBy("test_key")
+    .agg(
+        F.countDistinct("condition_name").alias("condition_count"),
+        sorted_values("condition_name").alias("condition_names"),
+        sorted_values("disease_key").alias("disease_keys"),
+    )
+)
+test_genes = (
+    genetic_test.filter(F.col("gene_key").isNotNull())
+    .groupBy(*panel_grain)
+    .agg(
+        F.min("gene_symbol").alias("gene_symbol"),
+        F.min("test_type").alias("test_type"),
+        F.min("latest_version").alias("latest_version"),
+    )
+    .withColumn(
+        "panel_gene_count", F.count(F.lit(1)).over(Window.partitionBy("test_key"))
+    )
+)
+# without a match the three condition columns would be empty in every row
+matched_tests = test_conditions.join(test_genes, "test_key", "left_semi").count()
+check(
+    COMPONENT,
+    SOURCE,
+    "gene_tests_with_a_condition",
+    matched_tests > 0,
+    detail=f"tests with a gene and a condition={matched_tests}",
+    metric_value=float(matched_tests),
+    rid=RID,
+)
 TABLES["genetic_test_panel"] = (
     add_provenance(
-        genetic_test.filter(F.col("gene_key").isNotNull())
-        .groupBy(*panel_grain)
-        .agg(
-            F.min("gene_symbol").alias("gene_symbol"),
-            F.min("test_type").alias("test_type"),
-            F.min("latest_version").alias("latest_version"),
-            F.countDistinct("condition_name").alias("condition_count"),
-            sorted_values("condition_name").alias("condition_names"),
-            sorted_values("disease_key").alias("disease_keys"),
-        )
-        .withColumn(
-            "panel_gene_count", F.count(F.lit(1)).over(Window.partitionBy("test_key"))
+        test_genes.join(test_conditions, "test_key", "left").fillna(
+            {"condition_count": 0}
         ),
         SOURCE,
         RID,

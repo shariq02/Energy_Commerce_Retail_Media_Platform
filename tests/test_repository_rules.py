@@ -2495,9 +2495,125 @@ def test_the_ml_eda_blocks_hold_the_tables_of_the_results(eda):
     assert "| demo | test | 4 | 0.25" in rows
     effect = blocks["Wikipedia lead components: correlation and shift"]
     assert "| demo | 16 | `wikipedia_lead_component_03` | -0.3" in effect
-    assert "demo: 1" in blocks["ML-Readiness Evidence"]
-    assert "['demo']" in blocks["ML-Readiness Evidence"]
+    evidence = blocks["ML-Readiness Evidence"]
+    assert "demo: 1" in evidence
+    assert "['demo']" in evidence
+    assert (
+        "**Class / label instability:** the target mean moves by: nothing" in evidence
+    )
+    assert "**Label availability lag:** the lag itself is not measured" in evidence
+    assert "or more from train, per dataset: demo: 1; bare: 0" in evidence
     assert blocks["Datasets without a readable target"] == "bare"
+
+
+def test_the_standard_readiness_entries_read_the_profile_of_the_group(eda):
+    kinds = {"demo": {"text": ["title"], "numeric": ["load_kw", "load_mw", "delay"]}}
+    profiles = {
+        "demo": {
+            "rows": 100,
+            "distinct": {
+                "event_key": 40,
+                "sparse_key": 10,
+                "title": 95,
+                "changed_time": 40,
+                "valid_from": 3,
+                "quality_code": 2,
+                "load_kw": 7,
+                "load_mw": 7,
+                "delay": 9,
+            },
+            "null_rate": {
+                "event_key": 0.0,
+                "sparse_key": 0.9,
+                "title": 0.0,
+                "changed_time": 0.1,
+                "valid_from": 0.0,
+                "quality_code": 0.0,
+                "load_kw": 0.0,
+                "load_mw": 0.0,
+                "delay": 0.0,
+            },
+        }
+    }
+    numerics = {"demo": {"delay": {"negative": 4, "zero": 0}}}
+    covered = {
+        "demo": {
+            "ga4": {"rows": 60, "columns": {"delay": {"null_rate": 0.0}}},
+            "rees46": {"rows": 40, "columns": {"delay": {"null_rate": 0.9}}},
+        }
+    }
+    found = dict(eda["profile_readiness"](kinds, profiles, numerics, covered))
+    repeats = found["Join multiplication (1:N / M:N expansion)"]
+    assert "`event_key` 2.5" in repeats
+    assert "sparse_key" not in repeats
+    assert "2 columns" in found["Temporal / post-event leakage"]
+    assert "`changed_time`, `delay`" in found["Temporal / post-event leakage"]
+    assert "1 near-unique text columns" in found["Proxy leakage"]
+    assert "`valid_from`" in found["Historical-reference (point-in-time) leakage"]
+    assert "`quality_code`" in found["Data-generation-process leakage"]
+    units = found["Unit / sign / circular-feature leakage"]
+    assert "load_kw/load_mw" in units
+    assert "1 numeric columns hold negative values" in units
+    assert "`delay`" in found["Missingness leakage"]
+    assert "ga4 60" in found["Source / version / regime change"]
+    assert "one value of `event_key`" in found["Split / entity leakage"]
+    assert found["Target contamination"] == eda["NO_LABEL_HERE"]
+
+
+def test_a_mark_counts_only_at_the_start_of_a_word_of_the_name(eda):
+    names = ["latest_version", "conversion_rate", "disclosed_value", "closed_date"]
+    assert eda["marked_columns"](names, ("version", "closed")) == [
+        "latest_version",
+        "closed_date",
+    ]
+
+
+def test_the_combined_profile_query_gives_the_rates_of_the_separate_checks(eda):
+    row = {"t0": 6, "f0": 3, "t1": None, "f1": None}
+    row.update({"n0": 8, "p0": 8, "lo0": -1.0, "hi0": 4.0, "mu0": 1.0, "sd0": 0.5})
+    row.update({"z0": 2, "ng0": 1})
+    assert eda["boolean_result"](["is_late", "is_empty"], row, 10) == {
+        "is_late": {"true": 0.6, "false": 0.3, "null": 0.1},
+        "is_empty": {"true": 0.0, "false": 0.0, "null": 1.0},
+    }
+    number = eda["numeric_result"](["delay"], row)["delay"]
+    assert (number["is_numeric"], number["zero"], number["negative"]) == (True, 2, 1)
+
+
+class _OneSourceTable:
+    columns = ("source_system", "delay")
+
+    def select(self, _name):
+        return self
+
+    def first(self):
+        return ("demo_source",)
+
+
+def test_a_table_with_one_source_is_not_read_again_for_the_source_groups(eda):
+    prof = {
+        "rows": 10,
+        "constant": ["source_system"],
+        "missing": {"source_system": 0, "delay": 4},
+        "null_rate": {"source_system": 0.0, "delay": 0.4},
+        "distinct": {"source_system": 1, "delay": 5},
+    }
+    assert eda["coverage_by_source"](_OneSourceTable(), prof) == {
+        "demo_source": {
+            "rows": 10,
+            "columns": {"delay": {"null_rate": 0.4, "distinct": 5}},
+        }
+    }
+
+
+def test_an_untested_key_never_shows_a_duplicate_count_of_zero(eda):
+    keys = {
+        "large": {"key": None, "tested": []},
+        "small": {"key": "a_key", "unique": True, "ratio": 1.0, "nulls": 0},
+    }
+    text = eda["key_block"](keys)
+    assert "| large | - | not tested | - | - | - | - |" in text
+    assert "| small | a_key | yes | 1.0 | 0 | 0 | 0 |" in text
 
 
 _DB = REPO_ROOT / "databricks"

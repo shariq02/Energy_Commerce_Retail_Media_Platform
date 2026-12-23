@@ -399,15 +399,30 @@ if len(edge_key) == 3:
     print(dup_edges)
 else:
     print("edge key columns not all located:", edge_key)
-types = []
-if role["type"]:
-    agg = [F.count(F.lit(1)).alias("edges")]
-    if role["count"]:
-        agg.append(F.sum(to_double(role["count"])).alias("clicks"))
-    rows = d0.groupBy(qcol(role["type"]).alias("t")).agg(*agg).orderBy(F.desc("edges"))
-    types = [r.asDict() for r in rows.limit(40).collect()]
-    for t in types:
-        print(t)
+# one query per edge type: edges, clicks, missing ids and self-loops
+id_cols = [r for r in ("prev_id", "curr_id") if role[r]]
+loop_pairs = [
+    (a, b)
+    for a, b in (("prev_id", "curr_id"), ("prev_title", "curr_title"))
+    if role[a] and role[b]
+]
+agg = [F.count(F.lit(1)).alias("edges")]
+if role["count"]:
+    agg.append(F.sum(to_double(role["count"])).alias("clicks"))
+agg += [F.sum(is_missing(role[r]).cast("long")).alias(f"{r}_missing") for r in id_cols]
+agg += [
+    F.sum(
+        ((as_str(role[a]) == as_str(role[b])) & ~is_missing(role[a])).cast("long")
+    ).alias(f"{a}=={b}")
+    for a, b in loop_pairs
+]
+edge_type = qcol(role["type"]) if role["type"] else F.lit(None).cast("string")
+type_rows = [r.asDict() for r in d0.groupBy(edge_type.alias("t")).agg(*agg).collect()]
+type_rows.sort(key=lambda r: -r["edges"])
+type_fields = ["t", "edges", *(["clicks"] if role["count"] else [])]
+types = [{k: r[k] for k in type_fields} for r in type_rows[:40] if role["type"]]
+for t in types:
+    print(t)
 num = {}
 quant = {}
 if role["count"]:
@@ -416,24 +431,14 @@ if role["count"]:
     if num[role["count"]]["is_numeric"]:
         quant = quantiles(d0, role["count"])
         print(quant)
-self_loops = None
-pairs = [("prev_id", "curr_id"), ("prev_title", "curr_title")]
-for a, b in pairs:
-    if role[a] and role[b]:
-        same = (as_str(role[a]) == as_str(role[b])) & ~is_missing(role[a])
-        n = d0.agg(F.sum(same.cast("long")).alias("n")).first()["n"]
-        self_loops = {**(self_loops or {}), f"{a}=={b}": n}
+self_loops = {
+    f"{a}=={b}": sum(r[f"{a}=={b}"] or 0 for r in type_rows) for a, b in loop_pairs
+} or None
 print(self_loops)
 id_missing = []
-if role["type"] and (role["prev_id"] or role["curr_id"]):
-    agg = [F.count(F.lit(1)).alias("edges")]
-    agg += [
-        F.sum(is_missing(role[r]).cast("long")).alias(f"{r}_missing")
-        for r in ("prev_id", "curr_id")
-        if role[r]
-    ]
-    rows = d0.groupBy(qcol(role["type"]).alias("t")).agg(*agg).orderBy(F.desc("edges"))
-    id_missing = [r.asDict() for r in rows.limit(40).collect()]
+if role["type"] and id_cols:
+    id_fields = ["t", "edges", *[f"{r}_missing" for r in id_cols]]
+    id_missing = [{k: r[k] for k in id_fields} for r in type_rows[:40]]
     for r in id_missing:
         print(r)
 spread = []
