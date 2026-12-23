@@ -1,39 +1,63 @@
-# Analytics schema snapshot v004
+# Analytics schema snapshot v007
 
-<!-- analytics-schema-hash: c840cccc8392a9bfa5b7978a4b1fe8c562f3554522bfe3c77c5c0f329f87bdd4 -->
+<!-- analytics-schema-hash: f4af2719cbe22675b5aeb66b94b5a22baf0a9ab355a94134f06599e3341db5a0 -->
 
-**Captured:** 2026-11-19T22:15:03Z
-**Catalog / schemas:** `energy_commerce_retail_media.{commerce_analytics, energy_analytics, genomics_analytics}`
-**Tables:** 29  |  **Columns:** 527
+**Captured:** 2026-12-23T12:27:28Z
+**Catalog / schemas:** `energy_commerce_retail_media.{commerce_analytics, energy_analytics, genomics_analytics, literature_analytics, logistics_analytics}`
+**Tables:** 34  |  **Columns:** 712
 
 ## Change summary
 
-Compared with v003.
+Compared with v006.
 
-**Tables added:** (none)
+**Tables added:** commerce_analytics.experiment_result, energy_analytics.solar_adoption_monthly, genomics_analytics.clinical_trial_result_summary, genomics_analytics.drug_event_signal, literature_analytics.literature_topic_yearly, logistics_analytics.rail_safety_yearly, logistics_analytics.transport_delay_daily
 **Tables removed:** (none)
 
-**commerce_analytics.product_demand_daily**
-- column added: `category_l1_cart_distinct_product_count` (bigint, nullable)
-- column added: `category_l1_cart_session_count` (bigint, nullable)
-- column added: `category_l1_purchase_distinct_product_count` (bigint, nullable)
-- column added: `category_l1_purchase_session_count` (bigint, nullable)
-- column added: `category_l1_view_distinct_product_count` (bigint, nullable)
-- column added: `category_l1_view_session_count` (bigint, nullable)
-- column added: `session_count` (bigint, nullable)
+**commerce_analytics.customer_journey_daily**
+- column added: `cart_and_purchase_session_count` (bigint, nullable)
+- column added: `view_and_cart_session_count` (bigint, nullable)
+- column added: `view_and_purchase_session_count` (bigint, nullable)
+- column added: `view_to_purchase_rate` (double, nullable)
+- 10 column(s) changed ordinal position
+
+**energy_analytics.capacity_margin_yearly**
+- column added: `firm_capacity_margin_mw` (double, nullable)
+- column added: `firm_capacity_mw` (double, nullable)
+- column added: `highest_daily_mean_load_mw` (double, nullable)
+- column added: `hourly_load_count` (bigint, nullable)
+- column added: `peak_year_is_complete` (boolean, nullable)
 - 9 column(s) changed ordinal position
 
-**energy_analytics.market_price_daily**
-- column added: `consumption_mwh` (double, nullable)
-- column added: `generation_mwh` (double, nullable)
-- column added: `interval_seconds` (int, nullable)
-- column added: `physical_net_import_mwh` (double, nullable)
-- column added: `price_renewable_share_correlation` (double, nullable)
-- column added: `price_residual_load_correlation` (double, nullable)
-- column added: `renewable_generation_mwh` (double, nullable)
-- column added: `renewable_share` (double, nullable)
-- column added: `residual_load_mwh` (double, nullable)
-- 16 column(s) changed ordinal position
+**energy_analytics.capacity_utilisation_monthly**
+- column added: `hours_with_data` (double, nullable)
+- column added: `mean_capacity_net_mw` (double, nullable)
+- column added: `possible_generation_mwh` (double, nullable)
+- column added: `utilisation_is_above_one` (boolean, nullable)
+- 8 column(s) changed ordinal position
+
+**energy_analytics.cross_border_trade**
+- column added: `commercial_net_import_mwh` (double, nullable)
+- 5 column(s) changed ordinal position
+
+**energy_analytics.extreme_weather_stress_event**
+- column added: `threshold_year_count` (int, nullable)
+- 8 column(s) changed ordinal position
+
+**energy_analytics.fleet_lifecycle_event**
+- column added: `event_date_source` (string, nullable)
+- column added: `event_unit_count` (bigint, nullable)
+- 18 column(s) changed ordinal position
+
+**energy_analytics.forecast_accuracy**
+- column added: `baseline_interval_count` (bigint, nullable)
+- column added: `baseline_mean_absolute_error_mwh` (double, nullable)
+- column added: `compared_mean_absolute_error_mwh` (double, nullable)
+- column added: `error_reduction_against_baseline` (double, nullable)
+- 3 column(s) changed ordinal position
+
+**energy_analytics.operator_concentration**
+- column added: `capacity_share_without_operator` (double, nullable)
+- 9 column(s) changed ordinal position
 
 ## Schema
 
@@ -47,16 +71,57 @@ Compared with v003.
 | commerce_analytics | customer_journey_daily | 6 | checkout_session_count | bigint | true |
 | commerce_analytics | customer_journey_daily | 7 | purchase_session_count | bigint | true |
 | commerce_analytics | customer_journey_daily | 8 | view_session_count | bigint | true |
-| commerce_analytics | customer_journey_daily | 9 | single_event_session_count | bigint | true |
-| commerce_analytics | customer_journey_daily | 10 | mean_events_per_session | double | true |
-| commerce_analytics | customer_journey_daily | 11 | transaction_count | bigint | true |
-| commerce_analytics | customer_journey_daily | 12 | revenue | double | true |
-| commerce_analytics | customer_journey_daily | 13 | purchase_session_share | double | true |
-| commerce_analytics | customer_journey_daily | 14 | view_to_cart_rate | double | true |
-| commerce_analytics | customer_journey_daily | 15 | cart_to_purchase_rate | double | true |
-| commerce_analytics | customer_journey_daily | 16 | ecosystem | string | true |
-| commerce_analytics | customer_journey_daily | 17 | _analytics_loaded_at | timestamp | true |
-| commerce_analytics | customer_journey_daily | 18 | _analytics_run_id | string | true |
+| commerce_analytics | customer_journey_daily | 9 | view_and_cart_session_count | bigint | true |
+| commerce_analytics | customer_journey_daily | 10 | cart_and_purchase_session_count | bigint | true |
+| commerce_analytics | customer_journey_daily | 11 | view_and_purchase_session_count | bigint | true |
+| commerce_analytics | customer_journey_daily | 12 | single_event_session_count | bigint | true |
+| commerce_analytics | customer_journey_daily | 13 | mean_events_per_session | double | true |
+| commerce_analytics | customer_journey_daily | 14 | transaction_count | bigint | true |
+| commerce_analytics | customer_journey_daily | 15 | revenue | double | true |
+| commerce_analytics | customer_journey_daily | 16 | purchase_session_share | double | true |
+| commerce_analytics | customer_journey_daily | 17 | view_to_cart_rate | double | true |
+| commerce_analytics | customer_journey_daily | 18 | cart_to_purchase_rate | double | true |
+| commerce_analytics | customer_journey_daily | 19 | view_to_purchase_rate | double | true |
+| commerce_analytics | customer_journey_daily | 20 | ecosystem | string | true |
+| commerce_analytics | customer_journey_daily | 21 | _analytics_loaded_at | timestamp | true |
+| commerce_analytics | customer_journey_daily | 22 | _analytics_run_id | string | true |
+| commerce_analytics | experiment_result | 1 | treatment_group | string | true |
+| commerce_analytics | experiment_result | 2 | metric | string | true |
+| commerce_analytics | experiment_result | 3 | treatment_count | double | true |
+| commerce_analytics | experiment_result | 4 | treatment_mean | double | true |
+| commerce_analytics | experiment_result | 5 | treatment_variance | double | true |
+| commerce_analytics | experiment_result | 6 | control_count | double | true |
+| commerce_analytics | experiment_result | 7 | control_mean | double | true |
+| commerce_analytics | experiment_result | 8 | control_variance | double | true |
+| commerce_analytics | experiment_result | 9 | mean_difference | double | true |
+| commerce_analytics | experiment_result | 10 | relative_mean_difference | double | true |
+| commerce_analytics | experiment_result | 11 | standardized_effect_size | double | true |
+| commerce_analytics | experiment_result | 12 | difference_standard_error | double | true |
+| commerce_analytics | experiment_result | 13 | difference_confidence_lower | double | true |
+| commerce_analytics | experiment_result | 14 | difference_confidence_upper | double | true |
+| commerce_analytics | experiment_result | 15 | p_value | double | true |
+| commerce_analytics | experiment_result | 16 | largest_group_difference | double | true |
+| commerce_analytics | experiment_result | 17 | source_system | string | true |
+| commerce_analytics | experiment_result | 18 | experiment_id | string | true |
+| commerce_analytics | experiment_result | 19 | control_group | string | true |
+| commerce_analytics | experiment_result | 20 | question | string | true |
+| commerce_analytics | experiment_result | 21 | time_since_start_days | double | true |
+| commerce_analytics | experiment_result | 22 | segment_type | string | true |
+| commerce_analytics | experiment_result | 23 | segment | string | true |
+| commerce_analytics | experiment_result | 24 | is_final_time_point | boolean | true |
+| commerce_analytics | experiment_result | 25 | treatment_share | double | true |
+| commerce_analytics | experiment_result | 26 | expected_treatment_share | double | true |
+| commerce_analytics | experiment_result | 27 | sample_ratio_p_value | double | true |
+| commerce_analytics | experiment_result | 28 | sample_ratio_is_faulty | boolean | true |
+| commerce_analytics | experiment_result | 29 | groups_are_balanced | boolean | true |
+| commerce_analytics | experiment_result | 30 | p_value_adjusted | double | true |
+| commerce_analytics | experiment_result | 31 | is_significant | boolean | true |
+| commerce_analytics | experiment_result | 32 | method | string | true |
+| commerce_analytics | experiment_result | 33 | confidence_level | double | true |
+| commerce_analytics | experiment_result | 34 | p_value_adjustment | string | true |
+| commerce_analytics | experiment_result | 35 | ecosystem | string | true |
+| commerce_analytics | experiment_result | 36 | _analytics_loaded_at | timestamp | true |
+| commerce_analytics | experiment_result | 37 | _analytics_run_id | string | true |
 | commerce_analytics | ga4_demand_daily | 1 | geo_country | string | true |
 | commerce_analytics | ga4_demand_daily | 2 | local_date | date | true |
 | commerce_analytics | ga4_demand_daily | 3 | session_count | bigint | true |
@@ -67,15 +132,6 @@ Compared with v003.
 | commerce_analytics | ga4_demand_daily | 8 | ecosystem | string | true |
 | commerce_analytics | ga4_demand_daily | 9 | _analytics_loaded_at | timestamp | true |
 | commerce_analytics | ga4_demand_daily | 10 | _analytics_run_id | string | true |
-| commerce_analytics | metric_definition | 1 | metric_key | string | true |
-| commerce_analytics | metric_definition | 2 | definition | string | true |
-| commerce_analytics | metric_definition | 3 | formula | string | true |
-| commerce_analytics | metric_definition | 4 | source_mart | string | true |
-| commerce_analytics | metric_definition | 5 | grain | string | true |
-| commerce_analytics | metric_definition | 6 | source_system | string | true |
-| commerce_analytics | metric_definition | 7 | ecosystem | string | true |
-| commerce_analytics | metric_definition | 8 | _analytics_loaded_at | timestamp | true |
-| commerce_analytics | metric_definition | 9 | _analytics_run_id | string | true |
 | commerce_analytics | product_demand_daily | 1 | category_l1 | string | true |
 | commerce_analytics | product_demand_daily | 2 | local_date | date | true |
 | commerce_analytics | product_demand_daily | 3 | category_l2 | string | true |
@@ -97,27 +153,37 @@ Compared with v003.
 | commerce_analytics | product_demand_daily | 19 | ecosystem | string | true |
 | commerce_analytics | product_demand_daily | 20 | _analytics_loaded_at | timestamp | true |
 | commerce_analytics | product_demand_daily | 21 | _analytics_run_id | string | true |
-| commerce_analytics | rees46_demand_daily | 1 | local_date | date | true |
-| commerce_analytics | rees46_demand_daily | 2 | category_l1 | string | true |
-| commerce_analytics | rees46_demand_daily | 3 | event_type | string | true |
-| commerce_analytics | rees46_demand_daily | 4 | event_count | bigint | true |
-| commerce_analytics | rees46_demand_daily | 5 | session_count | bigint | true |
-| commerce_analytics | rees46_demand_daily | 6 | distinct_product_count | bigint | true |
-| commerce_analytics | rees46_demand_daily | 7 | source_system | string | true |
-| commerce_analytics | rees46_demand_daily | 8 | ecosystem | string | true |
-| commerce_analytics | rees46_demand_daily | 9 | _analytics_loaded_at | timestamp | true |
-| commerce_analytics | rees46_demand_daily | 10 | _analytics_run_id | string | true |
+| commerce_analytics | retail_energy_monthly | 1 | observation_month | date | true |
+| commerce_analytics | retail_energy_monthly | 2 | country_code | string | true |
+| commerce_analytics | retail_energy_monthly | 3 | retail_trade_volume_index | double | true |
+| commerce_analytics | retail_energy_monthly | 4 | retail_trade_unit_code | string | true |
+| commerce_analytics | retail_energy_monthly | 5 | retail_trade_observation_flag | string | true |
+| commerce_analytics | retail_energy_monthly | 6 | mean_price_eur_per_mwh | double | true |
+| commerce_analytics | retail_energy_monthly | 7 | price_day_count | bigint | true |
+| commerce_analytics | retail_energy_monthly | 8 | mean_air_temperature_degc | double | true |
+| commerce_analytics | retail_energy_monthly | 9 | temperature_day_count | bigint | true |
+| commerce_analytics | retail_energy_monthly | 10 | consumption_mwh | double | true |
+| commerce_analytics | retail_energy_monthly | 11 | consumption_day_count | bigint | true |
+| commerce_analytics | retail_energy_monthly | 12 | source_system | string | true |
+| commerce_analytics | retail_energy_monthly | 13 | ecosystem | string | true |
+| commerce_analytics | retail_energy_monthly | 14 | _analytics_loaded_at | timestamp | true |
+| commerce_analytics | retail_energy_monthly | 15 | _analytics_run_id | string | true |
 | energy_analytics | capacity_margin_yearly | 1 | year | int | true |
 | energy_analytics | capacity_margin_yearly | 2 | installed_capacity_mw | double | true |
-| energy_analytics | capacity_margin_yearly | 3 | peak_load_mw | double | true |
-| energy_analytics | capacity_margin_yearly | 4 | planned_additions_mw | double | true |
-| energy_analytics | capacity_margin_yearly | 5 | planned_retirements_mw | double | true |
-| energy_analytics | capacity_margin_yearly | 6 | market_area_code | string | true |
-| energy_analytics | capacity_margin_yearly | 7 | capacity_margin_mw | double | true |
-| energy_analytics | capacity_margin_yearly | 8 | source_system | string | true |
-| energy_analytics | capacity_margin_yearly | 9 | ecosystem | string | true |
-| energy_analytics | capacity_margin_yearly | 10 | _analytics_loaded_at | timestamp | true |
-| energy_analytics | capacity_margin_yearly | 11 | _analytics_run_id | string | true |
+| energy_analytics | capacity_margin_yearly | 3 | firm_capacity_mw | double | true |
+| energy_analytics | capacity_margin_yearly | 4 | highest_daily_mean_load_mw | double | true |
+| energy_analytics | capacity_margin_yearly | 5 | peak_load_mw | double | true |
+| energy_analytics | capacity_margin_yearly | 6 | hourly_load_count | bigint | true |
+| energy_analytics | capacity_margin_yearly | 7 | planned_additions_mw | double | true |
+| energy_analytics | capacity_margin_yearly | 8 | planned_retirements_mw | double | true |
+| energy_analytics | capacity_margin_yearly | 9 | market_area_code | string | true |
+| energy_analytics | capacity_margin_yearly | 10 | peak_year_is_complete | boolean | true |
+| energy_analytics | capacity_margin_yearly | 11 | capacity_margin_mw | double | true |
+| energy_analytics | capacity_margin_yearly | 12 | firm_capacity_margin_mw | double | true |
+| energy_analytics | capacity_margin_yearly | 13 | source_system | string | true |
+| energy_analytics | capacity_margin_yearly | 14 | ecosystem | string | true |
+| energy_analytics | capacity_margin_yearly | 15 | _analytics_loaded_at | timestamp | true |
+| energy_analytics | capacity_margin_yearly | 16 | _analytics_run_id | string | true |
 | energy_analytics | capacity_registry | 1 | operator_id | string | true |
 | energy_analytics | capacity_registry | 2 | carrier_key | string | true |
 | energy_analytics | capacity_registry | 3 | generation_technology | string | true |
@@ -139,14 +205,18 @@ Compared with v003.
 | energy_analytics | capacity_utilisation_monthly | 3 | month | date | true |
 | energy_analytics | capacity_utilisation_monthly | 4 | generation_mwh | double | true |
 | energy_analytics | capacity_utilisation_monthly | 5 | generation_day_count | bigint | true |
-| energy_analytics | capacity_utilisation_monthly | 6 | capacity_net_mw | double | true |
-| energy_analytics | capacity_utilisation_monthly | 7 | unit_count | bigint | true |
-| energy_analytics | capacity_utilisation_monthly | 8 | hours_in_month | int | true |
-| energy_analytics | capacity_utilisation_monthly | 9 | utilisation | double | true |
-| energy_analytics | capacity_utilisation_monthly | 10 | source_system | string | true |
-| energy_analytics | capacity_utilisation_monthly | 11 | ecosystem | string | true |
-| energy_analytics | capacity_utilisation_monthly | 12 | _analytics_loaded_at | timestamp | true |
-| energy_analytics | capacity_utilisation_monthly | 13 | _analytics_run_id | string | true |
+| energy_analytics | capacity_utilisation_monthly | 6 | hours_with_data | double | true |
+| energy_analytics | capacity_utilisation_monthly | 7 | possible_generation_mwh | double | true |
+| energy_analytics | capacity_utilisation_monthly | 8 | mean_capacity_net_mw | double | true |
+| energy_analytics | capacity_utilisation_monthly | 9 | capacity_net_mw | double | true |
+| energy_analytics | capacity_utilisation_monthly | 10 | unit_count | bigint | true |
+| energy_analytics | capacity_utilisation_monthly | 11 | hours_in_month | int | true |
+| energy_analytics | capacity_utilisation_monthly | 12 | utilisation | double | true |
+| energy_analytics | capacity_utilisation_monthly | 13 | utilisation_is_above_one | boolean | true |
+| energy_analytics | capacity_utilisation_monthly | 14 | source_system | string | true |
+| energy_analytics | capacity_utilisation_monthly | 15 | ecosystem | string | true |
+| energy_analytics | capacity_utilisation_monthly | 16 | _analytics_loaded_at | timestamp | true |
+| energy_analytics | capacity_utilisation_monthly | 17 | _analytics_run_id | string | true |
 | energy_analytics | cross_border_trade | 1 | market_area_code | string | true |
 | energy_analytics | cross_border_trade | 2 | observation_timestamp_utc | timestamp | true |
 | energy_analytics | cross_border_trade | 3 | interval_seconds | int | true |
@@ -158,47 +228,51 @@ Compared with v003.
 | energy_analytics | cross_border_trade | 9 | physical_import_mwh | double | true |
 | energy_analytics | cross_border_trade | 10 | home_price_eur_per_mwh | double | true |
 | energy_analytics | cross_border_trade | 11 | counterpart_price_eur_per_mwh | double | true |
-| energy_analytics | cross_border_trade | 12 | price_spread_eur_per_mwh | double | true |
-| energy_analytics | cross_border_trade | 13 | source_system | string | true |
-| energy_analytics | cross_border_trade | 14 | ecosystem | string | true |
-| energy_analytics | cross_border_trade | 15 | _analytics_loaded_at | timestamp | true |
-| energy_analytics | cross_border_trade | 16 | _analytics_run_id | string | true |
+| energy_analytics | cross_border_trade | 12 | commercial_net_import_mwh | double | true |
+| energy_analytics | cross_border_trade | 13 | price_spread_eur_per_mwh | double | true |
+| energy_analytics | cross_border_trade | 14 | source_system | string | true |
+| energy_analytics | cross_border_trade | 15 | ecosystem | string | true |
+| energy_analytics | cross_border_trade | 16 | _analytics_loaded_at | timestamp | true |
+| energy_analytics | cross_border_trade | 17 | _analytics_run_id | string | true |
 | energy_analytics | extreme_weather_stress_event | 1 | local_date | date | true |
 | energy_analytics | extreme_weather_stress_event | 2 | location_key | string | true |
 | energy_analytics | extreme_weather_stress_event | 3 | stress_kind | string | true |
 | energy_analytics | extreme_weather_stress_event | 4 | value | double | true |
 | energy_analytics | extreme_weather_stress_event | 5 | threshold | double | true |
 | energy_analytics | extreme_weather_stress_event | 6 | percentile | double | true |
-| energy_analytics | extreme_weather_stress_event | 7 | name | string | true |
-| energy_analytics | extreme_weather_stress_event | 8 | region | string | true |
-| energy_analytics | extreme_weather_stress_event | 9 | grid_intervention_count | bigint | true |
-| energy_analytics | extreme_weather_stress_event | 10 | grid_intervention_energy_mwh | double | true |
-| energy_analytics | extreme_weather_stress_event | 11 | source_system | string | true |
-| energy_analytics | extreme_weather_stress_event | 12 | ecosystem | string | true |
-| energy_analytics | extreme_weather_stress_event | 13 | _analytics_loaded_at | timestamp | true |
-| energy_analytics | extreme_weather_stress_event | 14 | _analytics_run_id | string | true |
+| energy_analytics | extreme_weather_stress_event | 7 | threshold_year_count | int | true |
+| energy_analytics | extreme_weather_stress_event | 8 | name | string | true |
+| energy_analytics | extreme_weather_stress_event | 9 | region | string | true |
+| energy_analytics | extreme_weather_stress_event | 10 | grid_intervention_count | bigint | true |
+| energy_analytics | extreme_weather_stress_event | 11 | grid_intervention_energy_mwh | double | true |
+| energy_analytics | extreme_weather_stress_event | 12 | source_system | string | true |
+| energy_analytics | extreme_weather_stress_event | 13 | ecosystem | string | true |
+| energy_analytics | extreme_weather_stress_event | 14 | _analytics_loaded_at | timestamp | true |
+| energy_analytics | extreme_weather_stress_event | 15 | _analytics_run_id | string | true |
 | energy_analytics | fleet_lifecycle_event | 1 | event_kind | string | true |
 | energy_analytics | fleet_lifecycle_event | 2 | source_record_id | string | true |
 | energy_analytics | fleet_lifecycle_event | 3 | unit_id | string | true |
 | energy_analytics | fleet_lifecycle_event | 4 | event_date | date | true |
-| energy_analytics | fleet_lifecycle_event | 5 | market_actor_id | string | true |
-| energy_analytics | fleet_lifecycle_event | 6 | location_id | string | true |
-| energy_analytics | fleet_lifecycle_event | 7 | change_type | string | true |
-| energy_analytics | fleet_lifecycle_event | 8 | previous_grid_operator_id | string | true |
-| energy_analytics | fleet_lifecycle_event | 9 | new_grid_operator_id | string | true |
-| energy_analytics | fleet_lifecycle_event | 10 | authorisation_type | string | true |
-| energy_analytics | fleet_lifecycle_event | 11 | repowering_type | string | true |
-| energy_analytics | fleet_lifecycle_event | 12 | capacity_increase | double | true |
-| energy_analytics | fleet_lifecycle_event | 13 | unit_type | string | true |
-| energy_analytics | fleet_lifecycle_event | 14 | carrier_key | string | true |
-| energy_analytics | fleet_lifecycle_event | 15 | generation_technology | string | true |
-| energy_analytics | fleet_lifecycle_event | 16 | federal_state | string | true |
-| energy_analytics | fleet_lifecycle_event | 17 | operator_id | string | true |
-| energy_analytics | fleet_lifecycle_event | 18 | capacity_net_kw | double | true |
-| energy_analytics | fleet_lifecycle_event | 19 | source_system | string | true |
-| energy_analytics | fleet_lifecycle_event | 20 | ecosystem | string | true |
-| energy_analytics | fleet_lifecycle_event | 21 | _analytics_loaded_at | timestamp | true |
-| energy_analytics | fleet_lifecycle_event | 22 | _analytics_run_id | string | true |
+| energy_analytics | fleet_lifecycle_event | 5 | event_date_source | string | true |
+| energy_analytics | fleet_lifecycle_event | 6 | market_actor_id | string | true |
+| energy_analytics | fleet_lifecycle_event | 7 | location_id | string | true |
+| energy_analytics | fleet_lifecycle_event | 8 | change_type | string | true |
+| energy_analytics | fleet_lifecycle_event | 9 | previous_grid_operator_id | string | true |
+| energy_analytics | fleet_lifecycle_event | 10 | new_grid_operator_id | string | true |
+| energy_analytics | fleet_lifecycle_event | 11 | authorisation_type | string | true |
+| energy_analytics | fleet_lifecycle_event | 12 | repowering_type | string | true |
+| energy_analytics | fleet_lifecycle_event | 13 | capacity_increase | double | true |
+| energy_analytics | fleet_lifecycle_event | 14 | unit_type | string | true |
+| energy_analytics | fleet_lifecycle_event | 15 | carrier_key | string | true |
+| energy_analytics | fleet_lifecycle_event | 16 | generation_technology | string | true |
+| energy_analytics | fleet_lifecycle_event | 17 | federal_state | string | true |
+| energy_analytics | fleet_lifecycle_event | 18 | operator_id | string | true |
+| energy_analytics | fleet_lifecycle_event | 19 | capacity_net_kw | double | true |
+| energy_analytics | fleet_lifecycle_event | 20 | event_unit_count | bigint | true |
+| energy_analytics | fleet_lifecycle_event | 21 | source_system | string | true |
+| energy_analytics | fleet_lifecycle_event | 22 | ecosystem | string | true |
+| energy_analytics | fleet_lifecycle_event | 23 | _analytics_loaded_at | timestamp | true |
+| energy_analytics | fleet_lifecycle_event | 24 | _analytics_run_id | string | true |
 | energy_analytics | forecast_accuracy | 1 | source_system | string | true |
 | energy_analytics | forecast_accuracy | 2 | market_area_code | string | true |
 | energy_analytics | forecast_accuracy | 3 | local_date | date | true |
@@ -213,9 +287,13 @@ Compared with v003.
 | energy_analytics | forecast_accuracy | 12 | interval_count | bigint | true |
 | energy_analytics | forecast_accuracy | 13 | matched_interval_count | bigint | true |
 | energy_analytics | forecast_accuracy | 14 | disputed_interval_count | bigint | true |
-| energy_analytics | forecast_accuracy | 15 | ecosystem | string | true |
-| energy_analytics | forecast_accuracy | 16 | _analytics_loaded_at | timestamp | true |
-| energy_analytics | forecast_accuracy | 17 | _analytics_run_id | string | true |
+| energy_analytics | forecast_accuracy | 15 | baseline_interval_count | bigint | true |
+| energy_analytics | forecast_accuracy | 16 | baseline_mean_absolute_error_mwh | double | true |
+| energy_analytics | forecast_accuracy | 17 | compared_mean_absolute_error_mwh | double | true |
+| energy_analytics | forecast_accuracy | 18 | error_reduction_against_baseline | double | true |
+| energy_analytics | forecast_accuracy | 19 | ecosystem | string | true |
+| energy_analytics | forecast_accuracy | 20 | _analytics_loaded_at | timestamp | true |
+| energy_analytics | forecast_accuracy | 21 | _analytics_run_id | string | true |
 | energy_analytics | generation_by_carrier_daily | 1 | market_area_code | string | true |
 | energy_analytics | generation_by_carrier_daily | 2 | local_date | date | true |
 | energy_analytics | generation_by_carrier_daily | 3 | carrier_key | string | true |
@@ -290,15 +368,6 @@ Compared with v003.
 | energy_analytics | market_timeseries | 19 | ecosystem | string | true |
 | energy_analytics | market_timeseries | 20 | _analytics_loaded_at | timestamp | true |
 | energy_analytics | market_timeseries | 21 | _analytics_run_id | string | true |
-| energy_analytics | metric_definition | 1 | metric_key | string | true |
-| energy_analytics | metric_definition | 2 | definition | string | true |
-| energy_analytics | metric_definition | 3 | formula | string | true |
-| energy_analytics | metric_definition | 4 | source_mart | string | true |
-| energy_analytics | metric_definition | 5 | grain | string | true |
-| energy_analytics | metric_definition | 6 | source_system | string | true |
-| energy_analytics | metric_definition | 7 | ecosystem | string | true |
-| energy_analytics | metric_definition | 8 | _analytics_loaded_at | timestamp | true |
-| energy_analytics | metric_definition | 9 | _analytics_run_id | string | true |
 | energy_analytics | negative_price_event | 1 | market_area_code | string | true |
 | energy_analytics | negative_price_event | 2 | interval_seconds | int | true |
 | energy_analytics | negative_price_event | 3 | event_start_utc | timestamp | true |
@@ -322,32 +391,29 @@ Compared with v003.
 | energy_analytics | operator_concentration | 4 | year | int | true |
 | energy_analytics | operator_concentration | 5 | capacity_net_mw | double | true |
 | energy_analytics | operator_concentration | 6 | unit_count | bigint | true |
-| energy_analytics | operator_concentration | 7 | market_capacity_net_mw | double | true |
-| energy_analytics | operator_concentration | 8 | capacity_share | double | true |
-| energy_analytics | operator_concentration | 9 | herfindahl_hirschman_index | double | true |
-| energy_analytics | operator_concentration | 10 | operator_count | bigint | true |
-| energy_analytics | operator_concentration | 11 | operator_name | string | true |
-| energy_analytics | operator_concentration | 12 | source_system | string | true |
-| energy_analytics | operator_concentration | 13 | ecosystem | string | true |
-| energy_analytics | operator_concentration | 14 | _analytics_loaded_at | timestamp | true |
-| energy_analytics | operator_concentration | 15 | _analytics_run_id | string | true |
-| energy_analytics | price_formation_daily | 1 | market_area_code | string | true |
-| energy_analytics | price_formation_daily | 2 | local_date | date | true |
-| energy_analytics | price_formation_daily | 3 | interval_seconds | int | true |
-| energy_analytics | price_formation_daily | 4 | mean_price_eur_per_mwh | double | true |
-| energy_analytics | price_formation_daily | 5 | generation_mwh | double | true |
-| energy_analytics | price_formation_daily | 6 | renewable_generation_mwh | double | true |
-| energy_analytics | price_formation_daily | 7 | consumption_mwh | double | true |
-| energy_analytics | price_formation_daily | 8 | residual_load_mwh | double | true |
-| energy_analytics | price_formation_daily | 9 | physical_net_import_mwh | double | true |
-| energy_analytics | price_formation_daily | 10 | price_residual_load_correlation | double | true |
-| energy_analytics | price_formation_daily | 11 | price_renewable_share_correlation | double | true |
-| energy_analytics | price_formation_daily | 12 | interval_count | bigint | true |
-| energy_analytics | price_formation_daily | 13 | renewable_share | double | true |
-| energy_analytics | price_formation_daily | 14 | source_system | string | true |
-| energy_analytics | price_formation_daily | 15 | ecosystem | string | true |
-| energy_analytics | price_formation_daily | 16 | _analytics_loaded_at | timestamp | true |
-| energy_analytics | price_formation_daily | 17 | _analytics_run_id | string | true |
+| energy_analytics | operator_concentration | 7 | capacity_share_without_operator | double | true |
+| energy_analytics | operator_concentration | 8 | market_capacity_net_mw | double | true |
+| energy_analytics | operator_concentration | 9 | capacity_share | double | true |
+| energy_analytics | operator_concentration | 10 | herfindahl_hirschman_index | double | true |
+| energy_analytics | operator_concentration | 11 | operator_count | bigint | true |
+| energy_analytics | operator_concentration | 12 | operator_name | string | true |
+| energy_analytics | operator_concentration | 13 | source_system | string | true |
+| energy_analytics | operator_concentration | 14 | ecosystem | string | true |
+| energy_analytics | operator_concentration | 15 | _analytics_loaded_at | timestamp | true |
+| energy_analytics | operator_concentration | 16 | _analytics_run_id | string | true |
+| energy_analytics | regional_fleet_monthly | 1 | federal_state | string | true |
+| energy_analytics | regional_fleet_monthly | 2 | unit_type | string | true |
+| energy_analytics | regional_fleet_monthly | 3 | month | date | true |
+| energy_analytics | regional_fleet_monthly | 4 | units_added | bigint | true |
+| energy_analytics | regional_fleet_monthly | 5 | capacity_added_mw | double | true |
+| energy_analytics | regional_fleet_monthly | 6 | units_decommissioned | bigint | true |
+| energy_analytics | regional_fleet_monthly | 7 | capacity_decommissioned_mw | double | true |
+| energy_analytics | regional_fleet_monthly | 8 | unit_count | bigint | true |
+| energy_analytics | regional_fleet_monthly | 9 | capacity_net_mw | double | true |
+| energy_analytics | regional_fleet_monthly | 10 | source_system | string | true |
+| energy_analytics | regional_fleet_monthly | 11 | ecosystem | string | true |
+| energy_analytics | regional_fleet_monthly | 12 | _analytics_loaded_at | timestamp | true |
+| energy_analytics | regional_fleet_monthly | 13 | _analytics_run_id | string | true |
 | energy_analytics | site_energy_weather_daily | 1 | location_key | string | true |
 | energy_analytics | site_energy_weather_daily | 2 | local_date | date | true |
 | energy_analytics | site_energy_weather_daily | 3 | subsystem | string | true |
@@ -364,6 +430,25 @@ Compared with v003.
 | energy_analytics | site_energy_weather_daily | 14 | ecosystem | string | true |
 | energy_analytics | site_energy_weather_daily | 15 | _analytics_loaded_at | timestamp | true |
 | energy_analytics | site_energy_weather_daily | 16 | _analytics_run_id | string | true |
+| energy_analytics | solar_adoption_monthly | 1 | region_code | string | true |
+| energy_analytics | solar_adoption_monthly | 2 | region_statistic_year | int | true |
+| energy_analytics | solar_adoption_monthly | 3 | unit_group | string | true |
+| energy_analytics | solar_adoption_monthly | 4 | size_class | string | true |
+| energy_analytics | solar_adoption_monthly | 5 | use_area | string | true |
+| energy_analytics | solar_adoption_monthly | 6 | month | date | true |
+| energy_analytics | solar_adoption_monthly | 7 | units_added | bigint | true |
+| energy_analytics | solar_adoption_monthly | 8 | capacity_gross_added_kw | double | true |
+| energy_analytics | solar_adoption_monthly | 9 | units_added_to_date | bigint | true |
+| energy_analytics | solar_adoption_monthly | 10 | capacity_gross_added_to_date_kw | double | true |
+| energy_analytics | solar_adoption_monthly | 11 | region_name | string | true |
+| energy_analytics | solar_adoption_monthly | 12 | federal_state | string | true |
+| energy_analytics | solar_adoption_monthly | 13 | population | double | true |
+| energy_analytics | solar_adoption_monthly | 14 | gross_domestic_product_per_person_eur | double | true |
+| energy_analytics | solar_adoption_monthly | 15 | units_added_to_date_per_1000_people | double | true |
+| energy_analytics | solar_adoption_monthly | 16 | source_system | string | true |
+| energy_analytics | solar_adoption_monthly | 17 | ecosystem | string | true |
+| energy_analytics | solar_adoption_monthly | 18 | _analytics_loaded_at | timestamp | true |
+| energy_analytics | solar_adoption_monthly | 19 | _analytics_run_id | string | true |
 | energy_analytics | support_scheme_buildout | 1 | support_scheme | string | true |
 | energy_analytics | support_scheme_buildout | 2 | carrier_key | string | true |
 | energy_analytics | support_scheme_buildout | 3 | federal_state | string | true |
@@ -405,6 +490,24 @@ Compared with v003.
 | genomics_analytics | classification_change_summary | 9 | ecosystem | string | true |
 | genomics_analytics | classification_change_summary | 10 | _analytics_loaded_at | timestamp | true |
 | genomics_analytics | classification_change_summary | 11 | _analytics_run_id | string | true |
+| genomics_analytics | clinical_trial_result_summary | 1 | phase | string | true |
+| genomics_analytics | clinical_trial_result_summary | 2 | outcome_type | string | true |
+| genomics_analytics | clinical_trial_result_summary | 3 | comparison_type | string | true |
+| genomics_analytics | clinical_trial_result_summary | 4 | primary_completion_year | int | true |
+| genomics_analytics | clinical_trial_result_summary | 5 | trial_count | bigint | true |
+| genomics_analytics | clinical_trial_result_summary | 6 | analysis_count | bigint | true |
+| genomics_analytics | clinical_trial_result_summary | 7 | analysis_with_p_value_count | bigint | true |
+| genomics_analytics | clinical_trial_result_summary | 8 | analysis_with_confidence_interval_count | bigint | true |
+| genomics_analytics | clinical_trial_result_summary | 9 | judged_analysis_count | bigint | true |
+| genomics_analytics | clinical_trial_result_summary | 10 | significant_analysis_count | bigint | true |
+| genomics_analytics | clinical_trial_result_summary | 11 | judged_trial_count | bigint | true |
+| genomics_analytics | clinical_trial_result_summary | 12 | trial_with_significant_result_count | bigint | true |
+| genomics_analytics | clinical_trial_result_summary | 13 | significant_analysis_share | double | true |
+| genomics_analytics | clinical_trial_result_summary | 14 | trial_with_significant_result_share | double | true |
+| genomics_analytics | clinical_trial_result_summary | 15 | source_system | string | true |
+| genomics_analytics | clinical_trial_result_summary | 16 | ecosystem | string | true |
+| genomics_analytics | clinical_trial_result_summary | 17 | _analytics_loaded_at | timestamp | true |
+| genomics_analytics | clinical_trial_result_summary | 18 | _analytics_run_id | string | true |
 | genomics_analytics | disease_overview | 1 | disease_key | string | true |
 | genomics_analytics | disease_overview | 2 | entity_type | string | true |
 | genomics_analytics | disease_overview | 3 | key_source | string | true |
@@ -458,32 +561,67 @@ Compared with v003.
 | genomics_analytics | disease_overview | 51 | genetic_test_count | double | true |
 | genomics_analytics | disease_overview | 52 | parent_count | double | true |
 | genomics_analytics | disease_overview | 53 | phenotype_count | double | true |
-| genomics_analytics | disease_overview | 54 | cancer | boolean | true |
-| genomics_analytics | disease_overview | 55 | cardiovascular | boolean | true |
-| genomics_analytics | disease_overview | 56 | developmental | boolean | true |
-| genomics_analytics | disease_overview | 57 | disease_has_high_pathogenic_burden | boolean | true |
-| genomics_analytics | disease_overview | 58 | disease_name_is_generic | boolean | true |
-| genomics_analytics | disease_overview | 59 | hereditary | boolean | true |
-| genomics_analytics | disease_overview | 60 | immune | boolean | true |
-| genomics_analytics | disease_overview | 61 | is_polygenic_disease | boolean | true |
-| genomics_analytics | disease_overview | 62 | metabolic | boolean | true |
-| genomics_analytics | disease_overview | 63 | muscular | boolean | true |
-| genomics_analytics | disease_overview | 64 | neurological | boolean | true |
-| genomics_analytics | disease_overview | 65 | cancer__matched_text | string | true |
-| genomics_analytics | disease_overview | 66 | cardiovascular__matched_text | string | true |
-| genomics_analytics | disease_overview | 67 | developmental__matched_text | string | true |
-| genomics_analytics | disease_overview | 68 | hereditary__matched_text | string | true |
-| genomics_analytics | disease_overview | 69 | immune__matched_text | string | true |
-| genomics_analytics | disease_overview | 70 | metabolic__matched_text | string | true |
-| genomics_analytics | disease_overview | 71 | muscular__matched_text | string | true |
-| genomics_analytics | disease_overview | 72 | neurological__matched_text | string | true |
-| genomics_analytics | disease_overview | 73 | linked_gene_count | bigint | true |
-| genomics_analytics | disease_overview | 74 | relation_count | bigint | true |
-| genomics_analytics | disease_overview | 75 | relation_kinds | string | true |
-| genomics_analytics | disease_overview | 76 | max_gene_disease_score | double | true |
-| genomics_analytics | disease_overview | 77 | top_scored_gene_symbol | string | true |
-| genomics_analytics | disease_overview | 78 | _analytics_loaded_at | timestamp | true |
-| genomics_analytics | disease_overview | 79 | _analytics_run_id | string | true |
+| genomics_analytics | disease_overview | 54 | therapeutic_area_count | double | true |
+| genomics_analytics | disease_overview | 55 | cancer | boolean | true |
+| genomics_analytics | disease_overview | 56 | cardiovascular | boolean | true |
+| genomics_analytics | disease_overview | 57 | developmental | boolean | true |
+| genomics_analytics | disease_overview | 58 | disease_has_high_pathogenic_burden | boolean | true |
+| genomics_analytics | disease_overview | 59 | disease_name_is_generic | boolean | true |
+| genomics_analytics | disease_overview | 60 | hereditary | boolean | true |
+| genomics_analytics | disease_overview | 61 | immune | boolean | true |
+| genomics_analytics | disease_overview | 62 | is_polygenic_disease | boolean | true |
+| genomics_analytics | disease_overview | 63 | metabolic | boolean | true |
+| genomics_analytics | disease_overview | 64 | muscular | boolean | true |
+| genomics_analytics | disease_overview | 65 | neurological | boolean | true |
+| genomics_analytics | disease_overview | 66 | therapeutic_area_cancer_or_benign_tumor | boolean | true |
+| genomics_analytics | disease_overview | 67 | therapeutic_area_disorder_of_cardiovascular_system | boolean | true |
+| genomics_analytics | disease_overview | 68 | therapeutic_area_disorder_of_endocrine_system | boolean | true |
+| genomics_analytics | disease_overview | 69 | therapeutic_area_disorder_of_integument | boolean | true |
+| genomics_analytics | disease_overview | 70 | therapeutic_area_disorder_of_nervous_system | boolean | true |
+| genomics_analytics | disease_overview | 71 | therapeutic_area_disorder_of_visual_system | boolean | true |
+| genomics_analytics | disease_overview | 72 | therapeutic_area_gastrointestinal_disease | boolean | true |
+| genomics_analytics | disease_overview | 73 | therapeutic_area_genetic_familial_or_congenital_disease | boolean | true |
+| genomics_analytics | disease_overview | 74 | therapeutic_area_hematologic_disorder | boolean | true |
+| genomics_analytics | disease_overview | 75 | therapeutic_area_immune_system_disorder | boolean | true |
+| genomics_analytics | disease_overview | 76 | therapeutic_area_measurement | boolean | true |
+| genomics_analytics | disease_overview | 77 | therapeutic_area_musculoskeletal_or_connective_tissue_disease | boolean | true |
+| genomics_analytics | disease_overview | 78 | therapeutic_area_nutritional_or_metabolic_disease | boolean | true |
+| genomics_analytics | disease_overview | 79 | therapeutic_area_phenotype | boolean | true |
+| genomics_analytics | disease_overview | 80 | therapeutic_area_reproductive_system_or_breast_disease | boolean | true |
+| genomics_analytics | disease_overview | 81 | cancer__matched_text | string | true |
+| genomics_analytics | disease_overview | 82 | cardiovascular__matched_text | string | true |
+| genomics_analytics | disease_overview | 83 | developmental__matched_text | string | true |
+| genomics_analytics | disease_overview | 84 | hereditary__matched_text | string | true |
+| genomics_analytics | disease_overview | 85 | immune__matched_text | string | true |
+| genomics_analytics | disease_overview | 86 | metabolic__matched_text | string | true |
+| genomics_analytics | disease_overview | 87 | muscular__matched_text | string | true |
+| genomics_analytics | disease_overview | 88 | neurological__matched_text | string | true |
+| genomics_analytics | disease_overview | 89 | linked_gene_count | bigint | true |
+| genomics_analytics | disease_overview | 90 | relation_count | bigint | true |
+| genomics_analytics | disease_overview | 91 | relation_kinds | string | true |
+| genomics_analytics | disease_overview | 92 | max_gene_disease_score | double | true |
+| genomics_analytics | disease_overview | 93 | top_scored_gene_symbol | string | true |
+| genomics_analytics | disease_overview | 94 | _analytics_loaded_at | timestamp | true |
+| genomics_analytics | disease_overview | 95 | _analytics_run_id | string | true |
+| genomics_analytics | drug_event_signal | 1 | drug_key | string | true |
+| genomics_analytics | drug_event_signal | 2 | adverse_event | string | true |
+| genomics_analytics | drug_event_signal | 3 | case_count | bigint | true |
+| genomics_analytics | drug_event_signal | 4 | drug_case_count | bigint | true |
+| genomics_analytics | drug_event_signal | 5 | event_case_count | bigint | true |
+| genomics_analytics | drug_event_signal | 6 | expected_case_count | double | true |
+| genomics_analytics | drug_event_signal | 7 | proportional_reporting_ratio | double | true |
+| genomics_analytics | drug_event_signal | 8 | chi_square | double | true |
+| genomics_analytics | drug_event_signal | 9 | reporting_odds_ratio | double | true |
+| genomics_analytics | drug_event_signal | 10 | reporting_odds_ratio_lower | double | true |
+| genomics_analytics | drug_event_signal | 11 | reporting_odds_ratio_upper | double | true |
+| genomics_analytics | drug_event_signal | 12 | is_signal | boolean | true |
+| genomics_analytics | drug_event_signal | 13 | studied_case_count | bigint | true |
+| genomics_analytics | drug_event_signal | 14 | unlinked_drug_case_count | bigint | true |
+| genomics_analytics | drug_event_signal | 15 | drug_name | string | true |
+| genomics_analytics | drug_event_signal | 16 | source_system | string | true |
+| genomics_analytics | drug_event_signal | 17 | ecosystem | string | true |
+| genomics_analytics | drug_event_signal | 18 | _analytics_loaded_at | timestamp | true |
+| genomics_analytics | drug_event_signal | 19 | _analytics_run_id | string | true |
 | genomics_analytics | gene_prioritization | 1 | gene_key | string | true |
 | genomics_analytics | gene_prioritization | 2 | symbol | string | true |
 | genomics_analytics | gene_prioritization | 3 | full_name | string | true |
@@ -566,3 +704,74 @@ Compared with v003.
 | genomics_analytics | variant_review_queue | 24 | ecosystem | string | true |
 | genomics_analytics | variant_review_queue | 25 | _analytics_loaded_at | timestamp | true |
 | genomics_analytics | variant_review_queue | 26 | _analytics_run_id | string | true |
+| literature_analytics | literature_topic_yearly | 1 | publication_year | int | true |
+| literature_analytics | literature_topic_yearly | 2 | topic_type | string | true |
+| literature_analytics | literature_topic_yearly | 3 | topic_id | string | true |
+| literature_analytics | literature_topic_yearly | 4 | topic_name | string | true |
+| literature_analytics | literature_topic_yearly | 5 | work_count | bigint | true |
+| literature_analytics | literature_topic_yearly | 6 | citation_count | bigint | true |
+| literature_analytics | literature_topic_yearly | 7 | mean_citations_per_year | double | true |
+| literature_analytics | literature_topic_yearly | 8 | collection_citation_count | bigint | true |
+| literature_analytics | literature_topic_yearly | 9 | year_work_count | bigint | true |
+| literature_analytics | literature_topic_yearly | 10 | work_share | double | true |
+| literature_analytics | literature_topic_yearly | 11 | work_share_change | double | true |
+| literature_analytics | literature_topic_yearly | 12 | publication_year_is_complete | boolean | true |
+| literature_analytics | literature_topic_yearly | 13 | source_system | string | true |
+| literature_analytics | literature_topic_yearly | 14 | ecosystem | string | true |
+| literature_analytics | literature_topic_yearly | 15 | _analytics_loaded_at | timestamp | true |
+| literature_analytics | literature_topic_yearly | 16 | _analytics_run_id | string | true |
+| logistics_analytics | rail_safety_yearly | 1 | year | int | true |
+| logistics_analytics | rail_safety_yearly | 2 | incident_type | string | true |
+| logistics_analytics | rail_safety_yearly | 3 | cause_group | string | true |
+| logistics_analytics | rail_safety_yearly | 4 | incident_count | bigint | true |
+| logistics_analytics | rail_safety_yearly | 5 | fatal_incident_count | bigint | true |
+| logistics_analytics | rail_safety_yearly | 6 | killed_count | bigint | true |
+| logistics_analytics | rail_safety_yearly | 7 | injured_count | bigint | true |
+| logistics_analytics | rail_safety_yearly | 8 | derailed_car_count | bigint | true |
+| logistics_analytics | rail_safety_yearly | 9 | speed_checked_count | bigint | true |
+| logistics_analytics | rail_safety_yearly | 10 | above_track_limit_count | bigint | true |
+| logistics_analytics | rail_safety_yearly | 11 | year_is_complete | boolean | true |
+| logistics_analytics | rail_safety_yearly | 12 | carload_count | bigint | true |
+| logistics_analytics | rail_safety_yearly | 13 | incidents_per_million_carloads | double | true |
+| logistics_analytics | rail_safety_yearly | 14 | country_code | string | true |
+| logistics_analytics | rail_safety_yearly | 15 | source_system | string | true |
+| logistics_analytics | rail_safety_yearly | 16 | ecosystem | string | true |
+| logistics_analytics | rail_safety_yearly | 17 | _analytics_loaded_at | timestamp | true |
+| logistics_analytics | rail_safety_yearly | 18 | _analytics_run_id | string | true |
+| logistics_analytics | transport_delay_daily | 1 | weather_location_key | string | true |
+| logistics_analytics | transport_delay_daily | 2 | local_date | date | true |
+| logistics_analytics | transport_delay_daily | 3 | transport_type | string | true |
+| logistics_analytics | transport_delay_daily | 4 | country_code | string | true |
+| logistics_analytics | transport_delay_daily | 5 | place_level | string | true |
+| logistics_analytics | transport_delay_daily | 6 | place_id | string | true |
+| logistics_analytics | transport_delay_daily | 7 | place_name | string | true |
+| logistics_analytics | transport_delay_daily | 8 | weather_distance_km | double | true |
+| logistics_analytics | transport_delay_daily | 9 | movement_count | bigint | true |
+| logistics_analytics | transport_delay_daily | 10 | measured_count | bigint | true |
+| logistics_analytics | transport_delay_daily | 11 | late_count | bigint | true |
+| logistics_analytics | transport_delay_daily | 12 | canceled_count | bigint | true |
+| logistics_analytics | transport_delay_daily | 13 | implausible_delay_count | bigint | true |
+| logistics_analytics | transport_delay_daily | 14 | mean_delay_minutes | double | true |
+| logistics_analytics | transport_delay_daily | 15 | mean_late_delay_minutes | double | true |
+| logistics_analytics | transport_delay_daily | 16 | mean_duration_minutes | double | true |
+| logistics_analytics | transport_delay_daily | 17 | review_count | bigint | true |
+| logistics_analytics | transport_delay_daily | 18 | mean_review_score | double | true |
+| logistics_analytics | transport_delay_daily | 19 | mean_late_review_score | double | true |
+| logistics_analytics | transport_delay_daily | 20 | mean_on_time_review_score | double | true |
+| logistics_analytics | transport_delay_daily | 21 | mean_seller_distance_km | double | true |
+| logistics_analytics | transport_delay_daily | 22 | cancellation_with_notice_count | bigint | true |
+| logistics_analytics | transport_delay_daily | 23 | short_notice_canceled_count | bigint | true |
+| logistics_analytics | transport_delay_daily | 24 | median_cancellation_notice_minutes | double | true |
+| logistics_analytics | transport_delay_daily | 25 | mean_air_temperature_degc | double | true |
+| logistics_analytics | transport_delay_daily | 26 | min_air_temperature_degc | double | true |
+| logistics_analytics | transport_delay_daily | 27 | max_air_temperature_degc | double | true |
+| logistics_analytics | transport_delay_daily | 28 | precipitation_mm | double | true |
+| logistics_analytics | transport_delay_daily | 29 | max_wind_gust_m_per_s | double | true |
+| logistics_analytics | transport_delay_daily | 30 | late_share | double | true |
+| logistics_analytics | transport_delay_daily | 31 | canceled_share | double | true |
+| logistics_analytics | transport_delay_daily | 32 | weather_station_is_far | boolean | true |
+| logistics_analytics | transport_delay_daily | 33 | date_year_is_assumed | boolean | true |
+| logistics_analytics | transport_delay_daily | 34 | source_system | string | true |
+| logistics_analytics | transport_delay_daily | 35 | ecosystem | string | true |
+| logistics_analytics | transport_delay_daily | 36 | _analytics_loaded_at | timestamp | true |
+| logistics_analytics | transport_delay_daily | 37 | _analytics_run_id | string | true |
