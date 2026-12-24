@@ -73,20 +73,19 @@ FRAMES["citation_class"] = (
     )
     .withColumn("provenance_tier", F.lit("constructed"))
 )
+_excluded_works = count_rows(
+    works,
+    after=F.col("publication_year") > LAST_YEAR,
+    before=F.col("publication_year") < FIRST_YEAR,
+)
 BLOCKS["citation_class"] = [
     (
         "excluded_works",
         markdown_table(
             ["reason", "works"],
             [
-                (
-                    "published_after_the_last_year",
-                    works.filter(F.col("publication_year") > LAST_YEAR).count(),
-                ),
-                (
-                    "published_before_the_first_year",
-                    works.filter(F.col("publication_year") < FIRST_YEAR).count(),
-                ),
+                ("published_after_the_last_year", _excluded_works["after"]),
+                ("published_before_the_first_year", _excluded_works["before"]),
             ],
         ),
     )

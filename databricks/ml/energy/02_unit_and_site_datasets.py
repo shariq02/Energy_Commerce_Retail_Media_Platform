@@ -167,8 +167,9 @@ _candidates = readings.filter(
     & (F.col("value_kind") == "increment")
     & F.col("interval_seconds").isin(*RESOLUTIONS)
 )
+_honda_has_value = F.col("value").isNotNull()
 target_honda = (
-    _candidates.filter(F.col("value").isNotNull())
+    _candidates.filter(_honda_has_value)
     .select(
         "location_key",
         "channel",
@@ -196,7 +197,7 @@ write_stored_table(
             "dropped_rows",
             markdown_table(
                 ["rows_dropped"],
-                [(_candidates.count() - target_honda.count(),)],
+                [(rows_dropped(_candidates, _honda_has_value),)],
             ),
         )
     ],
@@ -483,6 +484,10 @@ _both = _wide.filter(
     F.col("reconciliation_status").isNotNull()
     & F.col("declared_gap_present").isNotNull()
 )
+_series_conflicts = count_rows(
+    _both,
+    conflicts=F.col("reconciliation_status") != F.col("declared_gap_present"),
+)
 BLOCKS["weak_supervision"] = [
     (
         "labelling_function_report",
@@ -497,7 +502,7 @@ BLOCKS["weak_supervision"] = [
             + [
                 (
                     "conflict_rate_series_functions",
-                    f"{_both.filter(F.col('reconciliation_status') != F.col('declared_gap_present')).count()}/{_both.count()}",
+                    f"{_series_conflicts['conflicts']}/{_series_conflicts['rows']}",
                 )
             ],
         ),

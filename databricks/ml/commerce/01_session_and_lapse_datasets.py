@@ -37,6 +37,24 @@ GA4_CUTOFFS = [GA4_LAPSE_TRAIN_CUTOFF, GA4_LAPSE_EVALUATION_CUTOFF]
 ADJACENT = ("begin_checkout", "add_shipping_info", "add_payment_info", "purchase")
 FRAMES, BLOCKS = {}, {}
 
+
+def rees46_prefix_aggregates():
+    """The columns that every REES46 session prefix holds: the user, the first and last
+    event, the counts of events, views and products, and the span in seconds."""
+    return [
+        F.first("user_id").alias("user_id"),
+        F.min("event_timestamp_utc").alias("session_start_utc"),
+        F.max("event_timestamp_utc").alias("as_of_ts"),
+        F.count("*").alias("prefix_event_count"),
+        F.sum((F.col("event_type") == "view").cast("int")).alias("prefix_view_count"),
+        F.countDistinct("product_id").alias("prefix_distinct_products"),
+        (
+            F.max("event_timestamp_utc").cast("long")
+            - F.min("event_timestamp_utc").cast("long")
+        ).alias("prefix_span_seconds"),
+    ]
+
+
 # COMMAND ----------
 
 # DBTITLE 1,Run identity and session time zone
@@ -156,22 +174,13 @@ _prefix = (
     _ranked.filter(F.col("rn") <= K_REES46)
     .groupBy("session_key")
     .agg(
-        F.first("user_id").alias("user_id"),
-        F.min("event_timestamp_utc").alias("session_start_utc"),
-        F.max("event_timestamp_utc").alias("as_of_ts"),
-        F.count("*").alias("prefix_event_count"),
-        F.sum((F.col("event_type") == "view").cast("int")).alias("prefix_view_count"),
+        *rees46_prefix_aggregates(),
         F.sum((F.col("event_type") == "cart").cast("int")).alias("prefix_cart_count"),
-        F.countDistinct("product_id").alias("prefix_distinct_products"),
         F.min_by("product_id", "rn").alias("first_product_id"),
         F.min_by("category_l1", "rn").alias("prefix_first_category"),
         F.min_by("brand", "rn").alias("prefix_first_brand"),
         F.min_by("price", "rn").alias("prefix_first_price"),
         F.avg("price").alias("prefix_mean_price"),
-        (
-            F.max("event_timestamp_utc").cast("long")
-            - F.min("event_timestamp_utc").cast("long")
-        ).alias("prefix_span_seconds"),
     )
 )
 _local = F.from_utc_timestamp("session_start_utc", PROJECT_TIMEZONE)
@@ -236,12 +245,12 @@ prefix_ga4 = (
     .withColumn("prefix_hour_of_day", F.hour(_local_g))
     .withColumn("prefix_day_of_week", F.dayofweek(_local_g))
 )
-_below_g = _prefix_g.filter(F.col("prefix_event_count") < K_GA4).count()
+_ga4_sessions = count_rows(_prefix_g, below=F.col("prefix_event_count") < K_GA4)
 _prefix_ga4_block = (
     "sessions_below_prefix_length",
     markdown_table(
         ["k", "sessions_excluded", "sessions_total"],
-        [(K_GA4, _below_g, _prefix_g.count())],
+        [(K_GA4, _ga4_sessions["below"], _ga4_sessions["rows"])],
     ),
 )
 
@@ -335,6 +344,13 @@ for _name, _events, _k, _type_col in (
         )
         .withColumn("provenance_tier", F.lit("constructed"))
     )
+    _excluded = count_rows(
+        _candidates,
+        fewer_events_than_k=F.col("event_count") < _k,
+        purchase_inside_prefix=(
+            (F.col("event_count") >= _k) & (F.col("purchase_in_prefix") == 1)
+        ),
+    )
     _exclusion[_name] = (
         _target,
         (
@@ -342,17 +358,8 @@ for _name, _events, _k, _type_col in (
             markdown_table(
                 ["reason", "sessions"],
                 [
-                    (
-                        "fewer_events_than_k",
-                        _candidates.filter(F.col("event_count") < _k).count(),
-                    ),
-                    (
-                        "purchase_inside_prefix",
-                        _candidates.filter(
-                            (F.col("event_count") >= _k)
-                            & (F.col("purchase_in_prefix") == 1)
-                        ).count(),
-                    ),
+                    ("fewer_events_than_k", _excluded["fewer_events_than_k"]),
+                    ("purchase_inside_prefix", _excluded["purchase_inside_prefix"]),
                 ],
             ),
         ),
@@ -403,12 +410,13 @@ target_lapse_rees46 = (
     )
     .withColumn("provenance_tier", F.lit("constructed"))
 )
+_cohort_users = count_rows(_cohort, in_cohort=F.col("in_cohort") == 1)
 BLOCKS["lapse_rees46"] = [
     (
         "cohort",
         markdown_table(
             ["users_seen", "users_in_cohort"],
-            [(_cohort.count(), target_lapse_rees46.count())],
+            [(_cohort_users["rows"], _cohort_users["in_cohort"])],
         ),
     )
 ]
@@ -470,20 +478,11 @@ _cart_prefix = (
     _cart_events.filter(F.col("rn") <= F.col("cart_rn"))
     .groupBy("session_key")
     .agg(
-        F.first("user_id").alias("user_id"),
-        F.min("event_timestamp_utc").alias("session_start_utc"),
-        F.max("event_timestamp_utc").alias("as_of_ts"),
-        F.count("*").alias("prefix_event_count"),
-        F.sum((F.col("event_type") == "view").cast("int")).alias("prefix_view_count"),
-        F.countDistinct("product_id").alias("prefix_distinct_products"),
+        *rees46_prefix_aggregates(),
         F.max_by("product_id", "rn").alias("cart_product_id"),
         F.max_by("category_l1", "rn").alias("prefix_cart_category"),
         F.max_by("brand", "rn").alias("prefix_cart_brand"),
         F.max_by("price", "rn").alias("prefix_cart_price"),
-        (
-            F.max("event_timestamp_utc").cast("long")
-            - F.min("event_timestamp_utc").cast("long")
-        ).alias("prefix_span_seconds"),
     )
 )
 _local_cart = F.from_utc_timestamp("session_start_utc", PROJECT_TIMEZONE)

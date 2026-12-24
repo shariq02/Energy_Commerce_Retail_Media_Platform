@@ -562,17 +562,16 @@ _candidates = (
         F.first("interval_seconds").alias("interval_seconds"),
     )
 )
+_has_price = F.col("target_price_eur_per_mwh").isNotNull()
 target_price_daily = (
-    _candidates.filter(F.col("target_price_eur_per_mwh").isNotNull())
+    _candidates.filter(_has_price)
     .withColumn("regime_year", F.year("local_date"))
     .withColumn("provenance_tier", F.lit("sourced"))
 )
 BLOCKS["price_daily"] = [
     (
         "dropped_rows",
-        markdown_table(
-            ["rows_dropped"], [(_candidates.count() - target_price_daily.count(),)]
-        ),
+        markdown_table(["rows_dropped"], [(rows_dropped(_candidates, _has_price),)]),
     )
 ]
 _qh_candidates = price.filter(
@@ -581,8 +580,9 @@ _qh_candidates = price.filter(
     & (F.col("market_area_code") == MARKET_AREA)
     & (F.col("local_date") >= QH_FROM)
 )
+_qh_has_price = F.col("price_eur_per_mwh").isNotNull()
 target_price_qh = (
-    _qh_candidates.filter(F.col("price_eur_per_mwh").isNotNull())
+    _qh_candidates.filter(_qh_has_price)
     .select(
         "market_area_code",
         F.col("observation_timestamp_utc").alias("interval_start_utc"),
@@ -596,7 +596,7 @@ BLOCKS["price_quarter_hour"] = [
     (
         "dropped_rows",
         markdown_table(
-            ["rows_dropped"], [(_qh_candidates.count() - target_price_qh.count(),)]
+            ["rows_dropped"], [(rows_dropped(_qh_candidates, _qh_has_price),)]
         ),
     )
 ]
@@ -626,12 +626,13 @@ write_stored_table(
 _regime_events = events.filter(
     F.to_date("event_start_project").between(REGIME_START, REGIME_END)
 )
+_event_is_valid = (
+    F.col("instructing_market_area_code").isin(*TSOS)
+    & (F.col("duration_hours") >= 0)
+    & F.col("energy_mwh").isNotNull()
+)
 _valid = (
-    _regime_events.filter(
-        F.col("instructing_market_area_code").isin(*TSOS)
-        & (F.col("duration_hours") >= 0)
-        & F.col("energy_mwh").isNotNull()
-    )
+    _regime_events.filter(_event_is_valid)
     .withColumn("local_date", F.to_date("event_start_project"))
     .groupBy(
         F.col("instructing_market_area_code").alias("market_area_code"), "local_date"
@@ -658,22 +659,24 @@ target_redispatch = (
     .drop("event_energy_mwh")
     .withColumn("provenance_tier", F.lit("sourced"))
 )
+_excluded_events = count_rows(
+    _regime_events,
+    negative_duration=F.col("duration_hours") < 0,
+    other_or_missing_operator=(
+        ~F.col("instructing_market_area_code").isin(*TSOS)
+        | F.col("instructing_market_area_code").isNull()
+    ),
+)
 BLOCKS["redispatch"] = [
     (
         "excluded_events",
         markdown_table(
             ["reason", "events"],
             [
-                (
-                    "negative_duration",
-                    _regime_events.filter(F.col("duration_hours") < 0).count(),
-                ),
+                ("negative_duration", _excluded_events["negative_duration"]),
                 (
                     "other_or_missing_operator",
-                    _regime_events.filter(
-                        ~F.col("instructing_market_area_code").isin(*TSOS)
-                        | F.col("instructing_market_area_code").isNull()
-                    ).count(),
+                    _excluded_events["other_or_missing_operator"],
                 ),
             ],
         ),
@@ -731,10 +734,11 @@ _bias_candidates = _realised.join(
     ["market_area_code", "local_date", "forecast_scope"],
     "left",
 )
+_bias_is_complete = (
+    F.col("forecast_mwh").isNotNull() & F.col("realised_mwh").isNotNull()
+)
 target_bias = (
-    _bias_candidates.filter(
-        F.col("forecast_mwh").isNotNull() & F.col("realised_mwh").isNotNull()
-    )
+    _bias_candidates.filter(_bias_is_complete)
     .withColumn("target_bias_mwh", F.col("realised_mwh") - F.col("forecast_mwh"))
     .withColumn("provenance_tier", F.lit("constructed"))
 )
@@ -742,7 +746,7 @@ BLOCKS["bias"] = [
     (
         "dropped_rows",
         markdown_table(
-            ["rows_dropped"], [(_bias_candidates.count() - target_bias.count(),)]
+            ["rows_dropped"], [(rows_dropped(_bias_candidates, _bias_is_complete),)]
         ),
     )
 ]
@@ -750,11 +754,7 @@ BLOCKS["bias"] = [
 # COMMAND ----------
 
 # DBTITLE 1,Targets -- redispatch event steps and pumped-storage steps
-_valid_events = _regime_events.filter(
-    F.col("instructing_market_area_code").isin(*TSOS)
-    & (F.col("duration_hours") >= 0)
-    & F.col("energy_mwh").isNotNull()
-)
+_valid_events = _regime_events.filter(_event_is_valid)
 _step_window = Window.partitionBy(
     "instructing_market_area_code", F.to_date("event_start_project")
 ).orderBy("event_start_utc", "event_key")
@@ -781,7 +781,7 @@ BLOCKS["rl_redispatch"] = [
         "dropped_rows",
         markdown_table(
             ["rows_dropped"],
-            [(_regime_events.count() - target_rl_redispatch.count(),)],
+            [(rows_dropped(_regime_events, _event_is_valid),)],
         ),
     )
 ]
@@ -836,14 +836,12 @@ _steps = (
     )
 )
 _day_start = local_day_start_utc("local_date")
+_step_is_complete = F.col("state_price_eur_per_mwh").isNotNull() & (
+    F.col("action_generation_mwh").isNotNull()
+    | F.col("action_consumption_mwh").isNotNull()
+)
 target_rl_pumped = (
-    _steps.filter(
-        F.col("state_price_eur_per_mwh").isNotNull()
-        & (
-            F.col("action_generation_mwh").isNotNull()
-            | F.col("action_consumption_mwh").isNotNull()
-        )
-    )
+    _steps.filter(_step_is_complete)
     .withColumn("episode_id", F.col("local_date").cast("string"))
     .withColumn(
         "step",
@@ -864,9 +862,7 @@ target_rl_pumped = (
 BLOCKS["rl_pumped_storage"] = [
     (
         "dropped_rows",
-        markdown_table(
-            ["rows_dropped"], [(_steps.count() - target_rl_pumped.count(),)]
-        ),
+        markdown_table(["rows_dropped"], [(rows_dropped(_steps, _step_is_complete),)]),
     )
 ]
 

@@ -121,6 +121,18 @@ def test_every_calendar_has_an_embargo_and_rolling_blocks_inside_train(ml, key):
         assert _d(cal["train"][0]) <= _d(a) <= _d(b) <= _d(cal["train"][1])
 
 
+def test_the_row_cap_has_fine_buckets_and_the_split_keeps_whole_percents(ml):
+    assert ml["CAP_BUCKETS"] == 10_000
+    assert ml["user_hash_bucket"].__defaults__[-1] == 100
+
+
+def test_the_train_stops_start_with_the_wider_station_set_from_the_calendar(ml):
+    assert ml["SPLIT_CALENDARS"]["train_delay"]["train"][0] == "2025-11-03"
+    notebook = _read(_ML / "logistics" / "01_logistics_datasets.py")
+    assert 'SPLIT_CALENDARS["train_delay"]["train"][0]' in notebook
+    assert "2025-11-03" not in notebook
+
+
 @pytest.mark.parametrize(
     ("date", "expected"),
     [
@@ -501,11 +513,78 @@ def test_the_fit_keeps_the_used_rows_instead_of_a_second_grain_scan():
     text = (_ML / "_ml_lib.py").read_text(encoding="utf-8")
     body = text[text.index("def build_dataset(") : text.index("def build_datasets(")]
     assert body.count("assert_unique_grain(") == 1
+    assert 'partition_col="partition"' in body
+    assert "used_rows = assert_unique_grain(" in body
     assert '"fit_keeps_the_used_rows"' in body
     assert "fitted_rows == used_rows" in body
-    assert "isin(*USED_PARTITIONS)" in body
     assert "fitted_rows == assembled_rows" not in body
     assert "with batched_logs():" in text
+    grain = text[text.index("def assert_unique_grain(") :]
+    assert "isin(*USED_PARTITIONS)" in grain[: grain.index("\ndef ")]
+
+
+def test_a_build_writes_each_registry_table_once_and_updates_the_status_once():
+    """The contract, the null classes and the manifest status of a dataset come from
+    memory, not from a read of the table the build wrote a moment before; the null
+    classes are written once, by the fit; the statuses of a run are one update."""
+    text = (_ML / "_ml_lib.py").read_text(encoding="utf-8")
+    build = text[text.index("def build_dataset(") : text.index("def build_datasets(")]
+    declare = text[
+        text.index("def declare_dataset(") : text.index("def build_dataset(")
+    ]
+    assert "register_null_classes(" not in declare
+    assert text.count("register_null_classes(") == 2  # its definition and the merge
+    assert "fitted.append(" in build
+    assert "set_dataset_status(" not in text
+    assert "contract_columns(" not in text
+    assert "write_diagnostic_partitions(" not in text
+    assert text.count("write_partition_manifests(") == 2  # definition and the one call
+    runs = text[
+        text.index("def build_datasets(") : text.index("def print_dataset_status(")
+    ]
+    assert "finally:\n        set_dataset_statuses(fitted)" in runs
+    assert (
+        'read_ml("null_class_registry"' not in text[text.index("def fit_transform(") :]
+    )
+
+
+def test_the_registry_columns_and_the_delta_version_are_read_once_per_use():
+    text = (_ML / "_ml_lib.py").read_text(encoding="utf-8")
+    assert text.count("spark.table(full).columns") == 1  # inside registry_columns
+    assert (
+        text.count("DESCRIBE HISTORY") == text.count("def delta_version_or_none(") + 1
+    )
+
+
+def test_the_gate_reads_each_dataset_once_for_its_counts():
+    """One cached profile gives the rows, the filled rows, the undated rows and the
+    label coverage of a dataset; the manifest and the contract are read once."""
+    text = (_ML / "gate" / "01_ml_gates.py").read_text(encoding="utf-8")
+    assert text.count("def dataset_profile(") == 1
+    assert "if eco not in _manifest_rows:" in text
+    assert "if ds not in _contracts:" in text
+    assert "train.count()" not in text
+    assert '.filter(F.col("partition") == "train").count()' not in text
+    assert "null_rates(read_dataset(ds)" not in text
+
+
+def test_black_friday_is_the_day_after_the_fourth_thursday_of_november(ml):
+    for year, day in ((2017, "2017-11-24"), (2018, "2018-11-23"), (2025, "2025-11-28")):
+        assert ml["black_friday"](year).isoformat() == day
+
+
+def test_the_brazil_calendar_follows_easter_and_leaves_corpus_christi_out(ml):
+    holidays = {d.isoformat() for d in ml["holiday_dates"]("BR", 2018)}
+    assert "2018-03-30" in holidays  # Good Friday, two days before Easter on 1 April
+    assert "2018-09-07" in holidays  # a fixed national day
+    assert "2018-05-31" not in holidays  # Corpus Christi
+    easter = ml["easter_sunday"](2018)
+    assert easter.isoformat() == "2018-04-01"
+    carnival = {
+        (easter + dt.timedelta(days=o)).isoformat()
+        for o in ml["CARNIVAL_EASTER_OFFSETS"]["BR"]
+    }
+    assert carnival == {"2018-02-12", "2018-02-13"}  # the Monday and the Tuesday
 
 
 def test_the_registry_tables_that_every_ecosystem_shares_live_once(ml):

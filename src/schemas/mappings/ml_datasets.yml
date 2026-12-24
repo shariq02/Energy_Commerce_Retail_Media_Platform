@@ -127,16 +127,18 @@ calendars:
       - ["2017-07-01", "2017-09-30"]
       - ["2017-10-01", "2017-12-31"]
       - ["2018-01-01", "2018-03-31"]
-  # the date of a train stop; the arrival is known on the same day
+  # the date of a train stop; the arrival is known on the same day. The data of 3
+  # November 2025 on is a wider set of stations (about 526,000 stops a day, before it
+  # about 68,000), so the train period starts there
   train_delay:
-    train: ["2024-07-01", "2026-02-28"]
+    train: ["2025-11-03", "2026-02-28"]
     validation: ["2026-03-01", "2026-05-31"]
     test: ["2026-06-01", null]
     embargo_days: 1
     blocks:
-      - ["2025-07-01", "2025-09-30"]
-      - ["2025-10-01", "2025-12-31"]
-      - ["2026-01-01", "2026-02-28"]
+      - ["2025-11-03", "2025-12-31"]
+      - ["2026-01-01", "2026-01-31"]
+      - ["2026-02-01", "2026-02-28"]
   # the date of a row is the first day of its publication year; the last two years are
   # too young for a citation rate
   publication_year:
@@ -230,6 +232,16 @@ families:
 #
 # Optional spec key max_rows: a dataset with more rows keeps about that many, chosen by a
 # stable hash of its grain (_ml_lib.cap_rows), before the partition is made.
+# Keys that most datasets share; a dataset that names the key keeps its own value, and
+# `fit` merges one level. `dataset` holds the keys of every dataset, `built_dataset`
+# those of the datasets that are built (not `registered_only`). The library reads this
+# through `apply_defaults`.
+defaults:
+  dataset:
+    dependency_group: 1
+  built_dataset:
+    fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
+
 datasets:
   # ---------------------------------------------------------------- energy
   price_daily:
@@ -238,7 +250,6 @@ datasets:
     grain: [market_area_code, local_date]
     time_col: local_date
     capability: day-ahead price, daily
-    dependency_group: 1
     target_name: target_price_eur_per_mwh
     provenance_tier: sourced
     notes: ""
@@ -254,7 +265,6 @@ datasets:
     grain: [market_area_code, interval_start_utc]
     time_col: local_date
     capability: day-ahead price, quarter-hour and negative flag
-    dependency_group: 1
     target_name: target_price_eur_per_mwh
     provenance_tier: sourced
     notes: ""
@@ -267,7 +277,6 @@ datasets:
     grain: [market_area_code, local_date, forecast_scope]
     time_col: local_date
     capability: wind and PV forecast bias
-    dependency_group: 1
     target_name: target_bias_mwh
     provenance_tier: constructed
     notes: the PV scope uses the derived PV forecast
@@ -283,7 +292,6 @@ datasets:
     grain: [market_area_code, local_date, load_kind]
     time_col: local_date
     capability: residual and zone load
-    dependency_group: 1
     target_name: target_value_mwh
     provenance_tier: sourced
     notes: the weather columns are the realised national daily means of the DWD stations, used as if they were a forecast (perfect prognosis); every zone row carries the national value
@@ -330,7 +338,6 @@ datasets:
     grain: [market_area_code, local_date]
     time_col: local_date
     capability: old-regime redispatch, two-part
-    dependency_group: 1
     target_name: target_any_event
     provenance_tier: sourced
     notes: market forecast features exist only from 2018-10-01; earlier rows carry nulls
@@ -344,7 +351,6 @@ datasets:
     grain: [episode_id, step]
     time_col: local_date
     capability: redispatch event trajectories
-    dependency_group: 1
     target_name: reward
     provenance_tier: rule_derived
     notes: old regime only; reward is minus the energy volume, a proxy that ignores cost and reason
@@ -365,7 +371,6 @@ datasets:
     grain: [location_key, channel, interval_seconds, interval_start_utc]
     time_col: local_date
     capability: Honda site energy forecast
-    dependency_group: 1
     target_name: target_increment
     provenance_tier: sourced
     notes: ""
@@ -382,7 +387,6 @@ datasets:
     grain: [location_key, channel, interval_seconds, interval_start_utc]
     time_col: local_date
     capability: Honda anomaly detection (hourly)
-    dependency_group: 1
     target_name: target_increment
     provenance_tier: simulated
     notes: anomaly labels are injected at evaluation from the stored specification; no sourced labels exist
@@ -399,7 +403,6 @@ datasets:
     grain: [unit_id]
     time_col: null
     capability: wind unit survival
-    dependency_group: 1
     target_name: target_duration_years
     provenance_tier: rule_derived
     notes: fully deregistered units are absent from the registry (survivorship declared)
@@ -435,7 +438,6 @@ datasets:
     grain: [carrier_key, commissioning_month]
     time_col: commissioning_month
     capability: monthly capacity additions
-    dependency_group: 1
     target_name: target_capacity_added_mw
     provenance_tier: constructed
     notes: early months are understated because deregistered units are absent
@@ -449,7 +451,6 @@ datasets:
     grain: [affected_asset_text]
     time_col: null
     capability: redispatch asset matching tier
-    dependency_group: 1
     target_name: target_match_tier
     provenance_tier: rule_derived
     notes: ""
@@ -466,14 +467,12 @@ datasets:
         - has_digit
       label_inputs: [matched_unit_name, match_confidence]
     split: {rule: all_train_grouped, rule_id: "hash:affected_asset_text", group_col: affected_asset_text}
-    fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
   ccpp:
     ecosystem: energy
     family: unit
     grain: [sample_key]
     time_col: null
     capability: combined-cycle plant output
-    dependency_group: 1
     target_name: target_net_output_mw
     provenance_tier: sourced
     notes: no time column; random split grouped by repeat key; citation requirement applies
@@ -487,14 +486,12 @@ datasets:
         humidity_above_100_flag: [flag, null, null]
       label_inputs: [net_electrical_output_mw]
     split: {rule: hash_group, rule_id: "hash:sample_key", group_cols: [sample_key]}
-    fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
   weak_supervision:
     ecosystem: energy
     family: unit
     grain: [entity_type, entity_id, lf_name]
     time_col: null
     capability: weak supervision labels
-    dependency_group: 1
     target_name: lf_label
     provenance_tier: weak
     notes: ""
@@ -512,7 +509,6 @@ datasets:
     grain: [location_key, observation_timestamp_utc]
     time_col: local_date
     capability: weather quality and imputation (self-supervised)
-    dependency_group: 1
     target_name: masked_value
     provenance_tier: constructed
     notes: masks come from the stored mask specification; evaluation is on held-out real values
@@ -536,7 +532,6 @@ datasets:
     grain: [series_family, series_id, ts]
     time_col: local_date
     capability: masked and shifted series windows
-    dependency_group: 1
     target_name: masked_or_shifted_value
     provenance_tier: constructed
     notes: ""
@@ -554,7 +549,6 @@ datasets:
     grain: [episode_id, step]
     time_col: local_date
     capability: pumped-storage arbitrage trajectories
-    dependency_group: 1
     target_name: reward_eur
     provenance_tier: constructed
     notes: the action is the net output of many plants; only off-policy evaluation is supported
@@ -575,7 +569,6 @@ datasets:
     status: waits_for_site_forecast_model
     grain: [episode_id, step]
     capability: site control (simulated tier)
-    dependency_group: 1
     target_name: reward
     provenance_tier: simulated
     notes: the simulator is the trained site forecast model; validity is capped by its error
@@ -585,7 +578,6 @@ datasets:
     status: blocked_entsoe_probe
     grain: [episode_id, step]
     capability: plant-level dispatch
-    dependency_group: 1
     target_name: reward
     provenance_tier: constructed
     notes: needs per-unit output for units of 100 MW or more; reward can only be market revenue
@@ -598,7 +590,6 @@ datasets:
     time_col: session_date
     group_col: user_id
     capability: REES46 session to purchase at the two-event prefix
-    dependency_group: 1
     target_name: target_purchase_after_prefix
     provenance_tier: constructed
     notes: prefix k = 2; sessions below k or with a purchase inside the prefix are excluded
@@ -607,7 +598,6 @@ datasets:
         session_start_utc: [flag, null, null]
         user_id: [group, null, null]
     split: {rule: hash_group, rule_id: "hash:user_id_with_temporal_ordering", group_cols: [user_id], temporal: {kind: user_cutoff, date_col: session_date, cutoff: rees46_evaluation_start}}
-    fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
   session_purchase_ga4:
     ecosystem: commerce
     family: session_purchase
@@ -615,7 +605,6 @@ datasets:
     time_col: session_date
     group_col: user_id
     capability: GA4 session to purchase at the ten-event prefix (thin)
-    dependency_group: 1
     target_name: target_purchase_after_prefix
     provenance_tier: constructed
     notes: prefix k = 10; sessions below k or with a purchase inside the prefix are excluded
@@ -624,7 +613,6 @@ datasets:
         session_start_utc: [flag, null, null]
         user_id: [group, null, null]
     split: {rule: hash_group, rule_id: "hash:user_id_with_temporal_ordering", group_cols: [user_id], diagnostic: {date_col: session_date, date: ga4_diagnostic_date}}
-    fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
   lapse_rees46:
     ecosystem: commerce
     family: lapse
@@ -632,7 +620,6 @@ datasets:
     time_col: cutoff_date
     group_col: user_id
     capability: REES46 lapse (return in the 30 days after the cutoff)
-    dependency_group: 1
     target_name: target_returned
     provenance_tier: constructed
     notes: single cutoff, user-disjoint split with no temporal partition
@@ -642,7 +629,6 @@ datasets:
         cutoff_date: [key, null, null]
         label_window_days: [flag, null, null]
     split: {rule: hash_group, rule_id: "hash:user_id", group_cols: [user_id]}
-    fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
   lapse_ga4:
     ecosystem: commerce
     family: lapse
@@ -650,7 +636,6 @@ datasets:
     time_col: cutoff_date
     group_col: user_id
     capability: GA4 lapse (return after the cutoff, thin)
-    dependency_group: 1
     target_name: target_returned
     provenance_tier: constructed
     notes: training users at the first cutoff, evaluation users at the second; a user belongs to one partition
@@ -660,7 +645,6 @@ datasets:
         cutoff_date: [key, null, null]
         label_window_days: [flag, null, null]
     split: {rule: hash_group, rule_id: "hash:user_id_with_cutoffs", group_cols: [user_id], temporal: {kind: user_cutoffs, date_col: cutoff_date, train: ga4_lapse_train_cutoff, evaluation: ga4_lapse_evaluation_cutoff}}
-    fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
   next_item_rees46:
     ecosystem: commerce
     family: next_item_sequence
@@ -668,7 +652,6 @@ datasets:
     time_col: local_date
     group_col: user_id
     capability: REES46 next distinct item
-    dependency_group: 1
     target_name: target_next_product_id
     provenance_tier: constructed
     notes: ties in the event timestamp are ordered by event key and flagged
@@ -677,7 +660,6 @@ datasets:
         user_id: [group, null, null]
         event_key: [flag, null, null]
     split: {rule: hash_group, rule_id: "hash:user_id_with_temporal_ordering", group_cols: [user_id], temporal: {kind: user_cutoff, date_col: local_date, cutoff: rees46_evaluation_start}}
-    fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
   next_item_ga4:
     ecosystem: commerce
     family: next_item_sequence
@@ -685,7 +667,6 @@ datasets:
     time_col: local_date
     group_col: user_id
     capability: GA4 next distinct item
-    dependency_group: 1
     target_name: target_next_product_id
     provenance_tier: constructed
     notes: ties in the event timestamp are ordered by event key and flagged
@@ -694,7 +675,6 @@ datasets:
         user_id: [group, null, null]
         event_key: [flag, null, null]
     split: {rule: hash_group, rule_id: "hash:user_id_with_temporal_ordering", group_cols: [user_id], diagnostic: {date_col: local_date, date: ga4_diagnostic_date}}
-    fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
   rl_session_sequences:
     ecosystem: commerce
     family: next_item_sequence
@@ -702,7 +682,6 @@ datasets:
     time_col: local_date
     group_col: user_id
     capability: session sequences with reward-weighted targets
-    dependency_group: 1
     target_name: reward
     provenance_tier: simulated
     notes: sequence modelling with reward-weighted targets; the action is the user's choice, not a policy
@@ -715,7 +694,6 @@ datasets:
         target_action_product_id: [target, null, null]
         reward: [target, null, null]
     split: {rule: hash_group, rule_id: "hash:user_id_with_temporal_ordering", group_cols: [user_id], temporal: {kind: user_cutoff, date_col: local_date, cutoff: rees46_evaluation_start}}
-    fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
 
   # ------------------------------------------------------------- genomics
   # Label-derived columns are declared per target (Silver rules read on 2026-11-21:
@@ -727,7 +705,6 @@ datasets:
     grain: [variant_key]
     time_col: null
     capability: ClinVar variant pathogenic against benign
-    dependency_group: 1
     target_name: target_is_pathogenic
     # families of columns the label is read from (a part of the column name)
     label_derived_like: [clinical_significance, clinvar, review_stars, cancer_variant_priority, polygenic_risk_contribution, splice_impact_severity]
@@ -770,14 +747,12 @@ datasets:
       - condition_count
       - days_since_evaluation
     split: {rule: hash_group, rule_id: "hash:gene_key", group_cols: [gene_key]}
-    fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
   variant_high_impact:
     ecosystem: genomics
     family: variant
     grain: [variant_key]
     time_col: null
     capability: ClinVar variant high sequence impact
-    dependency_group: 1
     target_name: target_is_high_impact
     # the label is a band of severity plus conservation; the raw conservation scores feed it
     label_derived_like: [severity, conservation, phylop, cadd, disease_specific_priority, expression_impact_context, functional_impact_score]
@@ -808,14 +783,12 @@ datasets:
       - is_highly_conserved_region
       - drug_response_priority_score
     split: {rule: hash_group, rule_id: "hash:gene_key", group_cols: [gene_key]}
-    fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
   variant_carrier_screening:
     ecosystem: genomics
     family: variant
     grain: [variant_key]
     time_col: null
     capability: variant carrier-screening candidate (rare germline variant)
-    dependency_group: 1
     target_name: target_is_carrier_screening_candidate
     # the label is the rare tier of the population frequency and a germline origin
     label_derived_like: [allele_frequency, population_frequency, allele_count, allele_number, homozygote_count, is_rare, is_common, is_ultra_rare, is_very_rare, is_low_frequency, origin, germline, pathogenicity_likelihood]
@@ -844,14 +817,12 @@ datasets:
       - clinical_significance_label
       - clinical_significance_frequency_score
     split: {rule: hash_group, rule_id: "hash:gene_key", group_cols: [gene_key]}
-    fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
   variant_actionable_rare:
     ecosystem: genomics
     family: variant
     grain: [variant_key]
     time_col: null
     capability: variant clinically actionable rare variant
-    dependency_group: 1
     target_name: target_is_clinically_actionable_rare_variant
     # the label is the rare tier of the population frequency and a pathogenic class
     label_derived_like: [allele_frequency, population_frequency, allele_count, allele_number, homozygote_count, is_rare, is_common, is_ultra_rare, is_very_rare, is_low_frequency, pathogenicity_likelihood]
@@ -885,14 +856,12 @@ datasets:
       - drug_response_significance_points
       - clinical_significance_label__matched_text
     split: {rule: hash_group, rule_id: "hash:gene_key", group_cols: [gene_key]}
-    fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
   gene_pharmacogene:
     ecosystem: genomics
     family: gene
     grain: [gene_key]
     time_col: null
     capability: gene is a pharmacogene
-    dependency_group: 1
     target_name: target_is_pharmacogene
     label_derived_like: [pharmgkb, pharmacogene, wikipedia_lead]
     provenance_tier: sourced
@@ -912,14 +881,12 @@ datasets:
       - enhanced_druggability_score
       - gene_average_druggability
     split: {rule: hash_group, rule_id: "hash:gene_key", group_cols: [gene_key]}
-    fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
   gene_cancer_role:
     ecosystem: genomics
     family: gene
     grain: [gene_key]
     time_col: null
     capability: gene cancer role (multiclass)
-    dependency_group: 1
     target_name: target_gene_cancer_role
     label_derived_like: [wikipedia_lead]
     provenance_tier: sourced
@@ -934,14 +901,12 @@ datasets:
       - cancer_expression_relevance
       - cancer_mutation_burden
     split: {rule: hash_group, rule_id: "hash:gene_key", group_cols: [gene_key]}
-    fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
   structural_variant_disruption:
     ecosystem: genomics
     family: variant
     grain: [variant_key]
     time_col: null
     capability: structural variant critical gene disruption
-    dependency_group: 1
     target_name: target_has_critical_gene_disruption
     # the label is a pharmacogene or an OMIM gene among the genes the variant overlaps
     label_derived_like: [pharmacogenes, omim_genes]
@@ -959,14 +924,12 @@ datasets:
       - structural_variant_pathogenicity_risk
       - structural_variant_combined_impact_score
     split: {rule: hash_group, rule_id: "hash:variant_key", group_cols: [variant_key]}
-    fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
   benchmark_causal_eqtl:
     ecosystem: genomics
     family: benchmark
     grain: [source_record_id]
     time_col: null
     capability: benchmark causal eQTL (source split)
-    dependency_group: 1
     target_name: target_label_integer
     provenance_tier: sourced
     notes: the test partition is the source test split; validation is 15 percent of the source train rows, chosen by whole genes (hash of split_group), so no gene sits in train and validation; the source test split shares genes with train; label and split columns come from the benchmark
@@ -989,7 +952,6 @@ datasets:
     grain: [source_record_id]
     time_col: null
     capability: benchmark MAPS (source split)
-    dependency_group: 1
     target_name: target_label_integer
     provenance_tier: sourced
     notes: 1,682 proteins occur in train and test in the source split; the leakage gate reports it; validation is 15 percent of the source train rows, chosen by whole proteins (hash of protein_id), so no protein sits in train and validation
@@ -1012,7 +974,6 @@ datasets:
     grain: [source_record_id]
     time_col: null
     capability: benchmark long-range pathogenic coding (source split)
-    dependency_group: 1
     target_name: target_label_integer
     provenance_tier: sourced
     notes: the test partition is the source test split; validation is 15 percent of the source train rows, chosen by whole genes (hash of split_group), so no gene sits in train and validation; the source test split shares genes with train
@@ -1035,7 +996,6 @@ datasets:
     grain: [source_record_id]
     time_col: null
     capability: benchmark long-range pathogenic non-coding (source split)
-    dependency_group: 1
     target_name: target_label_integer
     provenance_tier: sourced
     notes: the source test split has 406 pathogenic rows against 2,321,067 common rows
@@ -1058,7 +1018,6 @@ datasets:
     grain: [source_record_id]
     time_col: null
     capability: benchmark SpectraLBIO (source subsets)
-    dependency_group: 1
     target_name: target_label_integer
     provenance_tier: sourced
     notes: the three subsets are the source split
@@ -1081,7 +1040,6 @@ datasets:
     grain: [source_record_id]
     time_col: null
     capability: benchmark ClinVar against benign (no source split)
-    dependency_group: 1
     target_name: target_label_integer
     provenance_tier: sourced
     notes: the source gives no split; split by hash of the gene key of variant_profile, the variant key where the variant has no gene
@@ -1105,7 +1063,6 @@ datasets:
     grain: [source_record_id]
     time_col: null
     capability: benchmark gnomAD balanced (no source split)
-    dependency_group: 1
     target_name: target_label_integer
     provenance_tier: sourced
     notes: the source gives no split; split by hash of the gene key of variant_profile, the variant key where the variant has no gene
@@ -1129,7 +1086,6 @@ datasets:
     grain: [source_record_id]
     time_col: null
     capability: benchmark ProteinGym clinical (no source split)
-    dependency_group: 1
     target_name: target_label_integer
     provenance_tier: sourced
     notes: the source gives no split; split by hash of the protein
@@ -1154,7 +1110,6 @@ datasets:
     time_col: snapshot_date
     group_col: variant_key
     capability: ClinVar uncertain variant is pathogenic at the next snapshot
-    dependency_group: 1
     target_name: target_pathogenic_at_next_snapshot
     max_rows: 1000000
     label_derived_like: [clinical_significance, clinvar, review, condition]
@@ -1174,7 +1129,6 @@ datasets:
     grain: [nct_id]
     time_col: start_date
     capability: clinical trial ends terminated, not completed
-    dependency_group: 1
     target_name: target_is_terminated
     label_derived: [overall_status, enrollment_type, target_duration]
     label_derived_like: [why_stopped, last_known, completion, results_first, disposition, last_update, registry_, verification, month_year, baseline, limitations]
@@ -1191,7 +1145,6 @@ datasets:
     grain: [quarter, primary_id]
     time_col: quarter_start
     capability: FAERS case ends in death or hospitalisation
-    dependency_group: 1
     target_name: target_is_death_or_hospitalisation
     max_rows: 1000000
     label_derived_like: [outcome, reaction]
@@ -1210,7 +1163,6 @@ datasets:
     time_col: null
     group_col: gene_key
     capability: gene is essential in a cell line
-    dependency_group: 1
     target_name: target_is_essential
     max_rows: 1000000
     label_derived: [gene_effect, dependent_cell_line_share]
@@ -1224,7 +1176,6 @@ datasets:
         entity_type: [flag, null, null]
         key_source: [flag, null, null]
     split: {rule: hash_group, rule_id: "hash:gene_key", group_cols: [gene_key]}
-    fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
   gtex_expression:
     ecosystem: genomics
     family: expression
@@ -1232,7 +1183,6 @@ datasets:
     time_col: null
     group_col: gene_key
     capability: gene expression level in a tissue
-    dependency_group: 1
     target_name: target_log_tpm
     max_rows: 1000000
     label_derived_like: [expression, tpm, tissue_specificity, tissue_count, tissue_breadth]
@@ -1245,7 +1195,6 @@ datasets:
         entity_type: [flag, null, null]
         key_source: [flag, null, null]
     split: {rule: hash_group, rule_id: "hash:gene_key", group_cols: [gene_key]}
-    fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
   gene_disease_progression:
     ecosystem: genomics
     family: association
@@ -1253,7 +1202,6 @@ datasets:
     time_col: null
     group_col: source_gene_id
     capability: gene and disease pair strengthens from 2021 to 2025
-    dependency_group: 1
     target_name: target_is_strengthened
     max_rows: 1000000
     label_derived_like: [score_2025]
@@ -1264,7 +1212,6 @@ datasets:
         source_gene_id: [group, null, null]
         source_disease_id: [key, null, null]
     split: {rule: hash_group, rule_id: "hash:source_gene_id", group_cols: [source_gene_id]}
-    fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
   clingen_validity:
     ecosystem: genomics
     family: association
@@ -1272,7 +1219,6 @@ datasets:
     time_col: null
     group_col: gene_key
     capability: ClinGen gene and disease validity is definitive or strong
-    dependency_group: 1
     target_name: target_is_definitive_or_strong
     label_derived: [classification]
     label_derived_like: [clingen, classification]
@@ -1283,7 +1229,6 @@ datasets:
         gene_key: [group, null, null]
         disease_key: [key, null, null]
     split: {rule: hash_group, rule_id: "hash:gene_key", group_cols: [gene_key]}
-    fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
   dms_effect:
     ecosystem: genomics
     family: assay
@@ -1291,7 +1236,6 @@ datasets:
     time_col: null
     group_col: assay_id
     capability: deep mutational scan mutant is damaging
-    dependency_group: 1
     target_name: target_is_damaging
     label_derived: [scan_score, scan_score_binarized]
     label_derived_like: [scan_score]
@@ -1301,7 +1245,6 @@ datasets:
       overrides:
         assay_id: [group, null, null]
     split: {rule: hash_group, rule_id: "hash:assay_id", group_cols: [assay_id]}
-    fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
   mhc_binding:
     ecosystem: genomics
     family: assay
@@ -1309,7 +1252,6 @@ datasets:
     time_col: null
     group_col: epitope_id
     capability: linear peptide binds an MHC allele
-    dependency_group: 1
     target_name: target_is_binder
     max_rows: 1000000
     label_derived_like: [qualitative, quantitative, measurement_inequality, assay_units]
@@ -1319,7 +1261,6 @@ datasets:
       overrides:
         epitope_id: [group, null, null]
     split: {rule: hash_group, rule_id: "hash:epitope_id", group_cols: [epitope_id]}
-    fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
   allele_frequency:
     ecosystem: genomics
     family: frequency
@@ -1327,7 +1268,6 @@ datasets:
     time_col: null
     group_col: split_group
     capability: variant global allele frequency (log scale)
-    dependency_group: 1
     target_name: target_log_allele_frequency
     max_rows: 1000000
     label_derived_like: [frequency, allele_count, allele_number, homozygote, rarity, carrier, population, common, rare, heteroplasmy, tier, gnomad_variants, max_ancestry, likelihood, germline, screening]
@@ -1339,7 +1279,6 @@ datasets:
         gene_key: [flag, null, null]
         split_group: [group, null, null]
     split: {rule: hash_group, rule_id: "hash:gene_key_else_variant_key", group_cols: [split_group]}
-    fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
   cancer_type:
     ecosystem: genomics
     family: tumor
@@ -1347,7 +1286,6 @@ datasets:
     time_col: null
     group_col: participant_barcode
     capability: tumor sample cohort (multiclass)
-    dependency_group: 1
     target_name: target_cohort
     label_derived: [cohort]
     label_derived_like: [tissue_source, project, cohort]
@@ -1357,14 +1295,12 @@ datasets:
       overrides:
         participant_barcode: [group, null, null]
     split: {rule: hash_group, rule_id: "hash:participant_barcode", group_cols: [participant_barcode]}
-    fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
   haploinsufficiency:
     ecosystem: genomics
     family: gene
     grain: [gene_key]
     time_col: null
     capability: gene is intolerant of loss of function (pLI at least 0.9)
-    dependency_group: 1
     target_name: target_is_haploinsufficient
     label_derived: [gnomad_loss_of_function_probability]
     label_derived_like: [gnomad, constraint, loss_of_function]
@@ -1375,7 +1311,6 @@ datasets:
         entity_type: [flag, null, null]
         key_source: [flag, null, null]
     split: {rule: hash_group, rule_id: "hash:gene_key", group_cols: [gene_key]}
-    fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
   # ------------------------------------------------ energy, second wave
   cross_border_spread:
     ecosystem: energy
@@ -1383,7 +1318,6 @@ datasets:
     grain: [market_area_code, local_date]
     time_col: local_date
     capability: day-ahead price spread between Germany and a neighbour
-    dependency_group: 1
     target_name: target_spread_eur_per_mwh
     provenance_tier: constructed
     notes: German daily mean price minus the neighbour daily mean price; features are lags of two days and more and the calendar; both prices are the ENTSO-E daily means, from 2018-10-01
@@ -1395,7 +1329,6 @@ datasets:
     grain: [market_area_code, local_date]
     time_col: local_date
     capability: day-ahead price volatility over the next seven days
-    dependency_group: 1
     target_name: target_price_volatility_next_7d
     provenance_tier: constructed
     notes: standard deviation of the daily price changes of the seven days after the day; future prices are in the target only
@@ -1411,7 +1344,6 @@ datasets:
     grain: [market_area_code, local_date]
     time_col: local_date
     capability: day-ahead price above 1.5 times the median of the 90 days before it
-    dependency_group: 1
     target_name: target_is_price_spike
     provenance_tier: constructed
     notes: the baseline of a day is the median of the 90 days before it, so a spike is a short jump against recent prices and not against the price level of the last year; the first 90 days of an area have no target
@@ -1427,7 +1359,6 @@ datasets:
     grain: [federal_state, unit_type, month_start]
     time_col: month_start
     capability: monthly solar and storage units commissioned per state
-    dependency_group: 1
     target_name: target_units_added
     provenance_tier: constructed
     notes: complete months only (the last three months before the data end are left out because of the registration lag); units removed from the register are absent
@@ -1439,7 +1370,6 @@ datasets:
     grain: [unit_type, unit_id, calendar_year]
     time_col: year_start
     capability: physical unit is decommissioned in a calendar year
-    dependency_group: 1
     target_name: target_ended
     max_rows: 1000000
     label_derived_like: [status, decommission]
@@ -1464,7 +1394,6 @@ datasets:
     time_col: session_date
     group_col: user_id
     capability: REES46 session buys after the first cart event
-    dependency_group: 1
     target_name: target_purchase_after_cart
     provenance_tier: constructed
     notes: sessions with a cart event; the prefix ends at the first cart event; 1 if a purchase follows in the session
@@ -1473,7 +1402,6 @@ datasets:
         session_start_utc: [flag, null, null]
         user_id: [group, null, null]
     split: {rule: hash_group, rule_id: "hash:user_id_with_temporal_ordering", group_cols: [user_id], temporal: {kind: user_cutoff, date_col: session_date, cutoff: rees46_evaluation_start}}
-    fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
   session_revenue:
     ecosystem: commerce
     family: session_purchase
@@ -1481,7 +1409,6 @@ datasets:
     time_col: session_date
     group_col: user_id
     capability: GA4 revenue of a session with a purchase (thin)
-    dependency_group: 1
     target_name: target_session_revenue
     provenance_tier: constructed
     notes: sessions with a purchase and at least ten events; few rows, disclosed
@@ -1490,14 +1417,12 @@ datasets:
         session_start_utc: [flag, null, null]
         user_id: [group, null, null]
     split: {rule: hash_group, rule_id: "hash:user_id_with_temporal_ordering", group_cols: [user_id], diagnostic: {date_col: session_date, date: ga4_diagnostic_date}}
-    fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
   retail_demand_monthly:
     ecosystem: commerce
     family: demand_monthly
     grain: [observation_month]
     time_col: observation_month
     capability: German retail volume change against the previous month
-    dependency_group: 1
     target_name: target_retail_volume_change
     provenance_tier: constructed
     notes: 105 months; features are lags of one month; no relationship is an accepted result
@@ -1509,13 +1434,11 @@ datasets:
     family: lapse
     grain: [customer_key]
     capability: Hillstrom customer buys after a randomised email
-    dependency_group: 1
     target_name: target_purchased_after_email
     provenance_tier: sourced
     notes: 64000 customers; the email group was drawn at random and is a feature; the visit and the spend after the email are part of the label; the uplift itself is not measured by a plain classification
     label_derived: [visited_after_email, spend_after_email_usd]
     split: {rule: hash_group, rule_id: "hash:customer_key", group_cols: [customer_key]}
-    fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
   # ----------------------------------------------------------------- logistics
   late_delivery_order:
     ecosystem: logistics
@@ -1523,10 +1446,9 @@ datasets:
     grain: [order_id]
     time_col: purchase_date
     capability: Olist order is delivered after the estimated date
-    dependency_group: 1
     target_name: target_is_delivered_late
     provenance_tier: sourced
-    notes: the features are known when the payment is approved; orders that are not delivered, or have no delivery date, have no label and are left out; the Brazilian holidays are a fixed rule set; the weather is the ERA5 weather of the customer city two days before the purchase
+    notes: the features are known when the payment is approved; an order that is not delivered while its estimated date is before the end of the data (status shipped, invoiced, processing, approved or created) is late; canceled and unavailable orders, and delivered orders with no date, have no label and are left out; the Brazilian holidays are a fixed rule set; the weather is the ERA5 weather of the customer city two days before the purchase
     label_derived: [purchase_to_delivery_days, days_after_estimated_delivery, mean_review_score, approval_to_handover_days, handover_to_delivery_days]
     contract:
       static: [customer_state_code]
@@ -1544,10 +1466,9 @@ datasets:
     grain: [train_stop_id]
     time_col: local_date
     capability: a train stop arrives six minutes or more late
-    dependency_group: 1
     target_name: target_is_arrival_delayed
     provenance_tier: constructed
-    notes: the features are the timetable, the station, the calendar and the DWD temperature two days before; stops with a cancelled arrival or no arrival delay have no label; the stops are capped, about 1 in 100 are kept (about 2 million rows)
+    notes: the features are the timetable, the station, the calendar and the DWD temperature two days before; only stops from 3 November 2025 on (the wider station set) and up to the last DWD weather day are used; stops with a cancelled arrival or no arrival delay have no label; the stops are capped to about 1,000,000 rows
     max_rows: 1000000
     label_derived: [delay_minutes, arrival_delay_minutes, departure_delay_minutes, delay_change_minutes, changed_stop_minutes]
     contract:
@@ -1560,7 +1481,6 @@ datasets:
     grain: [task_key]
     group_col: courier_id
     capability: a LaDe pickup task is completed after its time window
-    dependency_group: 1
     target_name: target_is_completed_after_window
     provenance_tier: sourced
     notes: pickup tasks only, because only they have a time window; the time stamps carry no year, so the split is by courier, not by date; the tasks are capped, about 1 in 7 are kept
@@ -1571,7 +1491,6 @@ datasets:
       overrides:
         courier_id: [group, null, null]
     split: {rule: hash_group, rule_id: "hash:courier_id", group_cols: [courier_id]}
-    fit: {group_cols: [], fold_mode: grouped, calendar_key: null, date_col: null, impute: true}
   # ---------------------------------------------------------------- literature
   citation_class:
     ecosystem: literature
@@ -1579,7 +1498,6 @@ datasets:
     grain: [work_id]
     time_col: publication_date
     capability: a work is in the top quarter of the citations per year of its publication year
-    dependency_group: 1
     target_name: target_is_top_quarter_cited
     provenance_tier: constructed
     notes: works published from 2010 to 2025; the class is the rank inside the publication year; the facts of the work are the features and no citation count is one

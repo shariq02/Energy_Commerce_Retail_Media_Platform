@@ -61,7 +61,9 @@ start_log_batch()
 
 # DBTITLE 1,Helpers -- one audit result, the datasets, the columns of a dataset
 results = []  # (ecosystem, dataset_id, gate, check_name, status, detail)
-_columns = {}
+_manifest_rows = {}
+_contracts = {}
+_profiles = {}
 
 
 def audit(gate, eco, dataset_id, check_name, ok, detail=""):
@@ -75,11 +77,15 @@ def audit(gate, eco, dataset_id, check_name, ok, detail=""):
 
 
 def fitted_datasets(eco):
-    return (
-        read_ml("dataset_manifest", ecosystem=eco)
-        .filter(F.col("status").isin(*FIT_STATES))
-        .collect()
-    )
+    """The fitted manifest rows of an ecosystem, read once: the gate changes the
+    manifest only in the freeze cell, which reads it again."""
+    if eco not in _manifest_rows:
+        _manifest_rows[eco] = (
+            read_ml("dataset_manifest", ecosystem=eco)
+            .filter(F.col("status").isin(*FIT_STATES))
+            .collect()
+        )
+    return _manifest_rows[eco]
 
 
 def audited(eco):
@@ -100,24 +106,73 @@ def base_column(name):
     return name
 
 
+def contract_rows(eco, ds):
+    if ds not in _contracts:
+        _contracts[ds] = (
+            read_ml("feature_contract", ecosystem=eco)
+            .filter(F.col("dataset_id") == ds)
+            .collect()
+        )
+    return _contracts[ds]
+
+
+def dataset_profile(ds):
+    """One pass over the rows of a dataset, read once: for each partition the rows, the
+    rows that hold a value in each column, the rows without a date (calendar splits
+    only) and the label coverage. The leakage and null checks read this result."""
+    if ds not in _profiles:
+        spec = dataset_spec(ds)
+        df = read_dataset(ds)
+        cols = df.columns
+        aggs = [F.count(F.lit(1)).alias("_rows")]
+        aggs += [F.count(F.col(f"`{c}`")).alias(f"_v{i}") for i, c in enumerate(cols)]
+        dated = spec["split"]["rule"] == "calendar"
+        if dated:
+            date_col = spec["split"]["date_col"]
+            aggs.append(F.sum(F.col(date_col).isNull().cast("int")).alias("_undated"))
+        targets = [
+            r["column_name"]
+            for r in contract_rows(spec["ecosystem"], ds)
+            if r["role"] == "target"
+        ]
+        if targets:
+            aggs += [
+                F.count(targets[0]).alias("_labelled"),
+                F.expr(f"avg(try_cast(`{targets[0]}` AS DOUBLE))").alias("_mean"),
+            ]
+        partitions = {}
+        for r in df.groupBy("partition").agg(*aggs).collect():
+            partitions[r["partition"]] = {
+                "rows": int(r["_rows"]),
+                "filled": {c: int(r[f"_v{i}"]) for i, c in enumerate(cols)},
+                "undated": int(r["_undated"] or 0) if dated else 0,
+                "labelled": r["_labelled"] if targets else None,
+                "mean": r["_mean"] if targets else None,
+            }
+        _profiles[ds] = {"columns": cols, "partitions": partitions}
+    return _profiles[ds]
+
+
+def filled_rows(ds, column):
+    """The rows of the dataset that hold a value in the column."""
+    parts = dataset_profile(ds)["partitions"].values()
+    return sum(p["filled"][column] for p in parts)
+
+
 def dataset_columns(ds):
     """The columns that hold a value in the rows of the dataset (the family table
     also holds the columns of the other datasets of its family, all null here)."""
-    if ds not in _columns:
-        df = read_dataset(ds)
-        counts = df.agg(
-            *[F.count(F.col(f"`{c}`")).alias(c) for c in df.columns]
-        ).first()
-        _columns[ds] = [c for c in df.columns if counts[c] > 0]
-    return _columns[ds]
+    return [c for c in dataset_profile(ds)["columns"] if filled_rows(ds, c) > 0]
 
 
-def contract_rows(eco, ds):
-    return (
-        read_ml("feature_contract", ecosystem=eco)
-        .filter(F.col("dataset_id") == ds)
-        .collect()
-    )
+def rows_in(ds, partition):
+    return dataset_profile(ds)["partitions"].get(partition, {"rows": 0})["rows"]
+
+
+def null_share(ds, partition, column):
+    """The share of the rows of a partition without a value in the column."""
+    part = dataset_profile(ds)["partitions"][partition]
+    return (part["rows"] - part["filled"][column]) / part["rows"]
 
 
 # COMMAND ----------
@@ -240,7 +295,7 @@ for eco in ECOSYSTEMS:
         frame = read_dataset(ds)
         train = frame.filter(F.col("partition") == "train")
         if features and target and target in cols:
-            total = train.count()
+            total = rows_in(ds, "train")
             share = min(1.0, PROXY_SAMPLE_ROWS * 1.2 / max(total, 1))
             sample = (
                 train.select(target, *[f"`{c}`" for c in features])
@@ -305,19 +360,14 @@ for eco in ECOSYSTEMS:
                         "not evaluated" if block_share is None else f"{block_share:.2f}"
                     ),
                 )
-        rates = (
-            frame.groupBy("partition")
-            .agg(
-                *[
-                    F.avg(F.col(f"`{c}`").isNull().cast("double")).alias(c)
-                    for c in features
-                ]
-            )
-            .collect()
+        by_part = (
+            {
+                p: {c: null_share(ds, p, c) for c in features}
+                for p in dataset_profile(ds)["partitions"]
+            }
             if features
-            else []
+            else {}
         )
-        by_part = {r["partition"]: r.asDict() for r in rates}
         gaps = sorted(
             (
                 (abs(by_part["test"][c] - by_part["train"][c]), c)
@@ -370,8 +420,8 @@ for eco in ECOSYSTEMS:
         if split_rule["rule"] == "calendar":
             # a row without a date has no place on the calendar; it is excluded, never
             # a test row
-            date_col = split_rule["date_col"]
-            undated = read_dataset(ds).filter(F.col(date_col).isNull()).count()
+            parts = dataset_profile(ds)["partitions"].values()
+            undated = sum(p["undated"] for p in parts)
             audit(
                 LEAKAGE,
                 eco,
@@ -455,7 +505,7 @@ for eco in ECOSYSTEMS:
             )
         # the final fit reads exactly the train rows of the stored dataset and no fit
         # reads more; a fit on the validation or test rows would count more rows
-        train_rows = read_dataset(ds).filter(F.col("partition") == "train").count()
+        train_rows = rows_in(ds, "train")
         fits = (
             read_ml("imputer_parameters", ecosystem=eco)
             .filter(F.col("dataset_id") == ds)
@@ -529,15 +579,8 @@ for eco in ECOSYSTEMS:
             continue
         t = targets[0]
         stats = {
-            r["partition"]: r
-            for r in read_dataset(ds)
-            .groupBy("partition")
-            .agg(
-                F.count("*").alias("n"),
-                F.count(t).alias("labelled"),
-                F.expr(f"avg(try_cast(`{t}` AS DOUBLE))").alias("mean"),
-            )
-            .collect()
+            p: {"n": v["rows"], "labelled": v["labelled"], "mean": v["mean"]}
+            for p, v in dataset_profile(ds)["partitions"].items()
         }
         detail = "; ".join(
             f"{p}: rows={r['n']} labelled={r['labelled']} mean={r['mean']}"
@@ -583,7 +626,7 @@ for eco in ECOSYSTEMS:
             f"missing={missing[:15]}",
         )
         cols = [c for c in dataset_columns(ds) if c not in PASSTHROUGH]
-        full = [c for c, r in null_rates(read_dataset(ds), cols).items() if r >= 1.0]
+        full = [c for c in cols if filled_rows(ds, c) == 0]
         audit(NULLS, eco, ds, "no_entirely_null_column", not full, f"columns={full}")
         present = set(cols)
         imputed = {

@@ -83,6 +83,12 @@ OTHER_ECOSYSTEM_SUFFIXES = {
     for eco in ECOSYSTEMS
 }
 TASK_SPEC = load_yaml("src/schemas/mappings/model_tasks.yml")
+_TASK_DEFAULTS = TASK_SPEC.pop("defaults")
+for _runner, _layer in _TASK_DEFAULTS["runner"].items():
+    apply_defaults(
+        {k: t for k, t in TASK_SPEC["tasks"].items() if t["runner"] == _runner}, _layer
+    )
+apply_defaults(TASK_SPEC["tasks"], _TASK_DEFAULTS["task"])
 VOLUME_SCHEMA = "energy_ml_models"
 MODEL_SEED = 42
 LIBRARY_VOLUME = "model_libraries"
@@ -521,6 +527,7 @@ def library_available(name: str) -> bool:
     """True only when the library really imports; a half-copied folder does not."""
     try:
         module = _importlib.import_module(LIBRARY_PROBES.get(name, name))
+    # any import failure means the library is not usable here
     except Exception:
         return False
     return getattr(module, "__file__", None) is not None
@@ -1037,167 +1044,383 @@ def _sampled_frames(rows) -> list:
     return [n["sample_fraction"] for n in notes if n.get("sample_fraction", 1.0) < 1.0]
 
 
+def _model_flags(tid, m, v, stage, primary, higher) -> list:
+    """The flags of one model of a task: `v` maps its metrics to values."""
+    flags = []
+    is_baseline = stage == "baseline"
+    is_candidate = stage == "candidate"
+    p = v.get(primary)
+    if is_near_perfect(primary, higher, p):
+        flags.append((tid, m, "near-perfect score", f"{primary} = {p:.4g}"))
+    for tr_key, va_key in TRAIN_PAIRS_LOWER:
+        tr, va = v.get(tr_key), v.get(va_key)
+        if tr is not None and va is not None and va > 0 and va > 2 * tr:
+            flags.append(
+                (
+                    tid,
+                    m,
+                    "validation error far above training error",
+                    f"{va_key} {va:.4g} vs {tr_key} {tr:.4g}",
+                )
+            )
+    for tr_key, va_key in TRAIN_PAIRS_HIGHER:
+        tr, va = v.get(tr_key), v.get(va_key)
+        if tr is not None and va is not None and tr - va > 0.3:
+            flags.append(
+                (
+                    tid,
+                    m,
+                    "validation score far below training score",
+                    f"{va_key} {va:.4g} vs {tr_key} {tr:.4g}",
+                )
+            )
+    for key in ("skill_mae", "skill_pinball_q50"):
+        if key in v and v[key] <= 0:
+            flags.append(
+                (tid, m, "no skill over the baseline", f"{key} = {v[key]:.4g}")
+            )
+    for key, val in v.items():
+        if is_candidate and key.startswith("skill_mae_vs_") and val <= 0:
+            flags.append(
+                (
+                    tid,
+                    m,
+                    f"no skill over the {key[13:]} diagnostic",
+                    f"{key} = {val:.4g}",
+                )
+            )
+    rel = v.get("mean_error_relative")
+    if rel is not None and abs(rel) > 0.25:
+        flags.append(
+            (
+                tid,
+                m,
+                "biased predictions",
+                f"mean error is {rel:+.0%} of the mean absolute target",
+            )
+        )
+    ratio = v.get("pred_std_ratio")
+    if ratio is not None and ratio < 0.1 and not is_baseline:
+        flags.append(
+            (
+                tid,
+                m,
+                "near-constant predictions",
+                f"prediction spread is {ratio:.2g} of the target spread",
+            )
+        )
+    share = v.get("pred_positive_share")
+    if share is not None and share in (0.0, 1.0) and not is_baseline:
+        flags.append(
+            (
+                tid,
+                m,
+                "a single class is predicted",
+                f"share of positive predictions = {share:g}",
+            )
+        )
+    return flags
+
+
+def _task_flags(t, results, rows) -> list:
+    """The flags of one task; `rows` are its run-context rows (None when there are
+    none)."""
+    flags = []
+    tid, primary, higher = t["task_id"], t["primary_metric"], t["higher_is_better"]
+    by = {}
+    for r in results:
+        if r["task_id"] == tid:
+            by.setdefault(r["model_name"], []).append(r)
+    values = {}
+    for m, rs in by.items():
+        if rs[0]["status"] != "ok":
+            label = "failed" if rs[0]["status"] == "failed" else "skipped"
+            flags.append((tid, m, label, rs[0]["detail"]))
+            continue
+        values[m] = {
+            r["metric"]: r["value"]
+            for r in rs
+            if r["metric"] and r["value"] is not None
+        }
+    for m, v in values.items():
+        flags += _model_flags(tid, m, v, by[m][0]["stage"], primary, higher)
+    estimable = [
+        x for v in values.values() for k, x in v.items() if k.startswith("estimable__")
+    ]
+    if estimable and sum(estimable) / len(values) < 2:
+        flags.append(
+            (
+                tid,
+                "",
+                "fewer than two classes estimable in the evaluation",
+                "the primary metric rests on a single class",
+            )
+        )
+    if any(v.get("base_rate") in (0.0, 1.0) for v in values.values()):
+        flags.append(
+            (
+                tid,
+                "",
+                "single-class evaluation target",
+                "validation base rate is 0 or 1",
+            )
+        )
+    scored = {m: v[primary] for m, v in values.items() if primary in v}
+    counts = {}
+    for val in scored.values():
+        counts.setdefault(round(val, 10), []).append(1)
+    if any(len(c) >= 3 for c in counts.values()):
+        flags.append(
+            (
+                tid,
+                "",
+                "identical primary metric across models",
+                f"{primary} repeats on 3 or more models",
+            )
+        )
+    base = [m for m in scored if by[m][0]["stage"] == "baseline"]
+    cand = [m for m in scored if by[m][0]["stage"] == "candidate"]
+    if base and cand:
+        top = max if higher else min
+        best_candidate = top(scored[m] for m in cand)
+        floor = scored[base[0]]
+        if (higher and best_candidate <= floor) or (
+            not higher and best_candidate >= floor
+        ):
+            flags.append((tid, base[0], "no candidate beats the baseline", primary))
+    if rows and _sampled_frames(rows):
+        flags.append(
+            (
+                tid,
+                "",
+                "model frame is a sample of the dataset",
+                f"row fraction {_sampled_frames(rows)} (memory cap)",
+            )
+        )
+    if rows and rows[-1]["status"] != "finished":
+        flags.append(
+            (
+                tid,
+                "",
+                "run did not finish",
+                f"last recorded step: {rows[-1]['status']}",
+            )
+        )
+    return flags
+
+
 def findings_flags(tasks, results, context=None) -> list:
     """(task, model, flag, detail) for results a reader should look at first."""
-    flags = []
     ctx_rows = context or {}
+    flags = []
     for t in tasks:
-        tid, primary, higher = t["task_id"], t["primary_metric"], t["higher_is_better"]
-        by = {}
-        for r in results:
-            if r["task_id"] == tid:
-                by.setdefault(r["model_name"], []).append(r)
-        values = {}
-        for m, rs in by.items():
-            if rs[0]["status"] != "ok":
-                label = "failed" if rs[0]["status"] == "failed" else "skipped"
-                flags.append((tid, m, label, rs[0]["detail"]))
-                continue
-            values[m] = {
-                r["metric"]: r["value"]
-                for r in rs
-                if r["metric"] and r["value"] is not None
-            }
-        for m, v in values.items():
-            is_baseline = by[m][0]["stage"] == "baseline"
-            is_candidate = by[m][0]["stage"] == "candidate"
-            p = v.get(primary)
-            if is_near_perfect(primary, higher, p):
-                flags.append((tid, m, "near-perfect score", f"{primary} = {p:.4g}"))
-            for tr_key, va_key in TRAIN_PAIRS_LOWER:
-                tr, va = v.get(tr_key), v.get(va_key)
-                if tr is not None and va is not None and va > 0 and va > 2 * tr:
-                    flags.append(
-                        (
-                            tid,
-                            m,
-                            "validation error far above training error",
-                            f"{va_key} {va:.4g} vs {tr_key} {tr:.4g}",
-                        )
-                    )
-            for tr_key, va_key in TRAIN_PAIRS_HIGHER:
-                tr, va = v.get(tr_key), v.get(va_key)
-                if tr is not None and va is not None and tr - va > 0.3:
-                    flags.append(
-                        (
-                            tid,
-                            m,
-                            "validation score far below training score",
-                            f"{va_key} {va:.4g} vs {tr_key} {tr:.4g}",
-                        )
-                    )
-            for key in ("skill_mae", "skill_pinball_q50"):
-                if key in v and v[key] <= 0:
-                    flags.append(
-                        (tid, m, "no skill over the baseline", f"{key} = {v[key]:.4g}")
-                    )
-            for key, val in v.items():
-                if is_candidate and key.startswith("skill_mae_vs_") and val <= 0:
-                    flags.append(
-                        (
-                            tid,
-                            m,
-                            f"no skill over the {key[13:]} diagnostic",
-                            f"{key} = {val:.4g}",
-                        )
-                    )
-            rel = v.get("mean_error_relative")
-            if rel is not None and abs(rel) > 0.25:
-                flags.append(
-                    (
-                        tid,
-                        m,
-                        "biased predictions",
-                        f"mean error is {rel:+.0%} of the mean absolute target",
-                    )
-                )
-            ratio = v.get("pred_std_ratio")
-            if ratio is not None and ratio < 0.1 and not is_baseline:
-                flags.append(
-                    (
-                        tid,
-                        m,
-                        "near-constant predictions",
-                        f"prediction spread is {ratio:.2g} of the target spread",
-                    )
-                )
-            share = v.get("pred_positive_share")
-            if share is not None and share in (0.0, 1.0) and not is_baseline:
-                flags.append(
-                    (
-                        tid,
-                        m,
-                        "a single class is predicted",
-                        f"share of positive predictions = {share:g}",
-                    )
-                )
-        estimable = [
-            x
-            for v in values.values()
-            for k, x in v.items()
-            if k.startswith("estimable__")
-        ]
-        if estimable and sum(estimable) / len(values) < 2:
-            flags.append(
-                (
-                    tid,
-                    "",
-                    "fewer than two classes estimable in the evaluation",
-                    "the primary metric rests on a single class",
-                )
-            )
-        if any(v.get("base_rate") in (0.0, 1.0) for v in values.values()):
-            flags.append(
-                (
-                    tid,
-                    "",
-                    "single-class evaluation target",
-                    "validation base rate is 0 or 1",
-                )
-            )
-        scored = {m: v[primary] for m, v in values.items() if primary in v}
-        counts = {}
-        for val in scored.values():
-            counts.setdefault(round(val, 10), []).append(1)
-        if any(len(c) >= 3 for c in counts.values()):
-            flags.append(
-                (
-                    tid,
-                    "",
-                    "identical primary metric across models",
-                    f"{primary} repeats on 3 or more models",
-                )
-            )
-        base = [m for m in scored if by[m][0]["stage"] == "baseline"]
-        cand = [m for m in scored if by[m][0]["stage"] == "candidate"]
-        if base and cand:
-            top = max if higher else min
-            best_candidate = top(scored[m] for m in cand)
-            floor = scored[base[0]]
-            if (higher and best_candidate <= floor) or (
-                not higher and best_candidate >= floor
-            ):
-                flags.append((tid, base[0], "no candidate beats the baseline", primary))
-        rows = ctx_rows.get(tid)
-        if rows and _sampled_frames(rows):
-            flags.append(
-                (
-                    tid,
-                    "",
-                    "model frame is a sample of the dataset",
-                    f"row fraction {_sampled_frames(rows)} (memory cap)",
-                )
-            )
-        if rows and rows[-1]["status"] != "finished":
-            flags.append(
-                (
-                    tid,
-                    "",
-                    "run did not finish",
-                    f"last recorded step: {rows[-1]['status']}",
-                )
-            )
+        flags += _task_flags(t, results, ctx_rows.get(t["task_id"]))
     return flags
+
+
+def _findings_summary(tasks, results) -> list:
+    """One summary row per task: baseline ran, candidates ok, failed, skipped."""
+    summary = []
+    for t in tasks:
+        rows = [r for r in results if r["task_id"] == t["task_id"]]
+        models = {}
+        for r in rows:
+            models.setdefault(r["model_name"], r)
+        counts = {"ok": 0, "failed": 0, "skipped_library_unavailable": 0}
+        for r in models.values():
+            counts[r["status"]] = counts.get(r["status"], 0) + 1
+        base = any(
+            r["stage"] == "baseline" and r["status"] == "ok" for r in models.values()
+        )
+        summary.append(
+            (
+                t["task_id"],
+                "yes" if base else "NO",
+                sum(
+                    r["stage"] == "candidate" and r["status"] == "ok"
+                    for r in models.values()
+                ),
+                counts["failed"],
+                counts["skipped_library_unavailable"],
+            )
+        )
+    return summary
+
+
+def _run_context_lines(tasks, by_task_context) -> list:
+    """The `run context` section of the findings."""
+    run_rows = []
+    for t in tasks:
+        rs = by_task_context.get(t["task_id"], [])
+        if rs:
+            last = rs[-1]
+            run_rows.append(
+                (
+                    t["task_id"],
+                    last["run_id"],
+                    " > ".join(r["status"] for r in rs),
+                    str(bool(last["smoke"])).lower(),
+                    last["job_id"],
+                    last["job_run_id"],
+                    _repo_relative(last["notebook_path"]),
+                    str(rs[0]["recorded_at"])[:19],
+                    str(last["recorded_at"])[:19],
+                )
+            )
+    out = ["## run context", ""]
+    if not run_rows:
+        return out + ["_no run context recorded for this mode_", ""]
+    out += [
+        markdown_table(
+            [
+                "task",
+                "run id",
+                "steps",
+                "smoke",
+                "job id",
+                "job run id",
+                "notebook",
+                "first",
+                "last",
+            ],
+            run_rows,
+        ),
+        "",
+    ]
+    try:
+        versions = _json.loads(
+            next(
+                r["library_versions"]
+                for r in reversed(by_task_context[run_rows[-1][0]])
+                if r["library_versions"]
+            )
+        )
+        out += ["libraries: " + ", ".join(f"{k} {v}" for k, v in versions.items()), ""]
+    except (StopIteration, ValueError):
+        pass
+    return out
+
+
+def _check_result_lines(checks) -> list:
+    """The `check results` section: the latest row of each check."""
+    latest = {}
+    for c in sorted(checks, key=lambda c: str(c["recorded_at"])):
+        latest[(c["component"], c["metric_name"])] = c
+    return [
+        "## check results",
+        "",
+        markdown_table(
+            ["component", "check", "status", "detail", "recorded"],
+            [
+                (
+                    c["component"],
+                    c["metric_name"],
+                    c["status"],
+                    c["error_detail"],
+                    str(c["recorded_at"])[:19],
+                )
+                for c in latest.values()
+            ],
+        ),
+        "",
+    ]
+
+
+def _task_findings_lines(t, rows, chosen, context_rows, *, smoke, other) -> list:
+    """The section of one task: the candidates, the metrics per model and the models
+    forwarded for the test evaluation. `rows` are its results, `chosen` its selection,
+    `other` the rows of the other run mode (rows, last write) or None."""
+    out = [f"## {t['task_id']}", ""]
+    if not rows:
+        out += ["_no results recorded_", ""]
+        if other:
+            out += [
+                f"_the other run mode holds {other[0]} result row(s) for this task, last written {other[1]}_",
+                "",
+            ]
+        return out
+    out += [
+        (
+            f"_dataset `{t['dataset_id']}`, frozen version "
+            f"{rows[0]['frozen_delta_version']}, primary metric `{t['primary_metric']}` "
+            f"({'higher' if t['higher_is_better'] else 'lower'} is better)_"
+        ),
+        "",
+    ]
+    notes = _data_note_lines(context_rows)
+    if notes:
+        out += ["### data seen by the models", "", *notes, ""]
+    models = {}
+    for r in rows:
+        models.setdefault(r["model_name"], []).append(r)
+    order = sorted(models, key=lambda m: (models[m][0]["stage"] != "baseline", m))
+    cand = []
+    for m in order:
+        first = models[m][0]
+        primary = next(
+            (r["value"] for r in models[m] if r["metric"] == t["primary_metric"]),
+            None,
+        )
+        cand.append(
+            (
+                m,
+                first["stage"],
+                first["status"],
+                first["artifact_status"],
+                first["n_rows"],
+                _number(primary),
+                first["detail"] if first["status"] != "ok" else "",
+            )
+        )
+    out += [
+        "### candidates",
+        "",
+        markdown_table(
+            [
+                "model",
+                "stage",
+                "status",
+                "artifact",
+                "rows",
+                t["primary_metric"],
+                "detail",
+            ],
+            cand,
+        ),
+        "",
+    ]
+    ok = [m for m in order if models[m][0]["status"] == "ok"]
+    names = list(
+        dict.fromkeys(r["metric"] for m in ok for r in models[m] if r["metric"])
+    )
+    if ok and names:
+        grid = []
+        for name in names:
+            row = [name]
+            for m in ok:
+                v = next((r["value"] for r in models[m] if r["metric"] == name), None)
+                row.append(_number(v))
+            grid.append(row)
+        out += [
+            "### metrics (validation partition)",
+            "",
+            markdown_table(["metric", *ok], grid),
+            "",
+        ]
+    if chosen and not smoke:
+        out += [
+            "### forwarded for test evaluation",
+            "",
+            markdown_table(
+                ["rank", "model", t["primary_metric"]],
+                [
+                    (s["rank"], s["model_name"], _number(s["primary_value"]))
+                    for s in sorted(chosen, key=lambda s: s["rank"])
+                ],
+            ),
+            "",
+        ]
+    return out
 
 
 def render_findings(
@@ -1232,93 +1455,17 @@ def render_findings(
         ),
         "",
     ]
-    summary = []
-    for t in tasks:
-        rows = [r for r in results if r["task_id"] == t["task_id"]]
-        models = {}
-        for r in rows:
-            models.setdefault(r["model_name"], r)
-        counts = {"ok": 0, "failed": 0, "skipped_library_unavailable": 0}
-        for r in models.values():
-            counts[r["status"]] = counts.get(r["status"], 0) + 1
-        base = any(
-            r["stage"] == "baseline" and r["status"] == "ok" for r in models.values()
-        )
-        summary.append(
-            (
-                t["task_id"],
-                "yes" if base else "NO",
-                sum(
-                    r["stage"] == "candidate" and r["status"] == "ok"
-                    for r in models.values()
-                ),
-                counts["failed"],
-                counts["skipped_library_unavailable"],
-            )
-        )
     out += [
         "## summary",
         "",
         markdown_table(
             ["task", "baseline ran", "candidates ok", "failed", "skipped (library)"],
-            summary,
+            _findings_summary(tasks, results),
         ),
         "",
     ]
     if context is not None:
-        run_rows = []
-        for t in tasks:
-            rs = by_task_context.get(t["task_id"], [])
-            if rs:
-                last = rs[-1]
-                run_rows.append(
-                    (
-                        t["task_id"],
-                        last["run_id"],
-                        " > ".join(r["status"] for r in rs),
-                        str(bool(last["smoke"])).lower(),
-                        last["job_id"],
-                        last["job_run_id"],
-                        _repo_relative(last["notebook_path"]),
-                        str(rs[0]["recorded_at"])[:19],
-                        str(last["recorded_at"])[:19],
-                    )
-                )
-        out += ["## run context", ""]
-        if run_rows:
-            out += [
-                markdown_table(
-                    [
-                        "task",
-                        "run id",
-                        "steps",
-                        "smoke",
-                        "job id",
-                        "job run id",
-                        "notebook",
-                        "first",
-                        "last",
-                    ],
-                    run_rows,
-                ),
-                "",
-            ]
-            try:
-                versions = _json.loads(
-                    next(
-                        r["library_versions"]
-                        for r in reversed(by_task_context[run_rows[-1][0]])
-                        if r["library_versions"]
-                    )
-                )
-                out += [
-                    "libraries: " + ", ".join(f"{k} {v}" for k, v in versions.items()),
-                    "",
-                ]
-            except (StopIteration, ValueError):
-                pass
-        else:
-            out += ["_no run context recorded for this mode_", ""]
+        out += _run_context_lines(tasks, by_task_context)
     flags = findings_flags(tasks, results, by_task_context)
     out += ["## flags", ""]
     if flags:
@@ -1326,123 +1473,16 @@ def render_findings(
     else:
         out += ["_no automatic flags raised_", ""]
     if checks:
-        latest = {}
-        for c in sorted(checks, key=lambda c: str(c["recorded_at"])):
-            latest[(c["component"], c["metric_name"])] = c
-        out += [
-            "## check results",
-            "",
-            markdown_table(
-                ["component", "check", "status", "detail", "recorded"],
-                [
-                    (
-                        c["component"],
-                        c["metric_name"],
-                        c["status"],
-                        c["error_detail"],
-                        str(c["recorded_at"])[:19],
-                    )
-                    for c in latest.values()
-                ],
-            ),
-            "",
-        ]
+        out += _check_result_lines(checks)
     for t in tasks:
-        rows = [r for r in results if r["task_id"] == t["task_id"]]
-        out += [f"## {t['task_id']}", ""]
-        if not rows:
-            out += ["_no results recorded_", ""]
-            other = (other_mode or {}).get(t["task_id"])
-            if other:
-                out += [
-                    f"_the other run mode holds {other[0]} result row(s) for this task, last written {other[1]}_",
-                    "",
-                ]
-            continue
-        out += [
-            (
-                f"_dataset `{t['dataset_id']}`, frozen version "
-                f"{rows[0]['frozen_delta_version']}, primary metric `{t['primary_metric']}` "
-                f"({'higher' if t['higher_is_better'] else 'lower'} is better)_"
-            ),
-            "",
-        ]
-        notes = _data_note_lines(by_task_context.get(t["task_id"], []))
-        if notes:
-            out += ["### data seen by the models", "", *notes, ""]
-        models = {}
-        for r in rows:
-            models.setdefault(r["model_name"], []).append(r)
-        order = sorted(models, key=lambda m: (models[m][0]["stage"] != "baseline", m))
-        cand = []
-        for m in order:
-            first = models[m][0]
-            primary = next(
-                (r["value"] for r in models[m] if r["metric"] == t["primary_metric"]),
-                None,
-            )
-            cand.append(
-                (
-                    m,
-                    first["stage"],
-                    first["status"],
-                    first["artifact_status"],
-                    first["n_rows"],
-                    _number(primary),
-                    first["detail"] if first["status"] != "ok" else "",
-                )
-            )
-        out += [
-            "### candidates",
-            "",
-            markdown_table(
-                [
-                    "model",
-                    "stage",
-                    "status",
-                    "artifact",
-                    "rows",
-                    t["primary_metric"],
-                    "detail",
-                ],
-                cand,
-            ),
-            "",
-        ]
-        ok = [m for m in order if models[m][0]["status"] == "ok"]
-        names = list(
-            dict.fromkeys(r["metric"] for m in ok for r in models[m] if r["metric"])
+        out += _task_findings_lines(
+            t,
+            [r for r in results if r["task_id"] == t["task_id"]],
+            [s for s in selection if s["task_id"] == t["task_id"]],
+            by_task_context.get(t["task_id"], []),
+            smoke=smoke,
+            other=(other_mode or {}).get(t["task_id"]),
         )
-        if ok and names:
-            grid = []
-            for name in names:
-                row = [name]
-                for m in ok:
-                    v = next(
-                        (r["value"] for r in models[m] if r["metric"] == name), None
-                    )
-                    row.append(_number(v))
-                grid.append(row)
-            out += [
-                "### metrics (validation partition)",
-                "",
-                markdown_table(["metric", *ok], grid),
-                "",
-            ]
-        chosen = [s for s in selection if s["task_id"] == t["task_id"]]
-        if chosen and not smoke:
-            out += [
-                "### forwarded for test evaluation",
-                "",
-                markdown_table(
-                    ["rank", "model", t["primary_metric"]],
-                    [
-                        (s["rank"], s["model_name"], _number(s["primary_value"]))
-                        for s in sorted(chosen, key=lambda s: s["rank"])
-                    ],
-                ),
-                "",
-            ]
     return scrub_private("\n".join(out))
 
 
@@ -1468,6 +1508,7 @@ def _note_frame(pdf, fraction, cap=None, total=None) -> None:
         if total is not None:
             note["row_cap"], note["rows_before_cap"] = int(cap), int(total)
         _FRAME_NOTES.append(note)
+    # the notes are a record only; a failure never stops the task
     except Exception as exc:
         print(f"WARN frame notes not recorded: {type(exc).__name__}: {exc}")
 
@@ -1478,6 +1519,7 @@ def note_diagnostics(values: dict) -> None:
         _FRAME_NOTES.append(
             {"diagnostics": {k: round(float(v), 4) for k, v in values.items()}}
         )
+    # the notes are a record only; a failure never stops the task
     except Exception as exc:
         print(f"WARN diagnostics not recorded: {type(exc).__name__}: {exc}")
 
@@ -1505,6 +1547,7 @@ def note_target(y, tr_m, va_m, kind: str) -> None:
                     "max": float(v.max()),
                 }
         _FRAME_NOTES.append({"target": out})
+    # the notes are a record only; a failure never stops the task
     except Exception as exc:
         print(f"WARN target notes not recorded: {type(exc).__name__}: {exc}")
 
@@ -1521,6 +1564,7 @@ def _notebook_identity():
         info = _json.loads(
             dbutils.notebook.entry_point.getDbutils().notebook().getContext().toJson()
         )
+    # the platform may hide the context; the record then has no ids
     except Exception:
         return None, None, None
     tags = info.get("tags") or {}
@@ -1536,6 +1580,7 @@ def train_side(fn) -> dict:
     the candidate."""
     try:
         return fn()
+    # a train-side figure is a disclosure; it never fails the candidate
     except Exception as exc:
         print(f"WARN train-side metrics not computed: {type(exc).__name__}: {exc}")
         return {}
@@ -1578,6 +1623,7 @@ def record_task_context(
             ecosystem=ctx.ecosystem,
             immediate=status == "started",
         )
+    # the run context is a record only; a failure never stops the task
     except Exception as exc:
         print(f"WARN run context not recorded: {type(exc).__name__}: {exc}")
 
@@ -1802,6 +1848,7 @@ def log_candidate_to_mlflow(ctx, name, family, params, metrics, bundle):
                     cloudpickle.dump(bundle, fh)
                 mlflow.log_artifact(path, artifact_path="candidate")
             return run.info.run_id, "ok"
+    # the failure is returned as the artifact status and stored with the result
     except Exception as exc:
         return None, f"failed: {type(exc).__name__}: {str(exc)[:200]}"
 
@@ -1973,6 +2020,7 @@ def run_candidate(
     try:
         with candidate_guard(f"{name} {ctx.task_id}", limit):
             bundle, metrics, n_rows = fit_fn()
+    # one failed candidate is recorded and the next one runs
     except Exception as exc:
         detail = f"{type(exc).__name__}: {str(exc)[:600]}"
         record_result(
@@ -3065,6 +3113,25 @@ def _masks(pdf):
     ).to_numpy()
 
 
+def _required_masks(pdf):
+    """The train and validation masks; a task needs rows in both."""
+    tr_m, va_m = _masks(pdf)
+    if not tr_m.any() or not va_m.any():
+        raise RuntimeError("need train and validation rows")
+    return tr_m, va_m
+
+
+def _train_valid_rows(pdf):
+    """The train and validation rows of a frame; a task needs rows in both."""
+    train = pdf[pdf["partition"] == "train"].reset_index(drop=True)
+    valid = pdf[pdf["partition"] == "validation"].reset_index(drop=True)
+    if train.empty or valid.empty:
+        raise RuntimeError(
+            f"need train and validation rows, have {len(train)} / {len(valid)}"
+        )
+    return train, valid
+
+
 def _train_sample(tr_m):
     """Row positions of the training rows used for the train-side metrics, capped."""
     idx = np.flatnonzero(tr_m)
@@ -3117,21 +3184,10 @@ def _diagnostic_metrics(y, pred, frame, diag, diag_pred, skill=True):
     return out
 
 
-def run_regression(ctx, df, spec):
-    """Baseline, point candidates and (spec["quantile"]) quantile candidates.
-
-    spec: target, key_cols, models, baseline{kind,...}, optional id_features,
-    extra_features, drop, fold_mode, date_col, gap_days, price, quantile,
-    quantile_cols, diagnostic{name, cols, group_col}: a group-mean model recorded
-    beside the baseline, with every model's skill over it and its error per group."""
-    pdf, feats, fraction = _prepare(ctx, df, spec)
-    tr_m, va_m = _masks(pdf)
-    y = pd.to_numeric(pdf[spec["target"]], errors="coerce").to_numpy(dtype="float64")
-    enc = FeatureEncoder(feats).fit(pdf[tr_m])
-    price = bool(spec.get("price"))
-    note_target(y, tr_m, va_m, "regression")
-    start_task(ctx)
-
+def _regression_baselines(ctx, spec, pdf, y, tr_m, va_m, price, fraction):
+    """Record the baseline, the diagnostic model and the empirical quantiles of a
+    regression task. Returns the baseline predictions on the validation rows, the
+    function of the group metrics and the quantile baseline (None without one)."""
     base = fit_baseline(pdf[tr_m], spec["target"], spec["baseline"])
     base_pred = base.predict(pdf[va_m])
     diag = spec.get("diagnostic")
@@ -3194,76 +3250,119 @@ def run_regression(ctx, df, spec):
             params={"cols": spec.get("quantile_cols", [])},
             stage="baseline",
         )
+    return base_pred, group_extras, qbase
 
-    for name in spec["models"]:
-        requires, fill, grid, build = REGRESSORS[name]
-        params = {"row_fraction": round(fraction, 4)}
 
-        def fit(requires=requires, fill=fill, grid=grid, build=build, params=params):
-            x = enc.transform(pdf, fill=fill)
-            best = _tune(
-                ctx,
-                spec,
-                pdf,
-                x,
-                y,
-                grid,
-                build,
-                lambda m, xv, yv: mae(yv, m.predict(xv)),
-                tr_m,
-            )
-            params.update(best)
-            model = build(best).fit(x[tr_m], y[tr_m])
-            pred = model.predict(x[va_m])
-            metrics = _point_metrics(y[va_m], pred, base_pred, price)
-            metrics.update(group_extras(pred))
-            tr_s = _train_sample(tr_m)
-            metrics.update(
-                train_side(
-                    lambda: {
-                        f"train_{k}": v
-                        for k, v in regression_metrics(
-                            y[tr_s], model.predict(x[tr_s])
-                        ).items()
-                        if k in ("mae", "rmse")
-                    }
-                )
-            )
-            return (
-                TabularBundle(enc, model, "regression", fill),
-                metrics,
-                int(va_m.sum()),
-            )
+def _regression_point_fit(
+    ctx, spec, frame, enc, price, base_pred, group_extras, model_spec, params
+):
+    """The fit step of one point regressor. `frame` is (rows, target, train mask,
+    validation mask); the step adds the tuned settings to `params`."""
+    pdf, y, tr_m, va_m = frame
+    _requires, fill, grid, build = model_spec
 
-        run_candidate(ctx, name, "tabular", fit, requires=requires, params=params)
-
-    if spec.get("quantile"):
-        for name in spec["quantile"]:
-            requires, fill, build = QUANTILE_MODELS[name]
-            params = {"quantiles": list(QUANTILES), **GBT_GRID[0]}
-
-            def fit_q(requires=requires, fill=fill, build=build, params=params):
-                x = enc.transform(pdf, fill=fill)
-                models = {
-                    tau: build(params, tau).fit(x[tr_m], y[tr_m]) for tau in QUANTILES
+    def fit():
+        x = enc.transform(pdf, fill=fill)
+        best = _tune(
+            ctx,
+            spec,
+            pdf,
+            x,
+            y,
+            grid,
+            build,
+            lambda m, xv, yv: mae(yv, m.predict(xv)),
+            tr_m,
+        )
+        params.update(best)
+        model = build(best).fit(x[tr_m], y[tr_m])
+        pred = model.predict(x[va_m])
+        metrics = _point_metrics(y[va_m], pred, base_pred, price)
+        metrics.update(group_extras(pred))
+        tr_s = _train_sample(tr_m)
+        metrics.update(
+            train_side(
+                lambda: {
+                    f"train_{k}": v
+                    for k, v in regression_metrics(
+                        y[tr_s], model.predict(x[tr_s])
+                    ).items()
+                    if k in ("mae", "rmse")
                 }
-                bundle = TabularBundle(enc, None, "quantile", fill, models)
-                preds = bundle.predict(pdf[va_m])
-                metrics = quantile_metrics(y[va_m], preds, qbase.predict(pdf[va_m]))
-                metrics.update(regression_metrics(y[va_m], preds[0.5], base_pred))
-                tr_s = _train_sample(tr_m)
-                metrics.update(
-                    train_side(
-                        lambda: {
-                            "train_pinball_q50": pinball(
-                                y[tr_s], bundle.predict(pdf.iloc[tr_s])[0.5], 0.5
-                            )
-                        }
-                    )
-                )
-                return bundle, metrics, int(va_m.sum())
+            )
+        )
+        return (
+            TabularBundle(enc, model, "regression", fill),
+            metrics,
+            int(va_m.sum()),
+        )
 
-            run_candidate(ctx, name, "tabular", fit_q, requires=requires, params=params)
+    return fit
+
+
+def _regression_quantile_fit(frame, enc, base_pred, qbase, model_spec, params):
+    """The fit step of one quantile model: one model per quantile."""
+    pdf, y, tr_m, va_m = frame
+    _requires, fill, build = model_spec
+
+    def fit_q():
+        x = enc.transform(pdf, fill=fill)
+        models = {tau: build(params, tau).fit(x[tr_m], y[tr_m]) for tau in QUANTILES}
+        bundle = TabularBundle(enc, None, "quantile", fill, models)
+        preds = bundle.predict(pdf[va_m])
+        metrics = quantile_metrics(y[va_m], preds, qbase.predict(pdf[va_m]))
+        metrics.update(regression_metrics(y[va_m], preds[0.5], base_pred))
+        tr_s = _train_sample(tr_m)
+        metrics.update(
+            train_side(
+                lambda: {
+                    "train_pinball_q50": pinball(
+                        y[tr_s], bundle.predict(pdf.iloc[tr_s])[0.5], 0.5
+                    )
+                }
+            )
+        )
+        return bundle, metrics, int(va_m.sum())
+
+    return fit_q
+
+
+def run_regression(ctx, df, spec):
+    """Baseline, point candidates and (spec["quantile"]) quantile candidates.
+
+    spec: target, key_cols, models, baseline{kind,...}, optional id_features,
+    extra_features, drop, fold_mode, date_col, gap_days, price, quantile,
+    quantile_cols, diagnostic{name, cols, group_col}: a group-mean model recorded
+    beside the baseline, with every model's skill over it and its error per group."""
+    pdf, feats, fraction = _prepare(ctx, df, spec)
+    tr_m, va_m = _masks(pdf)
+    y = pd.to_numeric(pdf[spec["target"]], errors="coerce").to_numpy(dtype="float64")
+    enc = FeatureEncoder(feats).fit(pdf[tr_m])
+    price = bool(spec.get("price"))
+    note_target(y, tr_m, va_m, "regression")
+    start_task(ctx)
+
+    base_pred, group_extras, qbase = _regression_baselines(
+        ctx, spec, pdf, y, tr_m, va_m, price, fraction
+    )
+    frame = (pdf, y, tr_m, va_m)
+    for name in spec["models"]:
+        model_spec = REGRESSORS[name]
+        params = {"row_fraction": round(fraction, 4)}
+        fit = _regression_point_fit(
+            ctx, spec, frame, enc, price, base_pred, group_extras, model_spec, params
+        )
+        run_candidate(ctx, name, "tabular", fit, requires=model_spec[0], params=params)
+
+    for name in spec.get("quantile") or []:
+        model_spec = QUANTILE_MODELS[name]
+        params = {"quantiles": list(QUANTILES), **GBT_GRID[0]}
+        fit_q = _regression_quantile_fit(
+            frame, enc, base_pred, qbase, model_spec, params
+        )
+        run_candidate(
+            ctx, name, "tabular", fit_q, requires=model_spec[0], params=params
+        )
     finish_task(ctx)
 
 
@@ -3506,13 +3605,10 @@ def _make_boosted_cox():
     )
 
 
-def run_survival(ctx, df, spec):
-    """Kaplan-Meier baseline plus Cox, survival forest and boosted Cox.
-
-    spec: duration_col, event_col, entry_col, key_cols, group_col, drop, models,
-    optional diagnostic_feature: a Cox model on that one column, recorded beside the
-    baseline, because with one calendar censor date the duration of a censored unit
-    follows from its start year."""
+def _survival_inputs(ctx, df, spec):
+    """The feature names, the diagnostic feature, the row fraction and the arrays of a
+    survival task: (train rows, validation rows, duration, event, entry time, train
+    mask, validation mask)."""
     dcol, ecol, ncol = spec["duration_col"], spec["event_col"], spec["entry_col"]
     feats = resolve_features(ctx, df.columns, drop=spec.get("drop", ()))
     diag = spec.get("diagnostic_feature")
@@ -3533,10 +3629,7 @@ def run_survival(ctx, df, spec):
     )
     pdf, fraction = to_training_frame(df, key_cols=spec["key_cols"], columns=cols)
     pdf = pdf[pd.to_numeric(pdf[dcol], errors="coerce") > 0].reset_index(drop=True)
-    tr_m = (pdf["partition"] == "train").to_numpy()
-    va_m = (pdf["partition"] == "validation").to_numpy()
-    if not tr_m.any() or not va_m.any():
-        raise RuntimeError("need train and validation rows")
+    tr_m, va_m = _required_masks(pdf)
     train, valid = pdf[tr_m], pdf[va_m]
     dur = pd.to_numeric(pdf[dcol]).to_numpy(dtype="float64")
     ev = pd.to_numeric(pdf[ecol]).to_numpy(dtype="float64")
@@ -3544,17 +3637,72 @@ def run_survival(ctx, df, spec):
         pd.to_numeric(pdf[ncol], errors="coerce").fillna(0.0).to_numpy(dtype="float64"),
         dur * 0.999,
     )
+    return feats, diag, fraction, (train, valid, dur, ev, entry, tr_m, va_m)
+
+
+def _survival_scored(bundle, sv):
+    """The validation metrics of a fitted survival bundle, with the training-side
+    concordance."""
+    train, valid, dur, ev, _entry, tr_m, va_m = sv
+    metrics = _score(dur[va_m], ev[va_m], bundle.risk(valid), bundle.survival(valid))
+    metrics.update(
+        train_side(lambda: _train_concordance(bundle, train, dur[tr_m], ev[tr_m]))
+    )
+    return bundle, metrics, int(va_m.sum())
+
+
+def _survival_cox(sv, enc, n_features):
+    """Fit a Cox model with delayed entry on the encoded features."""
+    train, _valid, dur, ev, entry, tr_m, _va_m = sv
+    model = _make_cox()
+    frame = pd.DataFrame(
+        enc.transform(train, fill=True),
+        columns=[f"x{i}" for i in range(n_features)],
+    )
+    frame["duration"], frame["event"], frame["entry"] = (
+        dur[tr_m],
+        ev[tr_m],
+        entry[tr_m],
+    )
+    model.fit(frame, duration_col="duration", event_col="event", entry_col="entry")
+    return _survival_scored(SurvivalBundle("cox", enc, model), sv)
+
+
+def _survival_forest(sv, enc):
+    train, _valid, dur, ev, _entry, tr_m, _va_m = sv
+    model = _make_forest()
+    y = np.array(
+        list(zip(ev[tr_m] > 0, dur[tr_m], strict=True)),
+        dtype=[("event", "?"), ("time", "<f8")],
+    )
+    model.fit(enc.transform(train, fill=True), y)
+    return _survival_scored(SurvivalBundle("forest", enc, model), sv)
+
+
+def _survival_boosted(sv, enc):
+    train, _valid, dur, ev, _entry, tr_m, _va_m = sv
+    model = _make_boosted_cox()
+    label = np.where(ev[tr_m] > 0, dur[tr_m], -dur[tr_m])
+    model.fit(enc.transform(train, fill=True), label)
+    risk_tr = np.asarray(
+        model.predict(enc.transform(train, fill=True)), dtype="float64"
+    )
+    baseline = breslow_baseline(dur[tr_m], ev[tr_m], risk_tr)
+    return _survival_scored(SurvivalBundle("boosted_cox", enc, model, baseline), sv)
+
+
+def run_survival(ctx, df, spec):
+    """Kaplan-Meier baseline plus Cox, survival forest and boosted Cox.
+
+    spec: duration_col, event_col, entry_col, key_cols, group_col, drop, models,
+    optional diagnostic_feature: a Cox model on that one column, recorded beside the
+    baseline, because with one calendar censor date the duration of a censored unit
+    follows from its start year."""
+    dcol, ecol = spec["duration_col"], spec["event_col"]
+    feats, diag, fraction, sv = _survival_inputs(ctx, df, spec)
+    train, valid, dur, ev, _entry, _tr_m, va_m = sv
     enc = FeatureEncoder(feats).fit(train)
     start_task(ctx)
-
-    def scored(bundle):
-        metrics = _score(
-            dur[va_m], ev[va_m], bundle.risk(valid), bundle.survival(valid)
-        )
-        metrics.update(
-            train_side(lambda: _train_concordance(bundle, train, dur[tr_m], ev[tr_m]))
-        )
-        return bundle, metrics, int(va_m.sum())
 
     km = KaplanMeierBaseline(spec["group_col"]).fit(train, dcol, ecol)
     run_candidate(
@@ -3574,43 +3722,22 @@ def run_survival(ctx, df, spec):
     enc_keep = [f for f, k in zip(feats, keep, strict=True) if k]
     enc_k = FeatureEncoder(enc_keep).fit(train)
 
-    def fit_cox():
-        model = _make_cox()
-        frame = pd.DataFrame(
-            enc_k.transform(train, fill=True),
-            columns=[f"x{i}" for i in range(len(enc_keep))],
-        )
-        frame["duration"], frame["event"], frame["entry"] = (
-            dur[tr_m],
-            ev[tr_m],
-            entry[tr_m],
-        )
-        model.fit(frame, duration_col="duration", event_col="event", entry_col="entry")
-        return scored(SurvivalBundle("cox", enc_k, model))
-
-    def fit_forest():
-        model = _make_forest()
-        y = np.array(
-            list(zip(ev[tr_m] > 0, dur[tr_m], strict=True)),
-            dtype=[("event", "?"), ("time", "<f8")],
-        )
-        model.fit(enc_k.transform(train, fill=True), y)
-        return scored(SurvivalBundle("forest", enc_k, model))
-
-    def fit_boosted():
-        model = _make_boosted_cox()
-        label = np.where(ev[tr_m] > 0, dur[tr_m], -dur[tr_m])
-        model.fit(enc_k.transform(train, fill=True), label)
-        risk_tr = np.asarray(
-            model.predict(enc_k.transform(train, fill=True)), dtype="float64"
-        )
-        baseline = breslow_baseline(dur[tr_m], ev[tr_m], risk_tr)
-        return scored(SurvivalBundle("boosted_cox", enc_k, model, baseline))
-
     table = {
-        "cox_lifelines": (fit_cox, ("lifelines",), {"entry": "delayed entry used"}),
-        "survival_forest": (fit_forest, ("sksurv",), {"entry": "ignored"}),
-        "boosted_cox_xgboost": (fit_boosted, ("xgboost",), {"entry": "ignored"}),
+        "cox_lifelines": (
+            lambda: _survival_cox(sv, enc_k, len(enc_keep)),
+            ("lifelines",),
+            {"entry": "delayed entry used"},
+        ),
+        "survival_forest": (
+            lambda: _survival_forest(sv, enc_k),
+            ("sksurv",),
+            {"entry": "ignored"},
+        ),
+        "boosted_cox_xgboost": (
+            lambda: _survival_boosted(sv, enc_k),
+            ("xgboost",),
+            {"entry": "ignored"},
+        ),
     }
     for name in spec["models"]:
         fn, requires, params = table[name]
@@ -3623,26 +3750,11 @@ def run_survival(ctx, df, spec):
             params={**params, "row_fraction": round(fraction, 4)},
         )
     if diag:
-
-        def fit_diagnostic():
-            enc_d = FeatureEncoder([diag]).fit(train)
-            frame = pd.DataFrame(enc_d.transform(train, fill=True), columns=["x0"])
-            frame["duration"], frame["event"], frame["entry"] = (
-                dur[tr_m],
-                ev[tr_m],
-                entry[tr_m],
-            )
-            model = _make_cox()
-            model.fit(
-                frame, duration_col="duration", event_col="event", entry_col="entry"
-            )
-            return scored(SurvivalBundle("cox", enc_d, model))
-
         run_candidate(
             ctx,
             f"{diag}_cox",
             "survival",
-            fit_diagnostic,
+            lambda: _survival_cox(sv, FeatureEncoder([diag]).fit(train), 1),
             requires=("lifelines",),
             params={"feature": diag, "entry": "delayed entry used"},
             stage="diagnostic",
@@ -3853,10 +3965,9 @@ def _evaluate(
     )
 
 
-def run_anomaly(ctx, df, spec):
-    """Seasonal z-score baseline, forecast-residual, isolation forest, autoencoder.
-
-    spec: series_cols, time_col, target, key_cols, models, drop."""
+def _anomaly_frames(ctx, df, spec):
+    """The feature names, the seasonal columns, the row fraction and the train and
+    validation rows of an anomaly task."""
     sc, tc, yc = spec["series_cols"], spec["time_col"], spec["target"]
     feats = resolve_features(ctx, df.columns, drop=spec.get("drop", ()))
     seasonal = [*sc, "hour_of_day", "day_of_week"]
@@ -3865,11 +3976,14 @@ def run_anomaly(ctx, df, spec):
     )
     pdf, fraction = to_training_frame(df, key_cols=spec["key_cols"], columns=cols)
     pdf = pdf.dropna(subset=[yc]).sort_values([*sc, tc]).reset_index(drop=True)
-    train = pdf[pdf["partition"] == "train"].reset_index(drop=True)
-    valid = pdf[pdf["partition"] == "validation"].reset_index(drop=True)
-    if train.empty or valid.empty:
-        raise RuntimeError("need train and validation rows")
+    train, valid = _train_valid_rows(pdf)
+    return feats, seasonal, fraction, train, valid
 
+
+def _anomaly_injected(ctx, spec, fraction, train, valid):
+    """The validation rows with injected anomalies: ((train, valid, valid with the
+    injection, injected flags), the run parameters)."""
+    sc, yc = spec["series_cols"], spec["target"]
     lengths, weights, kinds, magnitudes = read_injection_spec(
         ctx.ecosystem, ctx.dataset_id
     )
@@ -3894,13 +4008,51 @@ def run_anomaly(ctx, df, spec):
     )
     valid_injected = valid.copy()
     valid_injected[yc] = vals
-    data = (train, valid, valid_injected, injected)
     params = {
         "inject_rate": INJECT_RATE,
         "flag_quantile": FLAG_QUANTILE,
         "injected_rows": int(injected.sum()),
         "row_fraction": round(fraction, 4),
     }
+    return (train, valid, valid_injected, injected), params
+
+
+def _anomaly_residual(builder, enc, train, y_tr, sc, yc):
+    """A forecast model on the training rows and the spread of its error by series."""
+    model = builder(GBT_GRID[0]).fit(enc.transform(train), y_tr)
+    err = np.abs(y_tr - model.predict(enc.transform(train)))
+    sd = train[sc].assign(_r=err).groupby(sc)["_r"].std().rename("sd").reset_index()
+    return ResidualModel(enc, model, sc, sd, float(np.std(err)), yc)
+
+
+def _anomaly_isolation(enc_y, train):
+    from sklearn.ensemble import IsolationForest
+
+    rows = train.sample(
+        n=min(len(train), ISOLATION_TRAIN_ROWS), random_state=MODEL_SEED
+    )
+    model = IsolationForest(n_estimators=200, random_state=MODEL_SEED, n_jobs=-1)
+    model.fit(enc_y.transform(rows, fill=True))
+    return IsolationModel(enc_y, model)
+
+
+def _anomaly_autoencoder(enc_y, train):
+    rows = train.sample(
+        n=min(len(train), AUTOENCODER_TRAIN_ROWS), random_state=MODEL_SEED
+    )
+    x = enc_y.transform(rows, fill=True)
+    mean = x.mean(axis=0)
+    std = np.where(x.std(axis=0) > 0, x.std(axis=0), 1.0)
+    return AutoencoderModel(enc_y, mean, std, _train_autoencoder((x - mean) / std))
+
+
+def run_anomaly(ctx, df, spec):
+    """Seasonal z-score baseline, forecast-residual, isolation forest, autoencoder.
+
+    spec: series_cols, time_col, target, key_cols, models, drop."""
+    sc, yc = spec["series_cols"], spec["target"]
+    feats, seasonal, fraction, train, valid = _anomaly_frames(ctx, df, spec)
+    data, params = _anomaly_injected(ctx, spec, fraction, train, valid)
     start_task(ctx)
 
     table = (
@@ -3919,13 +4071,6 @@ def run_anomaly(ctx, df, spec):
     features = [f for f in feats if f != yc]
     enc = FeatureEncoder(features).fit(train)
     y_tr = train[yc].to_numpy(dtype="float64")
-
-    def residual(builder):
-        model = builder(GBT_GRID[0]).fit(enc.transform(train), y_tr)
-        err = np.abs(y_tr - model.predict(enc.transform(train)))
-        sd = train[sc].assign(_r=err).groupby(sc)["_r"].std().rename("sd").reset_index()
-        return ResidualModel(enc, model, sc, sd, float(np.std(err)), yc)
-
     for name, lib, builder in (
         ("forecast_residual_lightgbm", "lightgbm", _make_lgbm_regressor),
         ("forecast_residual_sklearn", "sklearn", _make_hgb_regressor),
@@ -3935,39 +4080,19 @@ def run_anomaly(ctx, df, spec):
                 ctx,
                 name,
                 "anomaly",
-                lambda b=builder: residual(b),
+                lambda b=builder: _anomaly_residual(b, enc, train, y_tr, sc, yc),
                 data,
                 params,
                 requires=(lib,),
             )
 
     enc_y = FeatureEncoder([*features, yc]).fit(train)
-
-    def isolation():
-        from sklearn.ensemble import IsolationForest
-
-        rows = train.sample(
-            n=min(len(train), ISOLATION_TRAIN_ROWS), random_state=MODEL_SEED
-        )
-        model = IsolationForest(n_estimators=200, random_state=MODEL_SEED, n_jobs=-1)
-        model.fit(enc_y.transform(rows, fill=True))
-        return IsolationModel(enc_y, model)
-
-    def autoencoder():
-        rows = train.sample(
-            n=min(len(train), AUTOENCODER_TRAIN_ROWS), random_state=MODEL_SEED
-        )
-        x = enc_y.transform(rows, fill=True)
-        mean = x.mean(axis=0)
-        std = np.where(x.std(axis=0) > 0, x.std(axis=0), 1.0)
-        return AutoencoderModel(enc_y, mean, std, _train_autoencoder((x - mean) / std))
-
     if "isolation_forest" in spec["models"]:
         _evaluate(
             ctx,
             "isolation_forest",
             "anomaly",
-            isolation,
+            lambda: _anomaly_isolation(enc_y, train),
             data,
             params,
             requires=("sklearn",),
@@ -3977,7 +4102,7 @@ def run_anomaly(ctx, df, spec):
             ctx,
             "autoencoder",
             "anomaly",
-            autoencoder,
+            lambda: _anomaly_autoencoder(enc_y, train),
             data,
             params,
             requires=("torch",),
@@ -4321,13 +4446,9 @@ def _prepare_set(df, cfg, n_train, n_eval, steps, weights, held, smoke=False):
     return sets["train"], sets["validation"], events
 
 
-def run_reconstruction(ctx, df, spec):
-    """Causal baseline, cross-variable ridge and boosted trees, masked GRU.
-
-    spec: sets (one config per series family: name, id_col, ts_col, variables,
-    freq, period, step_hours, baseline, optional circular, filter_col,
-    filter_value) and models. The mask specification is read for ctx.dataset_id."""
-    set_utc_session()
+def _reconstruction_prepared(ctx, df, spec):
+    """The prepared series sets of a reconstruction task, with the mask weights, the
+    held-out ids and the smoke divisor."""
     lengths, weights, held = read_mask_spec(ctx.ecosystem, ctx.dataset_id)
     div = SMOKE_DIVISOR if ctx.smoke else 1
     prepared = []
@@ -4344,8 +4465,12 @@ def run_reconstruction(ctx, df, spec):
             ctx.smoke,
         )
         prepared.append((cfg, tr, va, ev, steps))
-    start_task(ctx)
+    return prepared, weights, held, div
 
+
+def _reconstruction_data(prepared) -> dict:
+    """(train inputs, train truth, validation inputs, validation truth, validation
+    positions) of each series set and variable."""
     data = {}
     for cfg, tr, va, ev, _ in prepared:
         for j in range(len(cfg["variables"])):
@@ -4353,66 +4478,173 @@ def run_reconstruction(ctx, df, spec):
             xv, yv, sv = build_examples(va, j, ev[("validation", j)])
             keep = np.isfinite(yt)
             data[(cfg["name"], j)] = (xt[keep], yt[keep], xv, yv, sv)
+    return data
 
-    fallbacks = {
-        key: float(np.nanmean(v[1])) if len(v[1]) else 0.0 for key, v in data.items()
-    }
 
+def _baseline_predictor(fallbacks):
     def baseline_predict(cfg, tr, va, ev, j, xv, steps):
         fb = {j: fallbacks[(cfg["name"], j)]}
         return BaselineReconstructor(cfg["baseline"], fb).predict(j, xv)
 
-    def errors(cfg, j, pred):
-        _, _, _, yv, _ = data[(cfg["name"], j)]
-        return masked_abs_error(cfg["variables"][j], cfg.get("circular", ()), yv, pred)
+    return baseline_predict
+
+
+def _reconstruction_errors(data, cfg, j, pred):
+    _, _, _, yv, _ = data[(cfg["name"], j)]
+    return masked_abs_error(cfg["variables"][j], cfg.get("circular", ()), yv, pred)
+
+
+def _reconstruction_score(predict, prepared, data, base_mae, held) -> dict:
+    """The validation metrics of one predictor over every series set and variable."""
+    out, skills = {}, []
+    for cfg, tr, va, ev, steps in prepared:
+        for j, var in enumerate(cfg["variables"]):
+            _, _, xv, yv, sv = data[(cfg["name"], j)]
+            pred = np.asarray(predict(cfg, tr, va, ev, j, xv, steps))
+            e = _reconstruction_errors(data, cfg, j, pred)
+            key = f"{cfg['name']}__{var}"
+            mae_v = float(e.mean()) if len(e) else float("nan")
+            out[f"mae__{key}"] = mae_v
+            out[f"skill_mae__{key}"] = skill(mae_v, base_mae[(cfg["name"], j)])
+            skills.append(out[f"skill_mae__{key}"])
+            if held:
+                hm = np.isin(np.array(va.ids, dtype=object)[sv], list(held))
+                eh = masked_abs_error(var, cfg.get("circular", ()), yv[hm], pred[hm])
+                out[f"mae_heldout__{key}"] = (
+                    float(eh.mean()) if len(eh) else float("nan")
+                )
+    out["skill_mae_mean"] = float(np.nanmean(skills)) if skills else float("nan")
+    return out
+
+
+def _reconstruction_train_skill(spec, fallbacks, examples, predict) -> dict:
+    """Skill over the baseline on the training events, averaged over variables.
+    examples(key) -> (inputs, truth); predict(key, inputs) -> predictions."""
+    skills = []
+    for cfg in spec["sets"]:
+        circ = cfg.get("circular", ())
+        for j, var in enumerate(cfg["variables"]):
+            key = (cfg["name"], j)
+            xt, yt = examples(key)
+            if not len(yt):
+                continue
+            base = BaselineReconstructor(cfg["baseline"], {j: fallbacks[key]})
+            e_m = masked_abs_error(var, circ, yt, np.asarray(predict(key, xt)))
+            e_b = masked_abs_error(var, circ, yt, base.predict(j, xt))
+            skills.append(skill(float(e_m.mean()), float(e_b.mean())))
+    mean = float(np.nanmean(skills)) if skills else float("nan")
+    return {"train_skill_mae_mean": mean}
+
+
+def _reconstruction_regressor_fit(spec, data, score, train_skill, build, fill, params):
+    """The fit step of one cross-variable regressor: one model per series set and
+    variable, with median fill of the missing inputs when `fill` is true."""
+
+    def fit():
+        models, medians = {}, {}
+        for cfg in spec["sets"]:
+            for j in range(len(cfg["variables"])):
+                key = (cfg["name"], j)
+                xt, yt = data[key][0], data[key][1]
+                med = np.nanmedian(xt, axis=0) if len(xt) else np.zeros(xt.shape[1])
+                medians[key] = np.where(np.isfinite(med), med, 0.0)
+                x = np.where(np.isnan(xt), medians[key], xt) if fill else xt
+                models[key] = build(params).fit(x, yt)
+
+        def predict(cfg, tr, va, ev, j, xv, steps):
+            key = (cfg["name"], j)
+            x = np.where(np.isnan(xv), medians[key], xv) if fill else xv
+            return models[key].predict(x)
+
+        metrics = score(predict)
+        metrics.update(
+            train_side(
+                lambda: train_skill(
+                    lambda key: data[key][:2],
+                    lambda key, x: models[key].predict(
+                        np.where(np.isnan(x), medians[key], x) if fill else x
+                    ),
+                )
+            )
+        )
+        return FeatureReconstructor(models, medians, fill), metrics, len(data)
+
+    return fit
+
+
+def _reconstruction_sequence_fit(prepared, weights, div, data, score, train_skill):
+    """The fit step of the masked sequence model: one network per series set."""
+
+    def fit_sequence():
+        nets = {}
+        for cfg, tr, va, ev, steps in prepared:
+            n_vars = len(cfg["variables"])
+            per = max(1, (SEQUENCE_TRAIN_EVENTS // div) // n_vars)
+            rng = np.random.default_rng(MODEL_SEED)
+            lens = [len(a) for a in tr.arrays]
+            events, var_js = [], []
+            for j in range(n_vars):
+                events += sample_events(
+                    rng, steps, weights, lens, np.arange(len(lens)), per
+                )
+                var_js += [j] * per
+            nets[cfg["name"]] = train_sequence(tr, events, var_js, max(steps) + 24)
+
+        def predict(cfg, tr, va, ev, j, xv, steps):
+            events = ev[("validation", j)]
+            return nets[cfg["name"]].predict(va, events, [j] * len(events))
+
+        train_events = {
+            (cfg["name"], j): (tr, ev[("train", j)])
+            for cfg, tr, va, ev, steps in prepared
+            for j in range(len(cfg["variables"]))
+        }
+
+        def train_examples(key):
+            tr, events = train_events[key]
+            xt, yt, _s = build_examples(tr, key[1], events)
+            return xt, yt
+
+        def train_predict(key, x):
+            tr, events = train_events[key]
+            return nets[key[0]].predict(tr, events, [key[1]] * len(events))
+
+        metrics = score(predict)
+        metrics.update(train_side(lambda: train_skill(train_examples, train_predict)))
+        return nets, metrics, len(data)
+
+    return fit_sequence
+
+
+def run_reconstruction(ctx, df, spec):
+    """Causal baseline, cross-variable ridge and boosted trees, masked GRU.
+
+    spec: sets (one config per series family: name, id_col, ts_col, variables,
+    freq, period, step_hours, baseline, optional circular, filter_col,
+    filter_value) and models. The mask specification is read for ctx.dataset_id."""
+    set_utc_session()
+    prepared, weights, held, div = _reconstruction_prepared(ctx, df, spec)
+    start_task(ctx)
+
+    data = _reconstruction_data(prepared)
+    fallbacks = {
+        key: float(np.nanmean(v[1])) if len(v[1]) else 0.0 for key, v in data.items()
+    }
+    baseline_predict = _baseline_predictor(fallbacks)
 
     base_mae = {}
     for cfg, tr, va, ev, steps in prepared:
         for j in range(len(cfg["variables"])):
             xv = data[(cfg["name"], j)][2]
-            e = errors(cfg, j, baseline_predict(cfg, tr, va, ev, j, xv, steps))
+            pred = baseline_predict(cfg, tr, va, ev, j, xv, steps)
+            e = _reconstruction_errors(data, cfg, j, pred)
             base_mae[(cfg["name"], j)] = float(e.mean()) if len(e) else float("nan")
 
     def score(predict):
-        out, skills = {}, []
-        for cfg, tr, va, ev, steps in prepared:
-            for j, var in enumerate(cfg["variables"]):
-                _, _, xv, yv, sv = data[(cfg["name"], j)]
-                pred = np.asarray(predict(cfg, tr, va, ev, j, xv, steps))
-                e = errors(cfg, j, pred)
-                key = f"{cfg['name']}__{var}"
-                mae_v = float(e.mean()) if len(e) else float("nan")
-                out[f"mae__{key}"] = mae_v
-                out[f"skill_mae__{key}"] = skill(mae_v, base_mae[(cfg["name"], j)])
-                skills.append(out[f"skill_mae__{key}"])
-                if held:
-                    hm = np.isin(np.array(va.ids, dtype=object)[sv], list(held))
-                    eh = masked_abs_error(
-                        var, cfg.get("circular", ()), yv[hm], pred[hm]
-                    )
-                    out[f"mae_heldout__{key}"] = (
-                        float(eh.mean()) if len(eh) else float("nan")
-                    )
-        out["skill_mae_mean"] = float(np.nanmean(skills)) if skills else float("nan")
-        return out
+        return _reconstruction_score(predict, prepared, data, base_mae, held)
 
     def train_skill(examples, predict):
-        """Skill over the baseline on the training events, averaged over variables.
-        examples(key) -> (inputs, truth); predict(key, inputs) -> predictions."""
-        skills = []
-        for cfg in spec["sets"]:
-            circ = cfg.get("circular", ())
-            for j, var in enumerate(cfg["variables"]):
-                key = (cfg["name"], j)
-                xt, yt = examples(key)
-                if not len(yt):
-                    continue
-                base = BaselineReconstructor(cfg["baseline"], {j: fallbacks[key]})
-                e_m = masked_abs_error(var, circ, yt, np.asarray(predict(key, xt)))
-                e_b = masked_abs_error(var, circ, yt, base.predict(j, xt))
-                skills.append(skill(float(e_m.mean()), float(e_b.mean())))
-        mean = float(np.nanmean(skills)) if skills else float("nan")
-        return {"train_skill_mae_mean": mean}
+        return _reconstruction_train_skill(spec, fallbacks, examples, predict)
 
     kinds = {cfg["name"]: cfg["baseline"] for cfg in spec["sets"]}
     run_candidate(
@@ -4447,87 +4679,21 @@ def run_reconstruction(ctx, df, spec):
         if name not in builders:
             continue
         requires, fill, build, params = builders[name]
-
-        def fit(build=build, fill=fill, params=params):
-            models, medians = {}, {}
-            for cfg in spec["sets"]:
-                for j in range(len(cfg["variables"])):
-                    key = (cfg["name"], j)
-                    xt, yt = data[key][0], data[key][1]
-                    med = np.nanmedian(xt, axis=0) if len(xt) else np.zeros(xt.shape[1])
-                    medians[key] = np.where(np.isfinite(med), med, 0.0)
-                    x = np.where(np.isnan(xt), medians[key], xt) if fill else xt
-                    models[key] = build(params).fit(x, yt)
-
-            def predict(cfg, tr, va, ev, j, xv, steps):
-                key = (cfg["name"], j)
-                x = np.where(np.isnan(xv), medians[key], xv) if fill else xv
-                return models[key].predict(x)
-
-            metrics = score(predict)
-            metrics.update(
-                train_side(
-                    lambda: train_skill(
-                        lambda key: data[key][:2],
-                        lambda key, x: models[key].predict(
-                            np.where(np.isnan(x), medians[key], x) if fill else x
-                        ),
-                    )
-                )
-            )
-            return FeatureReconstructor(models, medians, fill), metrics, len(data)
-
+        fit = _reconstruction_regressor_fit(
+            spec, data, score, train_skill, build, fill, params
+        )
         run_candidate(
             ctx, name, "reconstruction", fit, requires=requires, params=dict(params)
         )
 
     if "masked_sequence_model" in spec["models"]:
-
-        def fit_sequence():
-            nets = {}
-            for cfg, tr, va, ev, steps in prepared:
-                n_vars = len(cfg["variables"])
-                per = max(1, (SEQUENCE_TRAIN_EVENTS // div) // n_vars)
-                rng = np.random.default_rng(MODEL_SEED)
-                lens = [len(a) for a in tr.arrays]
-                events, var_js = [], []
-                for j in range(n_vars):
-                    events += sample_events(
-                        rng, steps, weights, lens, np.arange(len(lens)), per
-                    )
-                    var_js += [j] * per
-                nets[cfg["name"]] = train_sequence(tr, events, var_js, max(steps) + 24)
-
-            def predict(cfg, tr, va, ev, j, xv, steps):
-                events = ev[("validation", j)]
-                return nets[cfg["name"]].predict(va, events, [j] * len(events))
-
-            train_events = {
-                (cfg["name"], j): (tr, ev[("train", j)])
-                for cfg, tr, va, ev, steps in prepared
-                for j in range(len(cfg["variables"]))
-            }
-
-            def train_examples(key):
-                tr, events = train_events[key]
-                xt, yt, _s = build_examples(tr, key[1], events)
-                return xt, yt
-
-            def train_predict(key, x):
-                tr, events = train_events[key]
-                return nets[key[0]].predict(tr, events, [key[1]] * len(events))
-
-            metrics = score(predict)
-            metrics.update(
-                train_side(lambda: train_skill(train_examples, train_predict))
-            )
-            return nets, metrics, len(data)
-
         run_candidate(
             ctx,
             "masked_sequence_model",
             "reconstruction",
-            fit_sequence,
+            _reconstruction_sequence_fit(
+                prepared, weights, div, data, score, train_skill
+            ),
             requires=("torch",),
             params={
                 "hidden": SEQUENCE_HIDDEN,
@@ -4736,10 +4902,10 @@ def _policy_scores(policy, valid, train_eval, spec, kind):
     return metrics
 
 
-def run_pumped_storage(ctx, df, spec):
-    """Rule baseline, behaviour cloning, reward-weighted regression, conservative Q.
-
-    spec: state_cols, action_col, reward_col, price_col, key_cols, models."""
+def _pumped_inputs(df, spec):
+    """The rows, the encoder and the arrays of a pumped-storage task: (spec with the
+    action bounds, (train rows, validation rows, train evaluation rows, encoder,
+    actions, reward weights), the fraction of rows kept)."""
     cols = list(
         dict.fromkeys(
             [
@@ -4754,15 +4920,63 @@ def run_pumped_storage(ctx, df, spec):
     )
     pdf, fraction = to_training_frame(df, key_cols=spec["key_cols"], columns=cols)
     pdf = pdf.dropna(subset=[spec["action_col"], spec["reward_col"], spec["price_col"]])
-    train = pdf[pdf["partition"] == "train"].reset_index(drop=True)
-    valid = pdf[pdf["partition"] == "validation"].reset_index(drop=True)
-    if train.empty or valid.empty:
-        raise RuntimeError("need train and validation rows")
+    train, valid = _train_valid_rows(pdf)
     train_eval = _train_eval_frame(train)
     enc = FeatureEncoder(spec["state_cols"]).fit(train)
     y = train[spec["action_col"]].to_numpy(dtype="float64")
     w = reward_weights(train[spec["reward_col"]])
     spec = {**spec, "action_bounds": (float(y.min()), float(y.max()))}
+    return spec, (train, valid, train_eval, enc, y, w), fraction
+
+
+def _pumped_regression_fit(build, weighted, pin):
+    """The fit step of a regression policy; `weighted` weights the rows by reward."""
+    spec, (train, valid, train_eval, enc, y, w) = pin
+
+    def fit():
+        model = build()
+        x = enc.transform(train)
+        _fit_policy_model(model, x, y, w, weighted)
+        pol = RegressionPolicy(enc, model, False)
+        return (
+            pol,
+            _policy_scores(pol, valid, train_eval, spec, "pumped"),
+            len(valid),
+        )
+
+    return fit
+
+
+def _pumped_conservative_q_fit(pin):
+    spec, (train, valid, train_eval, enc, y, _w) = pin
+
+    def fit_q():
+        x = enc.transform(train, fill=True)
+        mean, std = x.mean(axis=0), np.where(x.std(axis=0) > 0, x.std(axis=0), 1.0)
+        edges, centres = action_bins(y)
+        net = _train_cql(
+            (x - mean) / std,
+            bin_index(y, edges),
+            train[spec["reward_col"]].to_numpy(dtype="float64"),
+            ACTION_BINS,
+        )
+        pol = QPolicy(enc, mean, std, net, centres)
+        return (
+            pol,
+            _policy_scores(pol, valid, train_eval, spec, "pumped"),
+            len(valid),
+        )
+
+    return fit_q
+
+
+def run_pumped_storage(ctx, df, spec):
+    """Rule baseline, behaviour cloning, reward-weighted regression, conservative Q.
+
+    spec: state_cols, action_col, reward_col, price_col, key_cols, models."""
+    spec, arrays, fraction = _pumped_inputs(df, spec)
+    train, valid, train_eval, _enc, y, _w = arrays
+    pin = (spec, arrays)
     base_params = {
         "row_fraction": round(fraction, 4),
         "reward": "price x net energy, price-taker",
@@ -4799,54 +5013,21 @@ def run_pumped_storage(ctx, df, spec):
             name = f"{prefix}_{lib}"
             if name not in spec["models"]:
                 continue
-
-            def fit(build=build, weighted=weighted):
-                model = build()
-                x = enc.transform(train)
-                if weighted:
-                    model.fit(x, y, sample_weight=w)
-                else:
-                    model.fit(x, y)
-                pol = RegressionPolicy(enc, model, False)
-                return (
-                    pol,
-                    _policy_scores(pol, valid, train_eval, spec, "pumped"),
-                    len(valid),
-                )
-
             run_candidate(
                 ctx,
                 name,
                 "offline_rl",
-                fit,
+                _pumped_regression_fit(build, weighted, pin),
                 requires=requires,
                 params=dict(base_params),
             )
 
     if "conservative_q" in spec["models"]:
-
-        def fit_q():
-            x = enc.transform(train, fill=True)
-            mean, std = x.mean(axis=0), np.where(x.std(axis=0) > 0, x.std(axis=0), 1.0)
-            edges, centres = action_bins(y)
-            net = _train_cql(
-                (x - mean) / std,
-                bin_index(y, edges),
-                train[spec["reward_col"]].to_numpy(dtype="float64"),
-                ACTION_BINS,
-            )
-            pol = QPolicy(enc, mean, std, net, centres)
-            return (
-                pol,
-                _policy_scores(pol, valid, train_eval, spec, "pumped"),
-                len(valid),
-            )
-
         run_candidate(
             ctx,
             "conservative_q",
             "offline_rl",
-            fit_q,
+            _pumped_conservative_q_fit(pin),
             requires=("torch",),
             params={
                 **base_params,
@@ -4891,10 +5072,17 @@ def action_metrics(valid, predicted, spec):
     )
 
 
-def run_action_policy(ctx, df, spec):
-    """Majority baseline, behaviour cloning and reward-weighted classifiers.
+def _fit_policy_model(model, x, y, w, weighted):
+    """Fit a policy model on the actions `y`, weighted by reward when `weighted`."""
+    if weighted:
+        model.fit(x, y, sample_weight=w)
+    else:
+        model.fit(x, y)
 
-    spec: action_col, reward_col, key_cols, models, drop, id_features."""
+
+def _action_inputs(ctx, df, spec):
+    """The arrays of an action-policy task: (train rows, validation rows, train
+    evaluation rows, encoder, actions, reward weights) and the run parameters."""
     feats = resolve_features(
         ctx,
         df.columns,
@@ -4915,15 +5103,39 @@ def run_action_policy(ctx, df, spec):
     pdf, fraction = to_training_frame(df, key_cols=spec["key_cols"], columns=cols)
     pdf = pdf.dropna(subset=[spec["action_col"], spec["reward_col"]])
     pdf[spec["action_col"]] = pdf[spec["action_col"]].astype(str)
-    train = pdf[pdf["partition"] == "train"].reset_index(drop=True)
-    valid = pdf[pdf["partition"] == "validation"].reset_index(drop=True)
-    if train.empty or valid.empty:
-        raise RuntimeError("need train and validation rows")
+    train, valid = _train_valid_rows(pdf)
     train_eval = _train_eval_frame(train)
     enc = FeatureEncoder(feats).fit(train)
     y = train[spec["action_col"]].to_numpy()
     w = reward_weights(train[spec["reward_col"]])
-    params = {"row_fraction": round(fraction, 4)}
+    return (train, valid, train_eval, enc, y, w), {"row_fraction": round(fraction, 4)}
+
+
+def _action_classifier_fit(build, grid, fill, weighted, pin):
+    """The fit step of one classifier policy."""
+    spec, (train, valid, train_eval, enc, y, w) = pin
+
+    def fit():
+        model = build(grid)
+        x = enc.transform(train, fill=fill)
+        _fit_policy_model(model, x, y, w, weighted)
+        pol = ClassPolicy(enc, model, fill)
+        return (
+            pol,
+            _policy_scores(pol, valid, train_eval, spec, "action"),
+            len(valid),
+        )
+
+    return fit
+
+
+def run_action_policy(ctx, df, spec):
+    """Majority baseline, behaviour cloning and reward-weighted classifiers.
+
+    spec: action_col, reward_col, key_cols, models, drop, id_features."""
+    arrays, params = _action_inputs(ctx, df, spec)
+    train, valid, train_eval, _enc, _y, _w = arrays
+    pin = (spec, arrays)
     start_task(ctx)
 
     major = MajorityAction(train[spec["action_col"]].value_counts().idxmax())
@@ -4955,23 +5167,13 @@ def run_action_policy(ctx, df, spec):
             name = f"{kind}_{lib}"
             if name not in spec["models"] or (weighted and not can_weight):
                 continue
-
-            def fit(build=build, grid=grid, fill=fill, weighted=weighted):
-                model = build(grid)
-                x = enc.transform(train, fill=fill)
-                if weighted:
-                    model.fit(x, y, sample_weight=w)
-                else:
-                    model.fit(x, y)
-                pol = ClassPolicy(enc, model, fill)
-                return (
-                    pol,
-                    _policy_scores(pol, valid, train_eval, spec, "action"),
-                    len(valid),
-                )
-
             run_candidate(
-                ctx, name, "offline_rl", fit, requires=requires, params=dict(params)
+                ctx,
+                name,
+                "offline_rl",
+                _action_classifier_fit(build, grid, fill, weighted, pin),
+                requires=requires,
+                params=dict(params),
             )
     finish_task(ctx)
 
@@ -5071,12 +5273,10 @@ class MarkovPolicy:
         return merged["action"].fillna(self.fallback).to_numpy(dtype=object)
 
 
-def run_session_policy(ctx, df, spec):
-    """Frequent-event baseline, Markov, boosted behaviour cloning (plain and reward
-    weighted) and the GRU policies over the previous event types.
-
-    spec: action_col, reward_col, session_col, step_col, prev_col, key_cols,
-    drop, id_features, models."""
+def _session_inputs(ctx, df, spec):
+    """The rows and arrays of a session-policy task: (all rows, train rows, validation
+    rows, train evaluation rows, encoder, actions, reward weights) and the run
+    parameters."""
     feats = resolve_features(
         ctx,
         df.columns,
@@ -5097,15 +5297,82 @@ def run_session_policy(ctx, df, spec):
     pdf, fraction = to_training_frame(df, key_cols=[sc], columns=cols)
     pdf = pdf.dropna(subset=[ac, rc]).sort_values([sc, tc]).reset_index(drop=True)
     pdf[ac] = pdf[ac].astype(str)
-    train = pdf[pdf["partition"] == "train"].reset_index(drop=True)
-    valid = pdf[pdf["partition"] == "validation"].reset_index(drop=True)
-    if train.empty or valid.empty:
-        raise RuntimeError("need train and validation rows")
+    train, valid = _train_valid_rows(pdf)
     train_eval = _train_eval_frame(train, sc)
     enc = FeatureEncoder(feats).fit(train)
     y = train[ac].to_numpy()
     w = reward_weights(train[rc])
-    params = {"row_fraction": round(fraction, 4)}
+    arrays = (pdf, train, valid, train_eval, enc, y, w)
+    return arrays, {"row_fraction": round(fraction, 4)}
+
+
+def _session_markov_policy(spec, train, major):
+    """The most frequent next event after each previous event."""
+    ac = spec["action_col"]
+    counts = train.groupby([spec["prev_col"], ac]).size().reset_index(name="n")
+    top = counts.sort_values("n", ascending=False).drop_duplicates(spec["prev_col"])
+    table = top.rename(columns={spec["prev_col"]: "prev", ac: "action"})[
+        ["prev", "action"]
+    ]
+    return MarkovPolicy(table, major.value, spec["prev_col"])
+
+
+def _session_boosted_fit(build, weighted, spec, arrays):
+    """The fit step of a boosted behaviour-cloning policy."""
+    _pdf, train, valid, train_eval, enc, y, w = arrays
+
+    def fit():
+        model = build(GBT_GRID[0])
+        x = enc.transform(train)
+        _fit_policy_model(model, x, y, w, weighted)
+        pol = ClassPolicy(enc, model, False)
+        return (
+            pol,
+            _policy_scores(pol, valid, train_eval, spec, "action"),
+            len(valid),
+        )
+
+    return fit
+
+
+def _session_gru_fit(weighted, spec, arrays, vocab):
+    """The fit step of a GRU policy over the previous event types. `vocab` is
+    (event types, event type ids, classes, label ids)."""
+    _pdf, train, valid, train_eval, _enc, _y, w = arrays
+    types, type_ids, classes, label_ids = vocab
+    sc, tc, ac = spec["session_col"], spec["step_col"], spec["action_col"]
+
+    def fit_gru():
+        hist = event_histories(train, type_ids, SESSION_HISTORY, sc)
+        labels = train[ac].map(label_ids).to_numpy()
+        weights = w if weighted else np.ones(len(train))
+        if len(train) > SESSION_TRAIN_ROWS:
+            keep = np.sort(
+                np.random.default_rng(MODEL_SEED).choice(
+                    len(train), SESSION_TRAIN_ROWS, replace=False
+                )
+            )
+            hist, labels, weights = hist[keep], labels[keep], weights[keep]
+        net = _train_event_net(hist, labels, weights, len(types), len(classes))
+        pol = SequencePolicy(net, type_ids, classes, sc, tc)
+        return (
+            pol,
+            _policy_scores(pol, valid, train_eval, spec, "action"),
+            len(valid),
+        )
+
+    return fit_gru
+
+
+def run_session_policy(ctx, df, spec):
+    """Frequent-event baseline, Markov, boosted behaviour cloning (plain and reward
+    weighted) and the GRU policies over the previous event types.
+
+    spec: action_col, reward_col, session_col, step_col, prev_col, key_cols,
+    drop, id_features, models."""
+    arrays, params = _session_inputs(ctx, df, spec)
+    pdf, train, valid, train_eval, _enc, _y, _w = arrays
+    ac = spec["action_col"]
     start_task(ctx)
 
     major = MajorityAction(train[ac].value_counts().idxmax())
@@ -5122,12 +5389,7 @@ def run_session_policy(ctx, df, spec):
         stage="baseline",
     )
     if "markov" in spec["models"]:
-        counts = train.groupby([spec["prev_col"], ac]).size().reset_index(name="n")
-        top = counts.sort_values("n", ascending=False).drop_duplicates(spec["prev_col"])
-        table = top.rename(columns={spec["prev_col"]: "prev", ac: "action"})[
-            ["prev", "action"]
-        ]
-        markov = MarkovPolicy(table, major.value, spec["prev_col"])
+        markov = _session_markov_policy(spec, train, major)
         run_candidate(
             ctx,
             "markov",
@@ -5149,60 +5411,31 @@ def run_session_policy(ctx, df, spec):
             name = f"{kind}_{lib}"
             if name not in spec["models"]:
                 continue
-
-            def fit(build=build, weighted=weighted):
-                model = build(GBT_GRID[0])
-                x = enc.transform(train)
-                if weighted:
-                    model.fit(x, y, sample_weight=w)
-                else:
-                    model.fit(x, y)
-                pol = ClassPolicy(enc, model, False)
-                return (
-                    pol,
-                    _policy_scores(pol, valid, train_eval, spec, "action"),
-                    len(valid),
-                )
-
             run_candidate(
-                ctx, name, "offline_rl", fit, requires=requires, params=dict(params)
+                ctx,
+                name,
+                "offline_rl",
+                _session_boosted_fit(build, weighted, spec, arrays),
+                requires=requires,
+                params=dict(params),
             )
 
     types = sorted(pdf["seq_event_type"].dropna().astype(str).unique().tolist())
     type_ids = {t: i + 1 for i, t in enumerate(types)}
     classes = sorted(train[ac].unique().tolist())
     label_ids = {c: i for i, c in enumerate(classes)}
+    vocab = (types, type_ids, classes, label_ids)
     for kind, weighted in (
         ("sequence_gru", False),
         ("sequence_gru_reward_weighted", True),
     ):
         if kind not in spec["models"]:
             continue
-
-        def fit_gru(weighted=weighted):
-            hist = event_histories(train, type_ids, SESSION_HISTORY, sc)
-            labels = train[ac].map(label_ids).to_numpy()
-            weights = w if weighted else np.ones(len(train))
-            if len(train) > SESSION_TRAIN_ROWS:
-                keep = np.sort(
-                    np.random.default_rng(MODEL_SEED).choice(
-                        len(train), SESSION_TRAIN_ROWS, replace=False
-                    )
-                )
-                hist, labels, weights = hist[keep], labels[keep], weights[keep]
-            net = _train_event_net(hist, labels, weights, len(types), len(classes))
-            pol = SequencePolicy(net, type_ids, classes, sc, tc)
-            return (
-                pol,
-                _policy_scores(pol, valid, train_eval, spec, "action"),
-                len(valid),
-            )
-
         run_candidate(
             ctx,
             kind,
             "offline_rl",
-            fit_gru,
+            _session_gru_fit(weighted, spec, arrays, vocab),
             requires=("torch",),
             params={**params, "history": SESSION_HISTORY, "epochs": SESSION_EPOCHS},
         )
@@ -5418,10 +5651,9 @@ class SequenceRanker:
 # DBTITLE 1,Ranking runner
 
 
-def run_ranking(ctx, df, spec):
-    """Popularity baseline and the co-occurrence and sequence candidates.
-
-    spec: session_col, step_col, src_col, truth_col, key_cols, models."""
+def _ranking_inputs(df, spec):
+    """The train, validation and train evaluation rows of a ranking task, with the
+    fraction of rows kept. The evaluation sets keep whole sessions."""
     sc, tc, ic, yc = (
         spec["session_col"],
         spec["step_col"],
@@ -5431,12 +5663,8 @@ def run_ranking(ctx, df, spec):
     cols = list(dict.fromkeys([sc, tc, ic, yc, "partition"]))
     pdf, fraction = to_training_frame(df, key_cols=[sc], columns=cols)
     pdf = pdf.dropna(subset=[yc, ic]).sort_values([sc, tc]).reset_index(drop=True)
-    tr_m = (pdf["partition"] == "train").to_numpy()
-    va_m = (pdf["partition"] == "validation").to_numpy()
-    if not tr_m.any() or not va_m.any():
-        raise RuntimeError("need train and validation rows")
+    tr_m, va_m = _required_masks(pdf)
     train, valid = pdf[tr_m], pdf[va_m]
-    rng = np.random.default_rng(MODEL_SEED)
     if len(valid) > SEQ_EVAL_ROWS:
         chosen = (
             valid[sc]
@@ -5452,22 +5680,73 @@ def run_ranking(ctx, df, spec):
             .sample(frac=SEQ_EVAL_ROWS / len(train), random_state=MODEL_SEED)
         )
         train_eval = train[train[sc].isin(chosen_tr)]
+    return train, valid, train_eval, fraction
+
+
+def _ranking_scored(ranker, valid, train_eval) -> dict:
+    """The ranking metrics of a ranker on the validation rows, with the training-side
+    metrics on the train evaluation rows."""
+    metrics = ranking_metrics(ranker.ranks(valid), RANK_KS)
+
+    def fitted():
+        r = ranking_metrics(ranker.ranks(train_eval), RANK_KS)
+        return {
+            f"train_{k}": r[k] for k in ("recall_at_10", "ndcg_at_10", "mrr") if k in r
+        }
+
+    metrics.update(train_side(fitted))
+    return metrics
+
+
+def _ranking_sequences(spec, train):
+    """The item ids, the training histories and targets, and the usable rows of the
+    sequence models."""
+    sc, ic, yc = spec["session_col"], spec["src_col"], spec["truth_col"]
+    items = pd.concat([train[ic], train[yc]]).value_counts().head(SEQ_VOCAB).index
+    item_ids = {item: i + 1 for i, item in enumerate(items)}
+    hist_tr = build_histories(train, item_ids, SEQ_LENGTH, sc, ic)
+    target_tr = train[yc].map(item_ids).fillna(0).astype("int64").to_numpy()
+    usable = np.flatnonzero(target_tr > 0)
+    if len(usable) > SEQ_TRAIN_ROWS:
+        rng = np.random.default_rng(MODEL_SEED)
+        usable = np.sort(rng.choice(usable, SEQ_TRAIN_ROWS, replace=False))
+    return item_ids, hist_tr, target_tr, usable
+
+
+def _ranking_sequence_fit(kind, spec, sequences, scored, n_valid):
+    """The fit step of one sequence ranker (`kind` is gru or transformer)."""
+    item_ids, hist_tr, target_tr, usable = sequences
+    sc, tc, ic, yc = (
+        spec["session_col"],
+        spec["step_col"],
+        spec["src_col"],
+        spec["truth_col"],
+    )
+
+    def fit():
+        net = _train_sequence(kind, hist_tr[usable], target_tr[usable], len(item_ids))
+        ranker = SequenceRanker(kind, net, item_ids, sc, tc, ic, yc)
+        return ranker, scored(ranker), n_valid
+
+    return fit
+
+
+def run_ranking(ctx, df, spec):
+    """Popularity baseline and the co-occurrence and sequence candidates.
+
+    spec: session_col, step_col, src_col, truth_col, key_cols, models."""
+    sc, tc, ic, yc = (
+        spec["session_col"],
+        spec["step_col"],
+        spec["src_col"],
+        spec["truth_col"],
+    )
+    train, valid, train_eval, fraction = _ranking_inputs(df, spec)
     note_diagnostics(item_diagnostics(train, valid, sc, tc, ic, yc))
     start_task(ctx)
 
     def scored(ranker):
-        metrics = ranking_metrics(ranker.ranks(valid), RANK_KS)
-
-        def fitted():
-            r = ranking_metrics(ranker.ranks(train_eval), RANK_KS)
-            return {
-                f"train_{k}": r[k]
-                for k in ("recall_at_10", "ndcg_at_10", "mrr")
-                if k in r
-            }
-
-        metrics.update(train_side(fitted))
-        return metrics
+        return _ranking_scored(ranker, valid, train_eval)
 
     pop = fit_popularity(train, yc)
     run_candidate(
@@ -5488,14 +5767,8 @@ def run_ranking(ctx, df, spec):
             params={"top": COOCCURRENCE_TOP},
         )
 
-    items = pd.concat([train[ic], train[yc]]).value_counts().head(SEQ_VOCAB).index
-    item_ids = {item: i + 1 for i, item in enumerate(items)}
-    hist_tr = build_histories(train, item_ids, SEQ_LENGTH, sc, ic)
-    target_tr = train[yc].map(item_ids).fillna(0).astype("int64").to_numpy()
-    usable = np.flatnonzero(target_tr > 0)
-    if len(usable) > SEQ_TRAIN_ROWS:
-        usable = np.sort(rng.choice(usable, SEQ_TRAIN_ROWS, replace=False))
-
+    sequences = _ranking_sequences(spec, train)
+    item_ids, _hist, _target, usable = sequences
     for kind, name in (
         ("gru", "sequence_gru"),
         ("transformer", "sequence_transformer"),
@@ -5511,14 +5784,7 @@ def run_ranking(ctx, df, spec):
             "eval_rows": len(valid),
             "row_fraction": round(fraction, 4),
         }
-
-        def fit(kind=kind):
-            net = _train_sequence(
-                kind, hist_tr[usable], target_tr[usable], len(item_ids)
-            )
-            ranker = SequenceRanker(kind, net, item_ids, sc, tc, ic, yc)
-            return ranker, scored(ranker), len(valid)
-
+        fit = _ranking_sequence_fit(kind, spec, sequences, scored, len(valid))
         run_candidate(ctx, name, "sequence", fit, requires=("torch",), params=params)
     finish_task(ctx)
 
@@ -5571,12 +5837,7 @@ def run_multiclass(ctx, df, spec):
     cols = list(dict.fromkeys([*feats, spec["target"], "partition"]))
     pdf, fraction = to_training_frame(df, key_cols=spec["key_cols"], columns=cols)
     pdf[spec["target"]] = pdf[spec["target"]].astype(str)
-    train = pdf[pdf["partition"] == "train"].reset_index(drop=True)
-    valid = pdf[pdf["partition"] == "validation"].reset_index(drop=True)
-    if train.empty or valid.empty:
-        raise RuntimeError(
-            f"need train and validation rows, have {len(train)} / {len(valid)}"
-        )
+    train, valid = _train_valid_rows(pdf)
     labels = sorted(train[spec["target"]].unique().tolist())
     y_tr, y_va = train[spec["target"]].to_numpy(), valid[spec["target"]].to_numpy()
     enc = FeatureEncoder(feats).fit(train)
@@ -6351,6 +6612,7 @@ def evaluate_task(ctx: EvalContext, evaluator: Evaluator) -> None:
     def fetch(model):
         try:
             bundles[model["model_name"]] = load_bundle(model)
+        # the load failure is kept per model and recorded as a failed evaluation
         except Exception as exc:
             detail = f"{type(exc).__name__}: {str(exc)[:300]}"
             errors[model["model_name"]] = detail
@@ -6397,6 +6659,7 @@ def evaluate_task(ctx: EvalContext, evaluator: Evaluator) -> None:
                     if "__" not in k and _finite(v) is not None
                 }
                 print(f"OK   {name}: {shown}")
+            # a failed model is recorded; only the baseline failure stops the task
             except Exception as exc:
                 detail = f"{type(exc).__name__}: {str(exc)[:600]}"
                 record_evaluation(ctx, m, "failed", {}, None, detail)
@@ -6600,6 +6863,57 @@ def _task_section(t, models, reads) -> list:
     return out
 
 
+def _evaluation_reads(context, smoke) -> dict:
+    """The run-context rows of this run mode by task, oldest first."""
+    reads: dict = {}
+    for c in sorted(context, key=lambda c: str(c["recorded_at"])):
+        if bool(c["smoke"]) == smoke:
+            reads.setdefault(c["task_id"], []).append(c)
+    return reads
+
+
+def _evaluation_run_lines(tasks, reads) -> list:
+    """The table of the last run of each task, or the note that none was recorded."""
+    run_rows = []
+    for t in tasks:
+        rs = reads.get(t["task_id"], [])
+        if rs:
+            last = [c for c in rs if c["run_id"] == rs[-1]["run_id"]]
+            run_rows.append(
+                (
+                    t["task_id"],
+                    last[-1]["run_id"],
+                    " > ".join(c["status"] for c in last),
+                    len({c["run_id"] for c in rs}),
+                    _repo_relative(last[-1]["notebook_path"]),
+                    str(last[0]["recorded_at"])[:19],
+                    str(last[-1]["recorded_at"])[:19],
+                )
+            )
+    if not run_rows:
+        return ["_no run context recorded for this mode_", ""]
+    heads = ["task", "run id", "steps", "runs", "notebook", "first", "last"]
+    return [markdown_table(heads, run_rows), ""]
+
+
+def _evaluation_flag_lines(flags) -> list:
+    flag_rows = [
+        (
+            f["task_id"],
+            f["model_name"],
+            f["flag"],
+            f["detail"],
+            _number(f["value"]),
+            _number(f["threshold"]),
+        )
+        for f in flags
+    ]
+    if not flag_rows:
+        return ["_no flags raised_", ""]
+    heads = ["task", "model", "flag", "detail", "value", "threshold"]
+    return [markdown_table(heads, flag_rows), ""]
+
+
 def render_evaluation_findings(
     ecosystem, results, flags, context, checks, spec, *, smoke, stamp
 ) -> str:
@@ -6633,6 +6947,7 @@ def render_evaluation_findings(
         n_ok = sum(rs[0]["status"] == "ok" for rs in models.values())
         n_flags = sum(f["task_id"] == t["task_id"] for f in flags)
         summary.append((t["task_id"], len(models), n_ok, len(models) - n_ok, n_flags))
+    reads = _evaluation_reads(context, smoke)
     out += [
         "## summary",
         "",
@@ -6640,65 +6955,13 @@ def render_evaluation_findings(
         "",
         "## run context",
         "",
+        *_evaluation_run_lines(tasks, reads),
+        "## flags",
+        "",
+        *_evaluation_flag_lines(flags),
     ]
-    reads: dict = {}
-    for c in sorted(context, key=lambda c: str(c["recorded_at"])):
-        if bool(c["smoke"]) == smoke:
-            reads.setdefault(c["task_id"], []).append(c)
-    run_rows = []
-    for t in tasks:
-        rs = reads.get(t["task_id"], [])
-        if rs:
-            last = [c for c in rs if c["run_id"] == rs[-1]["run_id"]]
-            run_rows.append(
-                (
-                    t["task_id"],
-                    last[-1]["run_id"],
-                    " > ".join(c["status"] for c in last),
-                    len({c["run_id"] for c in rs}),
-                    _repo_relative(last[-1]["notebook_path"]),
-                    str(last[0]["recorded_at"])[:19],
-                    str(last[-1]["recorded_at"])[:19],
-                )
-            )
-    if run_rows:
-        heads = ["task", "run id", "steps", "runs", "notebook", "first", "last"]
-        out += [markdown_table(heads, run_rows), ""]
-    else:
-        out += ["_no run context recorded for this mode_", ""]
-    out += ["## flags", ""]
-    flag_rows = [
-        (
-            f["task_id"],
-            f["model_name"],
-            f["flag"],
-            f["detail"],
-            _number(f["value"]),
-            _number(f["threshold"]),
-        )
-        for f in flags
-    ]
-    if flag_rows:
-        heads = ["task", "model", "flag", "detail", "value", "threshold"]
-        out += [markdown_table(heads, flag_rows), ""]
-    else:
-        out += ["_no flags raised_", ""]
     if checks:
-        latest = {}
-        for c in sorted(checks, key=lambda c: str(c["recorded_at"])):
-            latest[(c["component"], c["metric_name"])] = c
-        rows = [
-            (
-                c["component"],
-                c["metric_name"],
-                c["status"],
-                c["error_detail"],
-                str(c["recorded_at"])[:19],
-            )
-            for c in latest.values()
-        ]
-        heads = ["component", "check", "status", "detail", "recorded"]
-        out += ["## check results", "", markdown_table(heads, rows), ""]
+        out += _check_result_lines(checks)
     for t in tasks:
         models = _task_models(results, t["task_id"])
         if models:
@@ -8050,17 +8313,8 @@ def _rule_ids(rules) -> str:
 # DBTITLE 1,Approval findings text
 
 
-def render_approval_findings(eco, rows, spec_rows, checks, stamp) -> str:
-    """The decision record of one ecosystem as markdown."""
-    lines = [
-        f"# {eco.upper()} APPROVAL FINDINGS",
-        "",
-        (
-            "_Auto-generated by `databricks/models/approve/03_model_cards`. "
-            "The decision belongs to the owner; a row decided by the rule engine "
-            f"alone is a recommendation. Generated: {stamp}_"
-        ),
-        "",
+def _approval_rule_lines(spec_rows) -> list:
+    return [
         "## rules",
         "",
         markdown_table(
@@ -8078,12 +8332,15 @@ def render_approval_findings(eco, rows, spec_rows, checks, stamp) -> str:
         ),
         "",
     ]
-    chosen = [r for r in rows if r["role"] == "selected"]
+
+
+def _approval_decision_lines(rows, chosen) -> list:
+    """The summary, the decisions and the overrides of the record."""
     counts: dict = {}
     for r in chosen:
         key = (r["decision"], r["restriction"] or "")
         counts[key] = counts.get(key, 0) + 1
-    lines += ["## summary", ""]
+    lines = ["## summary", ""]
     lines.append(
         markdown_table(
             ["decision", "restriction", "tasks"],
@@ -8127,39 +8384,60 @@ def render_approval_findings(eco, rows, spec_rows, checks, stamp) -> str:
         f"{r['decision']}: {_cell(r['override_reason'], 300)}"
         for r in overridden
     ] or ["- none"]
-    for r in sorted(chosen, key=lambda r: r["task_id"]):
-        lines += ["", f"## {r['task_id']}", ""]
-        lines.append(
-            f"_model `{r['model_name']}`, decision `{r['decision']}`, restriction "
-            f"`{r['restriction'] or 'none'}`, frozen version "
-            f"{r['frozen_delta_version']}_"
+    return lines
+
+
+def _approval_task_lines(r) -> list:
+    """The section of one selected model: rules, conditions, segments, disclosures."""
+    lines = ["", f"## {r['task_id']}", ""]
+    lines.append(
+        f"_model `{r['model_name']}`, decision `{r['decision']}`, restriction "
+        f"`{r['restriction'] or 'none'}`, frozen version "
+        f"{r['frozen_delta_version']}_"
+    )
+    lines += ["", "### rules", ""]
+    lines.append(
+        markdown_table(
+            ["rule", "outcome", "detail"],
+            [(x["rule"], x["outcome"], x["detail"]) for x in _loads(r["rules"], [])],
         )
-        lines += ["", "### rules", ""]
+    )
+    lines += ["", "### conditions", ""] + _bullets(_loads(r["conditions"], []))
+    segments = _loads(r["segments"], [])
+    if segments:
+        lines += ["", "### segments", ""]
         lines.append(
             markdown_table(
-                ["rule", "outcome", "detail"],
+                ["segment", "skill", "decision", "detail"],
                 [
-                    (x["rule"], x["outcome"], x["detail"])
-                    for x in _loads(r["rules"], [])
+                    (s["segment"], _number(s["skill"]), s["decision"], s["detail"])
+                    for s in segments
                 ],
             )
         )
-        lines += ["", "### conditions", ""] + _bullets(_loads(r["conditions"], []))
-        segments = _loads(r["segments"], [])
-        if segments:
-            lines += ["", "### segments", ""]
-            lines.append(
-                markdown_table(
-                    ["segment", "skill", "decision", "detail"],
-                    [
-                        (s["segment"], _number(s["skill"]), s["decision"], s["detail"])
-                        for s in segments
-                    ],
-                )
-            )
-        notes = _loads(r["notes"], [])
-        if notes:
-            lines += ["", "### disclosures", ""] + _bullets(notes)
+    notes = _loads(r["notes"], [])
+    if notes:
+        lines += ["", "### disclosures", ""] + _bullets(notes)
+    return lines
+
+
+def render_approval_findings(eco, rows, spec_rows, checks, stamp) -> str:
+    """The decision record of one ecosystem as markdown."""
+    lines = [
+        f"# {eco.upper()} APPROVAL FINDINGS",
+        "",
+        (
+            "_Auto-generated by `databricks/models/approve/03_model_cards`. "
+            "The decision belongs to the owner; a row decided by the rule engine "
+            f"alone is a recommendation. Generated: {stamp}_"
+        ),
+        "",
+        *_approval_rule_lines(spec_rows),
+    ]
+    chosen = [r for r in rows if r["role"] == "selected"]
+    lines += _approval_decision_lines(rows, chosen)
+    for r in sorted(chosen, key=lambda r: r["task_id"]):
+        lines += _approval_task_lines(r)
     lines += ["", "## check results", ""]
     lines.append(
         markdown_table(
@@ -8475,6 +8753,42 @@ def _intended_use_lines(task, selected) -> list:
     return lines
 
 
+def _card_segment_lines(segments) -> list:
+    return [
+        "",
+        "## Segments",
+        "",
+        markdown_table(
+            ["segment", "skill", "decision", "detail"],
+            [
+                (s["segment"], _number(s["skill"]), s["decision"], s["detail"])
+                for s in segments
+            ],
+        ),
+    ]
+
+
+def _card_closing_lines(task, baseline, limit) -> list:
+    """The revalidation trigger and the baseline fallback of a model card."""
+    return [
+        "",
+        "## Revalidation trigger",
+        "",
+        (
+            "- a new frozen dataset version, or error on newer data more than "
+            f"{limit:.0%} above the validation error"
+        ),
+        "",
+        "## Baseline fallback",
+        "",
+        (
+            f"- `{baseline['model_name']}`: validation "
+            f"{_number(baseline['validation_value'])}, held-out "
+            f"{_number(baseline['evaluated_value'])} on `{task['primary_metric']}`"
+        ),
+    ]
+
+
 def render_model_card(task, selected, baseline, facts, spec, stamp) -> str:
     """One card for an approved model, with its baseline fallback. `facts` holds
     results, flags, eval_context, fit_context, params and extra lines."""
@@ -8540,38 +8854,13 @@ def render_model_card(task, selected, baseline, facts, spec, stamp) -> str:
         _metric_table(selected, baseline, facts["results"]),
     ]
     if segments:
-        lines += ["", "## Segments", ""]
-        lines.append(
-            markdown_table(
-                ["segment", "skill", "decision", "detail"],
-                [
-                    (s["segment"], _number(s["skill"]), s["decision"], s["detail"])
-                    for s in segments
-                ],
-            )
-        )
+        lines += _card_segment_lines(segments)
     flags = facts.get("flags") or []
     lines += ["", "## Flags", ""]
     lines += _bullets(f"{f['flag']}: {f['detail']}" for f in flags)
     lines += ["", "## Conditions and known limits", ""] + _bullets(conditions)
     lines += ["", "## Disclosures", ""] + _bullets(notes)
-    lines += [
-        "",
-        "## Revalidation trigger",
-        "",
-        (
-            "- a new frozen dataset version, or error on newer data more than "
-            f"{limit:.0%} above the validation error"
-        ),
-        "",
-        "## Baseline fallback",
-        "",
-        (
-            f"- `{baseline['model_name']}`: validation "
-            f"{_number(baseline['validation_value'])}, held-out "
-            f"{_number(baseline['evaluated_value'])} on `{task['primary_metric']}`"
-        ),
-    ]
+    lines += _card_closing_lines(task, baseline, limit)
     return scrub_private("\n".join(lines))
 
 
@@ -9066,6 +9355,113 @@ def _check_order(c) -> tuple:
     return (c["task_id"], c["role"], c["model_name"], c["processor_type"])
 
 
+def _registry_latest_table(latest) -> str:
+    return markdown_table(
+        [
+            "task",
+            "model",
+            "role",
+            "version",
+            "lifecycle",
+            "decision",
+            "restriction",
+            "frozen version",
+            "run id",
+            "card",
+        ],
+        [
+            (
+                r["task_id"],
+                r["model_name"],
+                r["role"],
+                r["version"],
+                r["lifecycle_status"],
+                r["decision"],
+                r["restriction"] or "-",
+                r["frozen_delta_version"],
+                r["mlflow_run_id"],
+                r["card_path"],
+            )
+            for r in latest
+        ],
+    )
+
+
+def _registry_history_table(registry) -> str:
+    return markdown_table(
+        ["task", "model", "role", "version", "lifecycle", "reason", "registered"],
+        [
+            (
+                r["task_id"],
+                r["model_name"],
+                r["role"],
+                r["version"],
+                r["lifecycle_status"],
+                r["reason"],
+                r["registered_at"],
+            )
+            for r in sorted(registry, key=lambda r: (*_entry_key(r), r["version"]))
+            if r["version"] > 1
+        ],
+    )
+
+
+def _reproducibility_table(current) -> str:
+    return markdown_table(
+        [
+            "task",
+            "model",
+            "role",
+            "version",
+            "processor",
+            "reload",
+            "re-score",
+            "recorded",
+            "re-scored",
+            "gap",
+            "tolerance",
+            "status",
+            "detail",
+        ],
+        [
+            (
+                c["task_id"],
+                c["model_name"],
+                c["role"],
+                c["registry_version"],
+                c["processor_type"],
+                c["reload_status"],
+                c["rescore_status"],
+                _number(c["recorded_value"]),
+                _number(c["rescored_value"]),
+                _number(c["gap_relative"]),
+                _number(c["tolerance"]),
+                c["status"],
+                c["detail"] or c["reload_detail"],
+            )
+            for c in sorted(current.values(), key=_check_order)
+        ],
+    )
+
+
+def _check_results_table(results, other_suffix) -> str:
+    """The check rows of the notebooks of one stage, without the other ecosystems'."""
+    return markdown_table(
+        ["component", "check", "status", "detail", "recorded"],
+        [
+            (
+                c["component"],
+                c["metric_name"],
+                c["status"],
+                c["error_detail"],
+                c["recorded_at"],
+            )
+            for c in sorted(results, key=lambda c: str(c["recorded_at"]))
+            if not c["metric_name"].endswith(other_suffix)
+        ],
+    )
+
+
 def render_registry_findings(eco, registry, checks, results, stamp) -> str:
     """The registry and the reproducibility record of one ecosystem as markdown."""
     latest = sorted(
@@ -9095,92 +9491,15 @@ def render_registry_findings(eco, registry, checks, results, stamp) -> str:
         "",
         "## registry (latest version of each entry)",
         "",
-        markdown_table(
-            [
-                "task",
-                "model",
-                "role",
-                "version",
-                "lifecycle",
-                "decision",
-                "restriction",
-                "frozen version",
-                "run id",
-                "card",
-            ],
-            [
-                (
-                    r["task_id"],
-                    r["model_name"],
-                    r["role"],
-                    r["version"],
-                    r["lifecycle_status"],
-                    r["decision"],
-                    r["restriction"] or "-",
-                    r["frozen_delta_version"],
-                    r["mlflow_run_id"],
-                    r["card_path"],
-                )
-                for r in latest
-            ],
-        ),
+        _registry_latest_table(latest),
         "",
         "## version history (a version above 1)",
         "",
-        markdown_table(
-            ["task", "model", "role", "version", "lifecycle", "reason", "registered"],
-            [
-                (
-                    r["task_id"],
-                    r["model_name"],
-                    r["role"],
-                    r["version"],
-                    r["lifecycle_status"],
-                    r["reason"],
-                    r["registered_at"],
-                )
-                for r in sorted(registry, key=lambda r: (*_entry_key(r), r["version"]))
-                if r["version"] > 1
-            ],
-        ),
+        _registry_history_table(registry),
         "",
         "## reproducibility checks (latest of each entry and processor type)",
         "",
-        markdown_table(
-            [
-                "task",
-                "model",
-                "role",
-                "version",
-                "processor",
-                "reload",
-                "re-score",
-                "recorded",
-                "re-scored",
-                "gap",
-                "tolerance",
-                "status",
-                "detail",
-            ],
-            [
-                (
-                    c["task_id"],
-                    c["model_name"],
-                    c["role"],
-                    c["registry_version"],
-                    c["processor_type"],
-                    c["reload_status"],
-                    c["rescore_status"],
-                    _number(c["recorded_value"]),
-                    _number(c["rescored_value"]),
-                    _number(c["gap_relative"]),
-                    _number(c["tolerance"]),
-                    c["status"],
-                    c["detail"] or c["reload_detail"],
-                )
-                for c in sorted(current.values(), key=_check_order)
-            ],
-        ),
+        _reproducibility_table(current),
         "",
         "## environment of the checks",
         "",
@@ -9188,20 +9507,7 @@ def render_registry_findings(eco, registry, checks, results, stamp) -> str:
         "",
         "## check results",
         "",
-        markdown_table(
-            ["component", "check", "status", "detail", "recorded"],
-            [
-                (
-                    c["component"],
-                    c["metric_name"],
-                    c["status"],
-                    c["error_detail"],
-                    c["recorded_at"],
-                )
-                for c in sorted(results, key=lambda c: str(c["recorded_at"]))
-                if not c["metric_name"].endswith(_OTHER_ECOSYSTEM[eco])
-            ],
-        ),
+        _check_results_table(results, _OTHER_ECOSYSTEM[eco]),
     ]
     return scrub_private("\n".join(lines))
 
@@ -9265,6 +9571,7 @@ def _score_entry(evaluator, ctx, bundles, entry, make) -> dict:
         sc = evaluator.score(bundles[entry["model_name"]], "validation", bundles)
         value = sc.metrics.get(ctx.primary_metric)
         sc.release()
+    # the failure is recorded as score_failed in the check row
     except Exception as exc:
         return make(
             entry,
@@ -9312,6 +9619,7 @@ def reproduce_task(task_id: str, entries: list, rid: str) -> list:
         for name in sorted(wanted):
             try:
                 bundles[name] = load_bundle(by_name[name])
+            # the load failure is kept per model and written to its check row
             except Exception as exc:
                 errors[name] = _fail_text(exc)
         if evaluator.can_reproduce and base_name in bundles:
@@ -9360,6 +9668,7 @@ def reproduce_ecosystem(ecosystem: str, rid: str) -> list:
             continue
         try:
             got = reproduce_task(tid, by_task[tid], rid)
+        # a failed task gets failed check rows; the other tasks still run
         except Exception as exc:
             got = [
                 check_row(
@@ -9529,6 +9838,19 @@ def request_positions(frame, row_keys_list, time_col, start, end, row_limit):
 # DBTITLE 1,Score the rows of one request
 
 
+def _request_scores(raw):
+    """The median and the 10% and 90% quantile of a prediction: a dict of quantile
+    predictions, or one array of point predictions (no interval, so NaN)."""
+    if isinstance(raw, dict):
+        median = np.asarray(raw[0.5], dtype="float64")
+        low = np.asarray(raw[0.1], dtype="float64")
+        high = np.asarray(raw[0.9], dtype="float64")
+    else:
+        median = np.asarray(raw, dtype="float64")
+        low = high = np.full(len(median), np.nan)
+    return median, low, high
+
+
 def score_request(
     task_id: str,
     keys: dict,
@@ -9566,19 +9888,10 @@ def score_request(
     print(f"OK  {len(frame)} row(s) read")
     with timed_stage("score the rows"):
         raw = bundle.predict(frame)
-    if isinstance(raw, dict):
-        median = np.asarray(raw[0.5], dtype="float64")
-        low = np.asarray(raw[0.1], dtype="float64")
-        high = np.asarray(raw[0.9], dtype="float64")
-    else:
-        median = np.asarray(raw, dtype="float64")
-        low = high = np.full(len(median), np.nan)
+    median, low, high = _request_scores(raw)
     row_key_list = row_keys(cfg, frame)
     picked = request_positions(frame, row_key_list, time_col, start, end, row_limit)
     now = now_utc()
-
-    def _num(value):
-        return None if not np.isfinite(value) else float(value)
 
     request_rows = [
         (
@@ -9590,9 +9903,9 @@ def score_request(
             start.isoformat() if start else "",
             end.isoformat() if end else "",
             row_key_list[i],
-            _num(median[i]),
-            _num(low[i]),
-            _num(high[i]),
+            _finite(median[i]),
+            _finite(low[i]),
+            _finite(high[i]),
             int(entry["frozen_delta_version"]),
             rid,
             now,
@@ -9677,6 +9990,7 @@ def score_default_requests(rid: str):
             results.append(out)
             took = _time_request.monotonic() - started
             print(f"OK   {task_id}: {out['rows']} row(s) in {took:.0f} s")
+        # a failed task is listed and the others run
         except Exception as exc:
             failed.append((task_id, f"{type(exc).__name__}: {str(exc)[:300]}"))
             print(f"FAIL {task_id}: {failed[-1][1]}")
@@ -10387,6 +10701,81 @@ def _flag_table(results) -> list:
     return [f"{len(flagged)} row(s); the first {len(shown)} are listed.", "", table]
 
 
+def _monitoring_settings_table(spec) -> str:
+    return markdown_table(
+        ["parameter", "value", "description", "recorded"],
+        [
+            (
+                r["parameter"],
+                r["parameter_value"],
+                r["description"],
+                r["recorded_at"],
+            )
+            for r in sorted(spec, key=lambda r: r["parameter"])
+        ],
+    )
+
+
+def _stored_prediction_table(predictions) -> str:
+    return markdown_table(
+        ["task", "model", "window", "rows"],
+        [
+            (c["task_id"], c["model_name"], c["window_id"], c["rows"])
+            for c in sorted(
+                predictions,
+                key=lambda c: (c["task_id"], c["model_name"], c["window_id"]),
+            )
+        ],
+    )
+
+
+def _performance_table(results) -> str:
+    return markdown_table(
+        ["task", "model", "metric", "degradation", "limit", "level", "detail"],
+        [
+            (
+                r["task_id"],
+                r["model_name"],
+                r["subject"],
+                _number(r["value"]),
+                _number(r["flag_threshold"]),
+                r["level"],
+                r["detail"],
+            )
+            for r in sorted(results, key=lambda r: (r["task_id"], r["window_id"]))
+            if r["check_kind"] == "performance"
+        ],
+    )
+
+
+def _trigger_table(triggers) -> str:
+    return markdown_table(
+        [
+            "task",
+            "model",
+            "version",
+            "trigger",
+            "source",
+            "value",
+            "threshold",
+            "detail",
+        ],
+        [
+            (
+                t["task_id"],
+                t["model_name"],
+                t["registry_version"],
+                t["trigger_kind"],
+                t["source"],
+                _number(t["value"]),
+                _number(t["threshold"]),
+                t["detail"],
+            )
+            for t in sorted(triggers, key=lambda t: (t["task_id"], t["trigger_kind"]))
+        ],
+    )
+
+
 def render_monitoring_findings(eco, data: dict, stamp: str) -> str:
     """The monitoring record of one ecosystem as markdown. `data` holds the rows of
     the spec, the reference profile, the prediction counts, the results, the
@@ -10416,18 +10805,7 @@ def render_monitoring_findings(eco, data: dict, stamp: str) -> str:
         "",
         "## settings",
         "",
-        markdown_table(
-            ["parameter", "value", "description", "recorded"],
-            [
-                (
-                    r["parameter"],
-                    r["parameter_value"],
-                    r["description"],
-                    r["recorded_at"],
-                )
-                for r in sorted(data["spec"], key=lambda r: r["parameter"])
-            ],
-        ),
+        _monitoring_settings_table(data["spec"]),
         "",
         "## reference profiles (train partition at the registered frozen version)",
         "",
@@ -10435,16 +10813,7 @@ def render_monitoring_findings(eco, data: dict, stamp: str) -> str:
         "",
         "## stored predictions",
         "",
-        markdown_table(
-            ["task", "model", "window", "rows"],
-            [
-                (c["task_id"], c["model_name"], c["window_id"], c["rows"])
-                for c in sorted(
-                    data["predictions"],
-                    key=lambda c: (c["task_id"], c["model_name"], c["window_id"]),
-                )
-            ],
-        ),
+        _stored_prediction_table(data["predictions"]),
         "",
         "## monitoring by model and window",
         "",
@@ -10456,69 +10825,15 @@ def render_monitoring_findings(eco, data: dict, stamp: str) -> str:
         "",
         "## performance against the recorded values",
         "",
-        markdown_table(
-            ["task", "model", "metric", "degradation", "limit", "level", "detail"],
-            [
-                (
-                    r["task_id"],
-                    r["model_name"],
-                    r["subject"],
-                    _number(r["value"]),
-                    _number(r["flag_threshold"]),
-                    r["level"],
-                    r["detail"],
-                )
-                for r in sorted(results, key=lambda r: (r["task_id"], r["window_id"]))
-                if r["check_kind"] == "performance"
-            ],
-        ),
+        _performance_table(results),
         "",
         "## retraining triggers",
         "",
-        markdown_table(
-            [
-                "task",
-                "model",
-                "version",
-                "trigger",
-                "source",
-                "value",
-                "threshold",
-                "detail",
-            ],
-            [
-                (
-                    t["task_id"],
-                    t["model_name"],
-                    t["registry_version"],
-                    t["trigger_kind"],
-                    t["source"],
-                    _number(t["value"]),
-                    _number(t["threshold"]),
-                    t["detail"],
-                )
-                for t in sorted(
-                    data["triggers"], key=lambda t: (t["task_id"], t["trigger_kind"])
-                )
-            ],
-        ),
+        _trigger_table(data["triggers"]),
         "",
         "## check results",
         "",
-        markdown_table(
-            ["component", "check", "status", "detail", "recorded"],
-            [
-                (
-                    c["component"],
-                    c["metric_name"],
-                    c["status"],
-                    c["error_detail"],
-                    c["recorded_at"],
-                )
-                for c in sorted(data["checks"], key=lambda c: str(c["recorded_at"]))
-                if not c["metric_name"].endswith(_OTHER_ECOSYSTEM_OPERATE[eco])
-            ],
-        ),
+        _check_results_table(data["checks"], _OTHER_ECOSYSTEM_OPERATE[eco]),
     ]
     return scrub_private("\n".join(lines))
 
@@ -10959,6 +11274,7 @@ def operate_ecosystem(ecosystem: str, rid: str, step: str, redo: bool = False) -
             out = run(entry, rid, spec, redo)
             label = "SKIP" if "skipped" in out else "OK  "
             print(f"{label} {entry['task_id']} {entry['model_name']}: {out}")
+        # a failed entry is listed and the others run
         except Exception as exc:
             failed.append((entry["task_id"], f"{type(exc).__name__}: {str(exc)[:300]}"))
             print(f"FAIL {entry['task_id']} {entry['model_name']}: {failed[-1][1]}")

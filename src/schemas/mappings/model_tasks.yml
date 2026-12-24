@@ -13,11 +13,18 @@ blocks:
   group: {by: group, col: group_key}
   row: {by: row}
 
+# Keys that many tasks share: for every task, and for the tasks of one runner. A task
+# that names the key keeps its own value (the library reads this through
+# `apply_defaults`).
+defaults:
+  task: {paradigm: supervised}
+  runner:
+    classification: {task_type: classification, baseline: base_rate, primary_metric: pr_auc, higher_is_better: true}
+
 tasks:
   price_daily.price:
     dataset_id: price_daily
     ecosystem: energy
-    paradigm: supervised
     task_type: regression_price
     target: target_price_eur_per_mwh
     baseline: seasonal_naive
@@ -41,7 +48,6 @@ tasks:
   price_quarter_hour.price:
     dataset_id: price_quarter_hour
     ecosystem: energy
-    paradigm: supervised
     task_type: regression_price
     target: target_price_eur_per_mwh
     baseline: persistence
@@ -65,12 +71,7 @@ tasks:
   price_quarter_hour.negative_price:
     dataset_id: price_quarter_hour
     ecosystem: energy
-    paradigm: supervised
-    task_type: classification
     target: target_is_negative_price
-    baseline: base_rate
-    primary_metric: pr_auc
-    higher_is_better: true
     runner: classification
     fit:
       target: target_is_negative_price
@@ -85,7 +86,6 @@ tasks:
   load.load:
     dataset_id: load
     ecosystem: energy
-    paradigm: supervised
     task_type: regression
     target: target_value_mwh
     baseline: seasonal_mean
@@ -115,7 +115,6 @@ tasks:
   bias.bias:
     dataset_id: bias
     ecosystem: energy
-    paradigm: supervised
     task_type: regression
     target: target_bias_mwh
     baseline: zero_correction
@@ -144,7 +143,6 @@ tasks:
   zone_generation.generation:
     dataset_id: zone_generation
     ecosystem: energy
-    paradigm: supervised
     task_type: regression
     target: target_generation_mwh
     baseline: capacity_factor
@@ -173,7 +171,6 @@ tasks:
   honda_forecast.increment:
     dataset_id: honda_forecast
     ecosystem: energy
-    paradigm: supervised
     task_type: regression
     target: target_increment
     baseline: persistence
@@ -217,7 +214,6 @@ tasks:
   ccpp.output:
     dataset_id: ccpp
     ecosystem: energy
-    paradigm: supervised
     task_type: regression
     target: target_net_output_mw
     baseline: train_mean
@@ -236,7 +232,6 @@ tasks:
   capacity_additions.additions:
     dataset_id: capacity_additions
     ecosystem: energy
-    paradigm: supervised
     task_type: regression_count
     target: target_capacity_added_mw
     baseline: seasonal_mean
@@ -261,12 +256,7 @@ tasks:
   redispatch.any_event:
     dataset_id: redispatch
     ecosystem: energy
-    paradigm: supervised
-    task_type: classification
     target: target_any_event
-    baseline: base_rate
-    primary_metric: pr_auc
-    higher_is_better: true
     runner: classification
     fit:
       target: target_any_event
@@ -281,7 +271,6 @@ tasks:
   redispatch.event_energy:
     dataset_id: redispatch
     ecosystem: energy
-    paradigm: supervised
     task_type: regression
     target: target_log_event_energy_mwh
     baseline: zone_mean
@@ -411,12 +400,7 @@ tasks:
   session_purchase_ga4.purchase:
     dataset_id: session_purchase_ga4
     ecosystem: commerce
-    paradigm: supervised
-    task_type: classification
     target: target_purchase_after_prefix
-    baseline: base_rate
-    primary_metric: pr_auc
-    higher_is_better: true
     runner: classification
     fit:
       target: target_purchase_after_prefix
@@ -428,12 +412,7 @@ tasks:
   session_purchase_rees46.purchase:
     dataset_id: session_purchase_rees46
     ecosystem: commerce
-    paradigm: supervised
-    task_type: classification
     target: target_purchase_after_prefix
-    baseline: base_rate
-    primary_metric: pr_auc
-    higher_is_better: true
     runner: classification
     fit:
       target: target_purchase_after_prefix
@@ -445,12 +424,7 @@ tasks:
   lapse_ga4.return:
     dataset_id: lapse_ga4
     ecosystem: commerce
-    paradigm: supervised
-    task_type: classification
     target: target_returned
-    baseline: base_rate
-    primary_metric: pr_auc
-    higher_is_better: true
     runner: classification
     fit:
       target: target_returned
@@ -462,12 +436,7 @@ tasks:
   lapse_rees46.return:
     dataset_id: lapse_rees46
     ecosystem: commerce
-    paradigm: supervised
-    task_type: classification
     target: target_returned
-    baseline: base_rate
-    primary_metric: pr_auc
-    higher_is_better: true
     runner: classification
     fit:
       target: target_returned
@@ -558,12 +527,7 @@ tasks:
   variant_pathogenicity.pathogenic:
     dataset_id: variant_pathogenicity
     ecosystem: genomics
-    paradigm: supervised
-    task_type: classification
     target: target_is_pathogenic
-    baseline: base_rate
-    primary_metric: pr_auc
-    higher_is_better: true
     runner: classification
     fit: {target: target_is_pathogenic, key_cols: [variant_key], models: [logistic, gbt_lightgbm], fold_mode: grouped}
     eval: {kind: tabular, blocks: group}
@@ -571,12 +535,7 @@ tasks:
   variant_high_impact.high_impact:
     dataset_id: variant_high_impact
     ecosystem: genomics
-    paradigm: supervised
-    task_type: classification
     target: target_is_high_impact
-    baseline: base_rate
-    primary_metric: pr_auc
-    higher_is_better: true
     runner: classification
     fit: {target: target_is_high_impact, key_cols: [variant_key], models: [logistic, gbt_lightgbm], fold_mode: grouped}
     eval: {kind: tabular, blocks: group}
@@ -584,12 +543,7 @@ tasks:
   variant_carrier_screening.carrier:
     dataset_id: variant_carrier_screening
     ecosystem: genomics
-    paradigm: supervised
-    task_type: classification
     target: target_is_carrier_screening_candidate
-    baseline: base_rate
-    primary_metric: pr_auc
-    higher_is_better: true
     runner: classification
     fit: {target: target_is_carrier_screening_candidate, key_cols: [variant_key], models: [logistic, gbt_lightgbm], fold_mode: grouped}
     eval: {kind: tabular, blocks: group}
@@ -597,12 +551,7 @@ tasks:
   variant_actionable_rare.actionable:
     dataset_id: variant_actionable_rare
     ecosystem: genomics
-    paradigm: supervised
-    task_type: classification
     target: target_is_clinically_actionable_rare_variant
-    baseline: base_rate
-    primary_metric: pr_auc
-    higher_is_better: true
     runner: classification
     fit: {target: target_is_clinically_actionable_rare_variant, key_cols: [variant_key], models: [logistic, gbt_lightgbm], fold_mode: grouped}
     eval: {kind: tabular, blocks: group}
@@ -610,12 +559,7 @@ tasks:
   structural_variant_disruption.disruption:
     dataset_id: structural_variant_disruption
     ecosystem: genomics
-    paradigm: supervised
-    task_type: classification
     target: target_has_critical_gene_disruption
-    baseline: base_rate
-    primary_metric: pr_auc
-    higher_is_better: true
     runner: classification
     fit: {target: target_has_critical_gene_disruption, key_cols: [variant_key], models: [logistic, gbt_lightgbm], fold_mode: grouped}
     eval: {kind: tabular, blocks: group}
@@ -623,12 +567,7 @@ tasks:
   gene_pharmacogene.pharmacogene:
     dataset_id: gene_pharmacogene
     ecosystem: genomics
-    paradigm: supervised
-    task_type: classification
     target: target_is_pharmacogene
-    baseline: base_rate
-    primary_metric: pr_auc
-    higher_is_better: true
     runner: classification
     fit: {target: target_is_pharmacogene, key_cols: [gene_key], models: [logistic, gbt_lightgbm], fold_mode: grouped}
     eval: {kind: tabular, blocks: group}
@@ -636,7 +575,6 @@ tasks:
   gene_cancer_role.cancer_role:
     dataset_id: gene_cancer_role
     ecosystem: genomics
-    paradigm: supervised
     task_type: multiclass
     target: target_gene_cancer_role
     baseline: majority_class
@@ -649,12 +587,7 @@ tasks:
   benchmark_clinvar_vs_benign.label:
     dataset_id: benchmark_clinvar_vs_benign
     ecosystem: genomics
-    paradigm: supervised
-    task_type: classification
     target: target_label_integer
-    baseline: base_rate
-    primary_metric: pr_auc
-    higher_is_better: true
     runner: classification
     fit: {target: target_label_integer, key_cols: [source_record_id], models: [logistic, gbt_lightgbm], fold_mode: grouped}
     eval: {kind: tabular, blocks: group}
@@ -662,12 +595,7 @@ tasks:
   benchmark_gnomad_balanced.label:
     dataset_id: benchmark_gnomad_balanced
     ecosystem: genomics
-    paradigm: supervised
-    task_type: classification
     target: target_label_integer
-    baseline: base_rate
-    primary_metric: pr_auc
-    higher_is_better: true
     runner: classification
     fit: {target: target_label_integer, key_cols: [source_record_id], models: [logistic, gbt_lightgbm], fold_mode: grouped}
     eval: {kind: tabular, blocks: group}
@@ -675,12 +603,7 @@ tasks:
   benchmark_proteingym_clinical.label:
     dataset_id: benchmark_proteingym_clinical
     ecosystem: genomics
-    paradigm: supervised
-    task_type: classification
     target: target_label_integer
-    baseline: base_rate
-    primary_metric: pr_auc
-    higher_is_better: true
     runner: classification
     fit: {target: target_label_integer, key_cols: [source_record_id], models: [logistic, gbt_lightgbm], fold_mode: grouped}
     eval: {kind: tabular, blocks: group}
@@ -688,12 +611,7 @@ tasks:
   benchmark_pathogenic_coding.label:
     dataset_id: benchmark_pathogenic_coding
     ecosystem: genomics
-    paradigm: supervised
-    task_type: classification
     target: target_label_integer
-    baseline: base_rate
-    primary_metric: pr_auc
-    higher_is_better: true
     runner: classification
     fit: {target: target_label_integer, key_cols: [source_record_id], models: [logistic, gbt_lightgbm], fold_mode: grouped, tuning_hash: [source_record_id]}
     eval: {kind: tabular, blocks: row}
@@ -701,12 +619,7 @@ tasks:
   benchmark_maps.label:
     dataset_id: benchmark_maps
     ecosystem: genomics
-    paradigm: supervised
-    task_type: classification
     target: target_label_integer
-    baseline: base_rate
-    primary_metric: pr_auc
-    higher_is_better: true
     runner: classification
     fit: {target: target_label_integer, key_cols: [source_record_id], models: [logistic, gbt_lightgbm], fold_mode: grouped, tuning_hash: [source_record_id]}
     eval: {kind: tabular, blocks: row}
@@ -714,12 +627,7 @@ tasks:
   benchmark_causal_eqtl.label:
     dataset_id: benchmark_causal_eqtl
     ecosystem: genomics
-    paradigm: supervised
-    task_type: classification
     target: target_label_integer
-    baseline: base_rate
-    primary_metric: pr_auc
-    higher_is_better: true
     runner: classification
     fit: {target: target_label_integer, key_cols: [source_record_id], models: [logistic, gbt_lightgbm], fold_mode: grouped, tuning_hash: [source_record_id]}
     eval: {kind: tabular, blocks: row}
@@ -728,12 +636,7 @@ tasks:
   price_spike.spike:
     dataset_id: price_spike
     ecosystem: energy
-    paradigm: supervised
-    task_type: classification
     target: target_is_price_spike
-    baseline: base_rate
-    primary_metric: pr_auc
-    higher_is_better: true
     runner: classification
     fit: {target: target_is_price_spike, key_cols: [market_area_code, local_date], id_features: [market_area_code], models: [logistic, gbt_lightgbm], fold_mode: rolling, date_col: local_date, gap_days: 2}
     eval: {kind: tabular, blocks: month_local, time_col: local_date, segments: [market_area_code]}
@@ -741,12 +644,7 @@ tasks:
   unit_decommissioning.ended:
     dataset_id: unit_decommissioning
     ecosystem: energy
-    paradigm: supervised
-    task_type: classification
     target: target_ended
-    baseline: base_rate
-    primary_metric: pr_auc
-    higher_is_better: true
     runner: classification
     fit: {target: target_ended, key_cols: [unit_type, unit_id, calendar_year], id_features: [unit_type], models: [logistic, gbt_lightgbm], fold_mode: rolling, date_col: year_start, gap_days: 1}
     eval: {kind: tabular, blocks: {by: month, col: year_start}, time_col: year_start, segments: [unit_type]}
@@ -754,7 +652,6 @@ tasks:
   cross_border_spread.spread:
     dataset_id: cross_border_spread
     ecosystem: energy
-    paradigm: supervised
     task_type: regression
     target: target_spread_eur_per_mwh
     baseline: seasonal_naive
@@ -767,7 +664,6 @@ tasks:
   price_volatility.volatility:
     dataset_id: price_volatility
     ecosystem: energy
-    paradigm: supervised
     task_type: regression
     target: target_price_volatility_next_7d
     baseline: persistence
@@ -780,7 +676,6 @@ tasks:
   solar_storage_buildout.units_added:
     dataset_id: solar_storage_buildout
     ecosystem: energy
-    paradigm: supervised
     task_type: regression_count
     target: target_units_added
     baseline: seasonal_mean
@@ -794,12 +689,7 @@ tasks:
   cart_abandonment.purchase:
     dataset_id: cart_abandonment
     ecosystem: commerce
-    paradigm: supervised
-    task_type: classification
     target: target_purchase_after_cart
-    baseline: base_rate
-    primary_metric: pr_auc
-    higher_is_better: true
     runner: classification
     fit: {target: target_purchase_after_cart, key_cols: [session_key], models: [logistic, gbt_lightgbm], fold_mode: grouped}
     eval: {kind: tabular, blocks: group}
@@ -807,7 +697,6 @@ tasks:
   session_revenue.revenue:
     dataset_id: session_revenue
     ecosystem: commerce
-    paradigm: supervised
     task_type: regression
     target: target_session_revenue
     baseline: train_mean
@@ -820,7 +709,6 @@ tasks:
   retail_demand_monthly.volume_change:
     dataset_id: retail_demand_monthly
     ecosystem: commerce
-    paradigm: supervised
     task_type: regression
     target: target_retail_volume_change
     baseline: persistence
@@ -835,12 +723,7 @@ tasks:
   email_uplift.purchase:
     dataset_id: email_uplift
     ecosystem: commerce
-    paradigm: supervised
-    task_type: classification
     target: target_purchased_after_email
-    baseline: base_rate
-    primary_metric: pr_auc
-    higher_is_better: true
     runner: classification
     fit: {target: target_purchased_after_email, key_cols: [customer_key], models: [logistic, gbt_lightgbm], fold_mode: grouped}
     eval: {kind: tabular, blocks: group}
@@ -849,7 +732,6 @@ tasks:
   allele_frequency.frequency:
     dataset_id: allele_frequency
     ecosystem: genomics
-    paradigm: supervised
     task_type: regression
     target: target_log_allele_frequency
     baseline: train_mean
@@ -862,7 +744,6 @@ tasks:
   gtex_expression.expression:
     dataset_id: gtex_expression
     ecosystem: genomics
-    paradigm: supervised
     task_type: regression
     target: target_log_tpm
     baseline: train_mean
@@ -875,7 +756,6 @@ tasks:
   cancer_type.cohort:
     dataset_id: cancer_type
     ecosystem: genomics
-    paradigm: supervised
     task_type: multiclass
     target: target_cohort
     baseline: majority_class
@@ -888,12 +768,7 @@ tasks:
   clingen_validity.validity:
     dataset_id: clingen_validity
     ecosystem: genomics
-    paradigm: supervised
-    task_type: classification
     target: target_is_definitive_or_strong
-    baseline: base_rate
-    primary_metric: pr_auc
-    higher_is_better: true
     runner: classification
     fit: {target: target_is_definitive_or_strong, key_cols: [source_record_id], models: [logistic, gbt_lightgbm], fold_mode: grouped}
     eval: {kind: tabular, blocks: group}
@@ -901,12 +776,7 @@ tasks:
   depmap_essentiality.essential:
     dataset_id: depmap_essentiality
     ecosystem: genomics
-    paradigm: supervised
-    task_type: classification
     target: target_is_essential
-    baseline: base_rate
-    primary_metric: pr_auc
-    higher_is_better: true
     runner: classification
     fit: {target: target_is_essential, key_cols: [cell_line_key, gene_key], models: [logistic, gbt_lightgbm], fold_mode: grouped}
     eval: {kind: tabular, blocks: group}
@@ -914,12 +784,7 @@ tasks:
   dms_effect.damaging:
     dataset_id: dms_effect
     ecosystem: genomics
-    paradigm: supervised
-    task_type: classification
     target: target_is_damaging
-    baseline: base_rate
-    primary_metric: pr_auc
-    higher_is_better: true
     runner: classification
     fit: {target: target_is_damaging, key_cols: [source_record_id], models: [logistic, gbt_lightgbm], fold_mode: grouped}
     eval: {kind: tabular, blocks: group}
@@ -927,12 +792,7 @@ tasks:
   gene_disease_progression.strengthened:
     dataset_id: gene_disease_progression
     ecosystem: genomics
-    paradigm: supervised
-    task_type: classification
     target: target_is_strengthened
-    baseline: base_rate
-    primary_metric: pr_auc
-    higher_is_better: true
     runner: classification
     fit: {target: target_is_strengthened, key_cols: [source_gene_id, source_disease_id], models: [logistic, gbt_lightgbm], fold_mode: grouped}
     eval: {kind: tabular, blocks: group}
@@ -940,12 +800,7 @@ tasks:
   haploinsufficiency.haploinsufficient:
     dataset_id: haploinsufficiency
     ecosystem: genomics
-    paradigm: supervised
-    task_type: classification
     target: target_is_haploinsufficient
-    baseline: base_rate
-    primary_metric: pr_auc
-    higher_is_better: true
     runner: classification
     fit: {target: target_is_haploinsufficient, key_cols: [gene_key], models: [logistic, gbt_lightgbm], fold_mode: grouped}
     eval: {kind: tabular, blocks: group}
@@ -953,12 +808,7 @@ tasks:
   mhc_binding.binder:
     dataset_id: mhc_binding
     ecosystem: genomics
-    paradigm: supervised
-    task_type: classification
     target: target_is_binder
-    baseline: base_rate
-    primary_metric: pr_auc
-    higher_is_better: true
     runner: classification
     fit: {target: target_is_binder, key_cols: [source_record_id], models: [logistic, gbt_lightgbm], fold_mode: grouped}
     eval: {kind: tabular, blocks: group}
@@ -966,12 +816,7 @@ tasks:
   faers_outcome.severe_outcome:
     dataset_id: faers_outcome
     ecosystem: genomics
-    paradigm: supervised
-    task_type: classification
     target: target_is_death_or_hospitalisation
-    baseline: base_rate
-    primary_metric: pr_auc
-    higher_is_better: true
     runner: classification
     fit: {target: target_is_death_or_hospitalisation, key_cols: [quarter, primary_id], models: [logistic, gbt_lightgbm], fold_mode: rolling, date_col: quarter_start, gap_days: 1}
     eval: {kind: tabular, blocks: {by: month, col: quarter_start}, time_col: quarter_start}
@@ -979,12 +824,7 @@ tasks:
   trial_termination.terminated:
     dataset_id: trial_termination
     ecosystem: genomics
-    paradigm: supervised
-    task_type: classification
     target: target_is_terminated
-    baseline: base_rate
-    primary_metric: pr_auc
-    higher_is_better: true
     runner: classification
     fit: {target: target_is_terminated, key_cols: [nct_id], models: [logistic, gbt_lightgbm], fold_mode: rolling, date_col: start_date, gap_days: 1}
     eval: {kind: tabular, blocks: {by: month, col: start_date}, time_col: start_date}
@@ -992,12 +832,7 @@ tasks:
   variant_reclassification.pathogenic_next:
     dataset_id: variant_reclassification
     ecosystem: genomics
-    paradigm: supervised
-    task_type: classification
     target: target_pathogenic_at_next_snapshot
-    baseline: base_rate
-    primary_metric: pr_auc
-    higher_is_better: true
     runner: classification
     fit: {target: target_pathogenic_at_next_snapshot, key_cols: [variant_key, snapshot_date], models: [logistic, gbt_lightgbm], fold_mode: rolling, date_col: snapshot_date, gap_days: 1}
     eval: {kind: tabular, blocks: {by: month, col: snapshot_date}, time_col: snapshot_date}
@@ -1006,25 +841,15 @@ tasks:
   late_delivery_order.late:
     dataset_id: late_delivery_order
     ecosystem: logistics
-    paradigm: supervised
-    task_type: classification
     target: target_is_delivered_late
-    baseline: base_rate
-    primary_metric: pr_auc
-    higher_is_better: true
     runner: classification
     fit: {target: target_is_delivered_late, key_cols: [order_id], models: [logistic, gbt_lightgbm], fold_mode: rolling, date_col: purchase_date, gap_days: 47}
-    eval: {kind: tabular, blocks: {by: month, col: purchase_date}, time_col: purchase_date}
+    eval: {kind: tabular, blocks: row, time_col: purchase_date}
 
   train_arrival_delay.delay:
     dataset_id: train_arrival_delay
     ecosystem: logistics
-    paradigm: supervised
-    task_type: classification
     target: target_is_arrival_delayed
-    baseline: base_rate
-    primary_metric: pr_auc
-    higher_is_better: true
     runner: classification
     fit: {target: target_is_arrival_delayed, key_cols: [train_stop_id], models: [logistic, gbt_lightgbm], fold_mode: rolling, date_col: local_date, gap_days: 1}
     eval: {kind: tabular, blocks: month_local, time_col: local_date}
@@ -1032,12 +857,7 @@ tasks:
   parcel_late_completion.late:
     dataset_id: parcel_late_completion
     ecosystem: logistics
-    paradigm: supervised
-    task_type: classification
     target: target_is_completed_after_window
-    baseline: base_rate
-    primary_metric: pr_auc
-    higher_is_better: true
     runner: classification
     fit: {target: target_is_completed_after_window, key_cols: [task_key], models: [logistic, gbt_lightgbm], fold_mode: grouped}
     eval: {kind: tabular, blocks: group}
@@ -1046,18 +866,14 @@ tasks:
   citation_class.top_quarter:
     dataset_id: citation_class
     ecosystem: literature
-    paradigm: supervised
-    task_type: classification
     target: target_is_top_quarter_cited
-    baseline: base_rate
-    primary_metric: pr_auc
-    higher_is_better: true
     runner: classification
     fit: {target: target_is_top_quarter_cited, key_cols: [work_id], models: [logistic, gbt_lightgbm], fold_mode: rolling, date_col: publication_date, gap_days: 1}
     eval: {kind: tabular, blocks: row}
 
 # datasets without train rows: no model of their own; the model of `scored_by` scores
 # their test partition once in the evaluation, as a disclosure only
+
 check_only:
   benchmark_pathogenic_non_coding:
     dataset_id: benchmark_pathogenic_non_coding

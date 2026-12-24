@@ -36,6 +36,7 @@
 # COMMAND ----------
 
 # DBTITLE 1,Imports
+import copy as _copy
 import datetime as _dt
 import json as _json
 import re as _re
@@ -43,6 +44,31 @@ import re as _re
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 from pyspark.sql.window import Window
+
+# COMMAND ----------
+
+# DBTITLE 1,Spec defaults
+
+
+def apply_defaults(
+    entries: dict,
+    defaults: dict,
+    *,
+    merged_keys: tuple = (),
+    skip: str | None = None,
+) -> None:
+    """Put the default keys under each entry of a spec file; the entry's own value wins.
+    A key in `merged_keys` holds a dict that merges one level. An entry with a true
+    value under the key `skip` gets nothing."""
+    for entry in entries.values():
+        if skip and entry.get(skip):
+            continue
+        for key, value in defaults.items():
+            if key in merged_keys and key in entry:
+                entry[key] = {**value, **entry[key]}
+            else:
+                entry.setdefault(key, _copy.deepcopy(value))
+
 
 # COMMAND ----------
 
@@ -66,6 +92,14 @@ ML_SHARED_TABLES = (
     "gate_results",
 )
 ML_SPEC = load_yaml("src/schemas/mappings/ml_datasets.yml")
+_SPEC_DEFAULTS = ML_SPEC.pop("defaults")
+apply_defaults(ML_SPEC["datasets"], _SPEC_DEFAULTS["dataset"])
+apply_defaults(
+    ML_SPEC["datasets"],
+    _SPEC_DEFAULTS["built_dataset"],
+    merged_keys=("fit",),
+    skip="registered_only",
+)
 ECOSYSTEM_COLUMN = "ecosystem"
 SCHEMA_OBJECT_QUOTA = 100
 SCHEMA_OBJECT_WARN = 80
@@ -395,9 +429,24 @@ def check(
 
 
 def assert_unique_grain(
-    df: DataFrame, key_cols: list[str], *, component: str, source: str, rid: str
-) -> None:
-    dup_n = df.groupBy(*key_cols).count().filter(F.col("count") > 1).count()
+    df: DataFrame,
+    key_cols: list[str],
+    *,
+    component: str,
+    source: str,
+    rid: str,
+    partition_col: str | None = None,
+) -> int | None:
+    """Fail on a repeated grain key. With `partition_col` the same pass also counts
+    the rows of the used partitions and returns that count."""
+    per_key_aggs = [F.count("*").alias("_rows")]
+    total_aggs = [F.sum((F.col("_rows") > 1).cast("int")).alias("dup")]
+    if partition_col:
+        used = F.col(partition_col).isin(*USED_PARTITIONS).cast("int")
+        per_key_aggs.append(F.sum(used).alias("_used"))
+        total_aggs.append(F.sum("_used").alias("used"))
+    total = df.groupBy(*key_cols).agg(*per_key_aggs).agg(*total_aggs).first()
+    dup_n = int(total["dup"] or 0)
     check(
         component,
         source,
@@ -407,6 +456,7 @@ def assert_unique_grain(
         metric_value=float(dup_n),
         rid=rid,
     )
+    return int(total["used"] or 0) if partition_col else None
 
 
 def assert_no_forbidden_columns(
@@ -517,6 +567,13 @@ def _ml_delta_rows(table: str) -> int | None:
         return None
 
 
+def delta_version_or_none(full: str) -> int | None:
+    """The current Delta version of a table; None for a table that does not exist."""
+    if not spark.catalog.tableExists(full):
+        return None
+    return spark.sql(f"DESCRIBE HISTORY {full} LIMIT 1").first()["version"]
+
+
 def write_ml(
     df: DataFrame,
     table: str,
@@ -531,9 +588,7 @@ def write_ml(
     full = ml_fqn(table, ecosystem)
     _frozen_guard(table, ecosystem)
     _quota_guard(full, ecosystem)
-    if spark.catalog.tableExists(full):
-        v = spark.sql(f"DESCRIBE HISTORY {full} LIMIT 1").first()["version"]
-        print(f"ROLLBACK IF NEEDED: RESTORE TABLE {full} TO VERSION AS OF {v}")
+    print_rollback(full, delta_version_or_none(full))
     (
         df.write.format("delta")
         .mode("overwrite")
@@ -563,9 +618,9 @@ def write_dataset_rows(
     _frozen_guard(table, ecosystem)
     _quota_guard(full, ecosystem)
     started = now_utc()
-    if spark.catalog.tableExists(full):
-        v = spark.sql(f"DESCRIBE HISTORY {full} LIMIT 1").first()["version"]
-        print(f"ROLLBACK IF NEEDED: RESTORE TABLE {full} TO VERSION AS OF {v}")
+    version = delta_version_or_none(full)
+    print_rollback(full, version)
+    if version is not None:
         (
             df.write.format("delta")
             .mode("overwrite")
@@ -598,11 +653,22 @@ def read_ml(table: str, *, ecosystem: str) -> DataFrame:
     return df
 
 
+_REGISTRY_COLUMNS = {}
+
+
+def registry_columns(full: str) -> list[str]:
+    """The columns of a registry table, read once for each table in a session: the
+    setup creates the tables and nothing changes their columns."""
+    if full not in _REGISTRY_COLUMNS:
+        _REGISTRY_COLUMNS[full] = spark.table(full).columns
+    return _REGISTRY_COLUMNS[full]
+
+
 def replace_rows(df: DataFrame, table: str, *, ecosystem: str, predicate: str) -> None:
     """Replace only the registry rows matching the predicate (of this ecosystem in a
     shared table)."""
     full = ml_fqn(table, ecosystem)
-    cols = spark.table(full).columns
+    cols = registry_columns(full)
     where = predicate
     if table in ML_SHARED_TABLES:
         df = with_ecosystem(df, ecosystem)
@@ -680,13 +746,20 @@ def register_dataset(dataset_id: str, status: str | None = None) -> None:
     )
 
 
-def set_dataset_status(dataset_id: str, ecosystem: str, status: str) -> None:
-    full = ml_fqn("dataset_manifest", ecosystem)
-    where = ecosystem_predicate(ecosystem, f"dataset_id = '{dataset_id}'")
-    spark.sql(
-        f"UPDATE {full} SET status = '{status}', updated_at = current_timestamp() "
-        f"WHERE {where}"
-    )
+def set_dataset_statuses(changes: list[tuple[str, str, str]]) -> None:
+    """changes: (dataset_id, ecosystem, status). One UPDATE of the manifest for each
+    ecosystem and status."""
+    by_target = {}
+    for dataset_id, ecosystem, status in changes:
+        by_target.setdefault((ecosystem, status), []).append(dataset_id)
+    for (ecosystem, status), ids in by_target.items():
+        full = ml_fqn("dataset_manifest", ecosystem)
+        listed = ", ".join(f"'{i}'" for i in ids)
+        where = ecosystem_predicate(ecosystem, f"dataset_id IN ({listed})")
+        spark.sql(
+            f"UPDATE {full} SET status = '{status}', "
+            f"updated_at = current_timestamp() WHERE {where}"
+        )
 
 
 def register_null_classes(
@@ -815,10 +888,9 @@ def record_imputers(
     )
 
 
-def write_partition_manifest(
+def partition_manifest_rows(
     keyed: DataFrame,
     dataset_id: str,
-    ecosystem: str,
     *,
     key_cols: list[str],
     partition_col: str = "partition",
@@ -826,9 +898,9 @@ def write_partition_manifest(
     group_col: str | None = None,
     rule_id: str,
     diagnostic_col: str | None = None,
-) -> None:
+) -> DataFrame:
     """keyed: one row per grain key with a partition column."""
-    out = keyed.select(
+    return keyed.select(
         F.lit(dataset_id).alias("dataset_id"),
         F.lit(SPLIT_VERSION).alias("split_version"),
         grain_key(*key_cols).alias("grain_key"),
@@ -846,11 +918,21 @@ def write_partition_manifest(
             else F.lit(None).cast("string")
         ).alias("diagnostic_group"),
     )
+
+
+def write_partition_manifests(manifests: dict[str, DataFrame], ecosystem: str) -> None:
+    """manifests: id -> rows of `partition_manifest_rows`. All ids go into one write;
+    only these ids at this split version are replaced."""
+    frames = list(manifests.values())
+    rows = frames[0]
+    for frame in frames[1:]:
+        rows = rows.unionByName(frame)
+    ids = ", ".join(f"'{i}'" for i in manifests)
     replace_rows(
-        out,
+        rows,
         "partition_manifest",
         ecosystem=ecosystem,
-        predicate=f"dataset_id = '{dataset_id}' AND split_version = '{SPLIT_VERSION}'",
+        predicate=f"dataset_id IN ({ids}) AND split_version = '{SPLIT_VERSION}'",
     )
 
 
@@ -903,10 +985,13 @@ def rolling_fold(date_col: str, calendar_key: str):
     return out
 
 
-def user_hash_bucket(key_cols: list[str], seed: str = USER_HASH_SEED):
-    """0..99 stable bucket for an entity id (same entity, same bucket, always)."""
+def user_hash_bucket(
+    key_cols: list[str], seed: str = USER_HASH_SEED, buckets: int = 100
+):
+    """0..buckets-1 stable bucket for an entity id (same entity, same bucket, always);
+    100 buckets are whole percents."""
     parts = [F.lit(seed)] + [F.col(c).cast("string") for c in key_cols]
-    return F.pmod(F.xxhash64(*parts), F.lit(100))
+    return F.pmod(F.xxhash64(*parts), F.lit(buckets))
 
 
 def user_partition(key_cols: list[str], seed: str = USER_HASH_SEED):
@@ -1003,115 +1088,139 @@ def _user_cutoff_partition(base, split: dict):
     return p
 
 
+def _partition_calendar(df: DataFrame, split: dict) -> DataFrame:
+    return _calendar_columns(df, split, split["date_col"], split["calendar"])
+
+
+def _partition_calendar_per_series(df: DataFrame, split: dict) -> DataFrame:
+    honda = F.col(split["family_column"]) == split["honda_family"]
+    date_col = split["date_col"]
+    return df.withColumn(
+        "partition",
+        F.when(honda, calendar_partition(date_col, split["honda_calendar"])).otherwise(
+            calendar_partition(date_col, split["default_calendar"])
+        ),
+    ).withColumn(
+        "fold_id",
+        F.when(
+            F.col("partition") == "train",
+            F.when(honda, rolling_fold(date_col, split["honda_calendar"])).otherwise(
+                rolling_fold(date_col, split["default_calendar"])
+            ),
+        ),
+    )
+
+
+def _partition_hash_unit_stratified(df: DataFrame, split: dict) -> DataFrame:
+    group = split["group_col"]
+    stratum = F.concat_ws(
+        "|",
+        F.col("target_event").cast("string"),
+        F.col("is_offshore").cast("string"),
+    )
+    w = Window.partitionBy(stratum).orderBy(user_hash_bucket([group]), group)
+    rank = F.percent_rank().over(w)
+    tr, va, _ = USER_SPLIT_PERCENT
+    diag = F.lit(SURVIVAL_DIAGNOSTIC_DATE).cast("date")
+    return (
+        df.withColumn("_r", rank)
+        .withColumn(
+            "partition",
+            F.when(F.col("_r") < tr / 100, "train")
+            .when(F.col("_r") < (tr + va) / 100, "validation")
+            .otherwise("test"),
+        )
+        .withColumn(
+            "fold_id",
+            F.when(F.col("partition") == "train", grouped_fold([group])),
+        )
+        .withColumn("group_key", F.col(group).cast("string"))
+        .withColumn(
+            "diagnostic_group",
+            F.when(
+                (F.col("entry_date") <= diag) & (F.col("stop_date") >= diag),
+                "calendar_score",
+            ).otherwise("calendar_fit_only"),
+        )
+        .drop("_r")
+    )
+
+
+def _partition_hash_group(df: DataFrame, split: dict) -> DataFrame:
+    group_cols = split["group_cols"]
+    keyed = (
+        df.withColumn("partition", _user_cutoff_partition(df, split))
+        .withColumn(
+            "fold_id",
+            F.when(F.col("partition") == "train", grouped_fold(group_cols)),
+        )
+        .withColumn("group_key", F.col(group_cols[0]).cast("string"))
+    )
+    diag = split.get("diagnostic")
+    if diag:
+        cut = F.lit(_CUTOFFS[diag["date"]]).cast("date")
+        keyed = keyed.withColumn(
+            "diagnostic_group",
+            F.when(F.col(diag["date_col"]) <= cut, "early").otherwise("late"),
+        )
+    return keyed
+
+
+def _partition_all_train_grouped(df: DataFrame, split: dict) -> DataFrame:
+    group = split["group_col"]
+    return (
+        df.withColumn("partition", F.lit("train"))
+        .withColumn("fold_id", grouped_fold([group]))
+        .withColumn("group_key", F.col(group).cast("string"))
+    )
+
+
+def _partition_source_defined(df: DataFrame, split: dict) -> DataFrame:
+    column = F.col(split["split_column"])
+    source_train = column.startswith("train")
+    # a row without a source split is excluded, never a test row
+    partition = (
+        F.when(column.isNull(), "excluded")
+        .when(source_train, "train")
+        .otherwise("test")
+    )
+    share = split.get("validation_percent")
+    if share:
+        # the source gives no validation rows: a hash share of its train rows,
+        # chosen by whole groups (a gene or a protein) when the spec names them
+        bucket = user_hash_bucket(
+            split.get("validation_group_cols", split["group_cols"])
+        )
+        partition = (
+            F.when(column.isNull(), "excluded")
+            .when(source_train & (bucket < share), "validation")
+            .when(source_train, "train")
+            .otherwise("test")
+        )
+    return df.withColumn("partition", partition).withColumn(
+        "diagnostic_group", column.cast("string")
+    )
+
+
+_PARTITION_RULES = {
+    "calendar": _partition_calendar,
+    "calendar_per_series": _partition_calendar_per_series,
+    "hash_unit_stratified": _partition_hash_unit_stratified,
+    "hash_group": _partition_hash_group,
+    "all_train_grouped": _partition_all_train_grouped,
+    "source_defined": _partition_source_defined,
+}
+
+
 def partition_frame(df: DataFrame, dataset_id: str) -> DataFrame:
     """The frame with `partition`, `fold_id`, `group_key` and `diagnostic_group`,
     from the split rule of the dataset in the spec file. The frame holds the grain
     columns and every column the rule names."""
     split = dataset_spec(dataset_id)["split"]
     rule = split["rule"]
-    if rule == "calendar":
-        keyed = _calendar_columns(df, split, split["date_col"], split["calendar"])
-    elif rule == "calendar_per_series":
-        honda = F.col(split["family_column"]) == split["honda_family"]
-        date_col = split["date_col"]
-        keyed = df.withColumn(
-            "partition",
-            F.when(
-                honda, calendar_partition(date_col, split["honda_calendar"])
-            ).otherwise(calendar_partition(date_col, split["default_calendar"])),
-        ).withColumn(
-            "fold_id",
-            F.when(
-                F.col("partition") == "train",
-                F.when(
-                    honda, rolling_fold(date_col, split["honda_calendar"])
-                ).otherwise(rolling_fold(date_col, split["default_calendar"])),
-            ),
-        )
-    elif rule == "hash_unit_stratified":
-        group = split["group_col"]
-        stratum = F.concat_ws(
-            "|",
-            F.col("target_event").cast("string"),
-            F.col("is_offshore").cast("string"),
-        )
-        w = Window.partitionBy(stratum).orderBy(user_hash_bucket([group]), group)
-        rank = F.percent_rank().over(w)
-        tr, va, _ = USER_SPLIT_PERCENT
-        diag = F.lit(SURVIVAL_DIAGNOSTIC_DATE).cast("date")
-        keyed = (
-            df.withColumn("_r", rank)
-            .withColumn(
-                "partition",
-                F.when(F.col("_r") < tr / 100, "train")
-                .when(F.col("_r") < (tr + va) / 100, "validation")
-                .otherwise("test"),
-            )
-            .withColumn(
-                "fold_id",
-                F.when(F.col("partition") == "train", grouped_fold([group])),
-            )
-            .withColumn("group_key", F.col(group).cast("string"))
-            .withColumn(
-                "diagnostic_group",
-                F.when(
-                    (F.col("entry_date") <= diag) & (F.col("stop_date") >= diag),
-                    "calendar_score",
-                ).otherwise("calendar_fit_only"),
-            )
-            .drop("_r")
-        )
-    elif rule == "hash_group":
-        group_cols = split["group_cols"]
-        keyed = (
-            df.withColumn("partition", _user_cutoff_partition(df, split))
-            .withColumn(
-                "fold_id",
-                F.when(F.col("partition") == "train", grouped_fold(group_cols)),
-            )
-            .withColumn("group_key", F.col(group_cols[0]).cast("string"))
-        )
-        diag = split.get("diagnostic")
-        if diag:
-            cut = F.lit(_CUTOFFS[diag["date"]]).cast("date")
-            keyed = keyed.withColumn(
-                "diagnostic_group",
-                F.when(F.col(diag["date_col"]) <= cut, "early").otherwise("late"),
-            )
-    elif rule == "all_train_grouped":
-        group = split["group_col"]
-        keyed = (
-            df.withColumn("partition", F.lit("train"))
-            .withColumn("fold_id", grouped_fold([group]))
-            .withColumn("group_key", F.col(group).cast("string"))
-        )
-    elif rule == "source_defined":
-        column = F.col(split["split_column"])
-        source_train = column.startswith("train")
-        # a row without a source split is excluded, never a test row
-        partition = (
-            F.when(column.isNull(), "excluded")
-            .when(source_train, "train")
-            .otherwise("test")
-        )
-        share = split.get("validation_percent")
-        if share:
-            # the source gives no validation rows: a hash share of its train rows,
-            # chosen by whole groups (a gene or a protein) when the spec names them
-            bucket = user_hash_bucket(
-                split.get("validation_group_cols", split["group_cols"])
-            )
-            partition = (
-                F.when(column.isNull(), "excluded")
-                .when(source_train & (bucket < share), "validation")
-                .when(source_train, "train")
-                .otherwise("test")
-            )
-        keyed = df.withColumn("partition", partition).withColumn(
-            "diagnostic_group", column.cast("string")
-        )
-    else:
+    if rule not in _PARTITION_RULES:
         raise ValueError(f"{dataset_id}: unknown split rule {rule}")
+    keyed = _PARTITION_RULES[rule](df, split)
     for name in ("fold_id", "group_key", "diagnostic_group"):
         if name not in keyed.columns:
             keyed = keyed.withColumn(
@@ -1235,25 +1344,23 @@ def spec_problems(dataset_id: str, columns) -> list[str]:
     return found
 
 
-def write_dataset_partitions(keyed: DataFrame, dataset_id: str) -> None:
-    """Store the partition manifest of a dataset from a partitioned frame."""
-    spec = dataset_spec(dataset_id)
-    write_partition_manifest(
-        keyed,
-        dataset_id,
-        spec["ecosystem"],
-        key_cols=list(spec["grain"]),
-        fold_col="fold_id",
-        group_col="group_key",
-        rule_id=spec["split"]["rule_id"],
-        diagnostic_col="diagnostic_group",
-    )
-
-
-def write_diagnostic_partitions(assembled: DataFrame, dataset_id: str) -> None:
-    """The diagnostic manifests of a dataset (held-out zone runs), by calendar."""
+def write_dataset_partitions(assembled: DataFrame, dataset_id: str) -> None:
+    """Store the partition manifest of a dataset from its partitioned frame, with the
+    diagnostic manifests of the dataset (held-out zone runs, by calendar), in one
+    write."""
     spec = dataset_spec(dataset_id)
     split = spec["split"]
+    manifests = {
+        dataset_id: partition_manifest_rows(
+            assembled,
+            dataset_id,
+            key_cols=list(spec["grain"]),
+            fold_col="fold_id",
+            group_col="group_key",
+            rule_id=split["rule_id"],
+            diagnostic_col="diagnostic_group",
+        )
+    }
     for diag in spec.get("diagnostics", []):
         base = assembled.select(*diag["keys"], split["date_col"])
         if diag.get("where"):
@@ -1261,16 +1368,16 @@ def write_diagnostic_partitions(assembled: DataFrame, dataset_id: str) -> None:
         keyed = _calendar_columns(
             base, {"group_col": diag["group_col"]}, split["date_col"], split["calendar"]
         ).withColumn("diagnostic_group", F.col(diag["group_col"]).cast("string"))
-        write_partition_manifest(
+        manifests[diag["id"]] = partition_manifest_rows(
             keyed,
             diag["id"],
-            spec["ecosystem"],
             key_cols=list(diag["keys"]),
             fold_col="fold_id",
             group_col="group_key",
             rule_id="diagnostic:zone_held_out",
             diagnostic_col="diagnostic_group",
         )
+    write_partition_manifests(manifests, spec["ecosystem"])
 
 
 # COMMAND ----------
@@ -1324,6 +1431,14 @@ def add_timestamp_lags(
     return out
 
 
+def require_unique_rows(df: DataFrame, keys: list[str], what: str) -> None:
+    """Stop when two rows of `df` share a key: a join or a pivot that reads them would
+    pick one of the rows at random."""
+    repeated = df.groupBy(*keys).count().filter(F.col("count") > 1).limit(1).count()
+    if repeated:
+        raise RuntimeError(f"{what}: more than one row for a key of {keys}")
+
+
 def asof_join_before_day(
     left: DataFrame,
     right: DataFrame,
@@ -1334,7 +1449,9 @@ def asof_join_before_day(
 ) -> DataFrame:
     """Every left row gets the columns of the latest right row of the same keys on a
     day before its own date (never the same day); a left row without an earlier right
-    row keeps them null. The right rows of one key and day must be unique."""
+    row keeps them null. The right rows of one key and day must be unique; the call
+    stops when they are not."""
+    require_unique_rows(right, [*keys, right_date], "as-of join, right rows")
     values = [c for c in right.columns if c not in (*keys, right_date)]
     day, marker, carried = "_asof_day", "_asof_is_left", "_asof_values"
     stacked = left.withColumn(day, F.col(left_date)).withColumn(marker, F.lit(1))
@@ -1361,7 +1478,17 @@ def asof_join_before_day(
 
 def weather_daily_wide(daily: DataFrame, pairs: list[tuple[str, str]]) -> DataFrame:
     """The long rows of `weather_daily` of one source as one row per place and local
-    date, one column `weather_<variable>_<statistic>` per (variable, statistic) pair."""
+    date, one column `weather_<variable>_<statistic>` per (variable, statistic) pair.
+    The call stops when two rows share place, date, variable and statistic."""
+    wanted = daily.filter(
+        F.col("variable").isin(*{variable for variable, _ in pairs})
+        & F.col("statistic").isin(*{statistic for _, statistic in pairs})
+    )
+    require_unique_rows(
+        wanted,
+        ["location_key", "local_date", "variable", "statistic"],
+        "weather pivot",
+    )
     values = [
         F.max(
             F.when(
@@ -1535,6 +1662,25 @@ def null_rates(df: DataFrame, cols: list[str] | None = None) -> dict:
         *[F.avg(F.col(c).isNull().cast("double")).alias(c) for c in cols]
     ).first()
     return {c: (0.0 if row[c] is None else float(row[c])) for c in cols}
+
+
+def count_rows(frame: DataFrame, **conditions) -> dict:
+    """The rows of a frame and, for each named condition, the rows that meet it, in one
+    pass: {"rows": n, name: n_of_name}. A row whose condition is null does not meet it."""
+    row = frame.agg(
+        F.count(F.lit(1)).alias("rows"),
+        *[
+            F.sum(F.when(condition, 1).otherwise(0)).alias(name)
+            for name, condition in conditions.items()
+        ],
+    ).first()
+    return {name: int(row[name] or 0) for name in row.asDict()}
+
+
+def rows_dropped(frame: DataFrame, keep) -> int:
+    """The rows of a frame that a filter on the condition `keep` drops, in one pass."""
+    counted = count_rows(frame, kept=keep)
+    return counted["rows"] - counted["kept"]
 
 
 def columns_to_drop(
@@ -2066,13 +2212,9 @@ def load_partitioned(assembled: DataFrame) -> DataFrame:
     )
 
 
-def contract_columns(dataset_id: str, ecosystem: str, role: str) -> list[str]:
-    return [
-        r["column_name"]
-        for r in read_ml("feature_contract", ecosystem=ecosystem)
-        .filter((F.col("dataset_id") == dataset_id) & (F.col("role") == role))
-        .collect()
-    ]
+def contract_names(contract: list[tuple], role: str) -> list[str]:
+    """The column names of one role in contract rows (column_name, role, ...)."""
+    return [row[0] for row in contract if row[1] == role]
 
 
 # COMMAND ----------
@@ -2232,30 +2374,62 @@ def _imputer_rows(params, numeric, categorical):
 def merge_null_classes(
     dataset_id: str,
     ecosystem: str,
+    declared: list[tuple],
     updates: list[tuple],
     rates: dict | None = None,
 ) -> None:
-    """Update the recorded null classes without losing the other columns; `rates`
-    (see `register_null_classes`) go into the same write."""
-    prev = {
-        r["column_name"]: (
-            r["column_name"],
-            r["null_class"],
-            r["method"],
-            r["parameters"],
-        )
-        for r in read_ml("null_class_registry", ecosystem=ecosystem)
-        .filter(F.col("dataset_id") == dataset_id)
-        .collect()
-    }
+    """Write the null classes of a dataset in one write: the declared classes of the
+    contract, with the fitted `updates` on top; `rates` (see
+    `register_null_classes`) go into the same write."""
+    merged = {c: (c, k, m, p) for c, k, m, p in declared}
     for c, k, m, p in updates:
-        prev[c] = (c, k, m, p)
-    register_null_classes(dataset_id, ecosystem, list(prev.values()), rates)
+        merged[c] = (c, k, m, p)
+    register_null_classes(dataset_id, ecosystem, list(merged.values()), rates)
 
 
 # COMMAND ----------
 
 # DBTITLE 1,Split, fit, transform
+
+
+def _fitted_null_classes(
+    drop: list[str],
+    numeric: list[str],
+    categorical: list[str],
+    feats: list[str],
+    group_cols: list[str],
+) -> list[tuple]:
+    """The null classes that the fit decides: dropped, imputed and flagged columns."""
+    return (
+        [
+            (c, "A", "dropped_at_null_threshold", {"threshold": NULL_DROP_THRESHOLD})
+            for c in drop
+        ]
+        + [(c, "C", "group_median", {"group_cols": group_cols}) for c in numeric]
+        + [(c, "C", "unknown_level", None) for c in categorical]
+        + [
+            (c, "B", "leave_null_with_flag", None)
+            for c in feats
+            if c not in numeric and c not in categorical
+        ]
+    )
+
+
+def _null_rate_decisions(rates: dict, classed: set, drop: list[str]) -> dict:
+    """column -> (null rate of the training rows, decision of the fit)."""
+    return {
+        c: (
+            float(r),
+            "exempt_missingness_is_signal"
+            if c in classed
+            else "drop"
+            if c in drop
+            else "keep_indicator_impute_if_beats_baseline"
+            if r >= 0.5
+            else "keep",
+        )
+        for c, r in rates.items()
+    }
 
 
 def fit_transform(
@@ -2264,6 +2438,8 @@ def fit_transform(
     ecosystem: str,
     *,
     group_cols: list[str],
+    features: list[str],
+    classes: list[tuple],
     fold_mode: str = "none",
     calendar_key: str | None = None,
     date_col: str | None = None,
@@ -2273,31 +2449,22 @@ def fit_transform(
     source: str,
 ) -> DataFrame:
     """Apply the null rule, fit imputers on the training partition only, apply
-    them to every partition and record final and per-fold parameters."""
+    them to every partition and record final and per-fold parameters. `features` and
+    `classes` are the feature columns and the declared null classes of the contract;
+    the null classes are written once, here, with the decisions of the fit."""
     df = load_partitioned(assembled)
     if not impute:
         merge_null_classes(
             dataset_id,
             ecosystem,
-            [
-                (c, "A", "no_imputation", None)
-                for c in contract_columns(dataset_id, ecosystem, "feature")
-            ],
+            classes,
+            [(c, "A", "no_imputation", None) for c in features],
         )
         return df
-    feats = [
-        c for c in contract_columns(dataset_id, ecosystem, "feature") if c in df.columns
-    ]
+    feats = [c for c in features if c in df.columns]
     train = df.filter(F.col("partition") == "train")
     rates = null_rates(train, feats)
-    classed = {
-        r["column_name"]
-        for r in read_ml("null_class_registry", ecosystem=ecosystem)
-        .filter(
-            (F.col("dataset_id") == dataset_id) & F.col("null_class").isin("D", "F")
-        )
-        .collect()
-    }
+    classed = {c for c, k, _m, _p in classes if k in ("D", "F")}
     drop = columns_to_drop(rates, exempt=classed | set(exempt))
     df = df.drop(*drop)
     feats = [c for c in feats if c not in drop]
@@ -2334,30 +2501,9 @@ def fit_transform(
     merge_null_classes(
         dataset_id,
         ecosystem,
-        [
-            (c, "A", "dropped_at_null_threshold", {"threshold": NULL_DROP_THRESHOLD})
-            for c in drop
-        ]
-        + [(c, "C", "group_median", {"group_cols": group_cols}) for c in numeric]
-        + [(c, "C", "unknown_level", None) for c in categorical]
-        + [
-            (c, "B", "leave_null_with_flag", None)
-            for c in feats
-            if c not in numeric and c not in categorical
-        ],
-        rates={
-            c: (
-                float(r),
-                "exempt_missingness_is_signal"
-                if c in classed
-                else "drop"
-                if c in drop
-                else "keep_indicator_impute_if_beats_baseline"
-                if r >= 0.5
-                else "keep",
-            )
-            for c, r in rates.items()
-        },
+        classes,
+        _fitted_null_classes(drop, numeric, categorical, feats, group_cols),
+        rates=_null_rate_decisions(rates, classed, drop),
     )
     return out
 
@@ -2368,28 +2514,42 @@ def fit_transform(
 
 
 CAP_SEED = "row_cap"
+CAP_BUCKETS = 10_000
 
 
-def cap_rows(frame: DataFrame, grain: list[str], max_rows: int | None) -> DataFrame:
+def cap_rows(
+    frame: DataFrame,
+    grain: list[str],
+    max_rows: int | None,
+    total: int | None = None,
+) -> DataFrame:
     """About `max_rows` rows of a frame that holds more: the rows whose grain falls in
-    the first whole percent of the stable buckets (`user_hash_bucket`, its own seed, so
-    the sample does not follow the split hash). The same keys give the same rows on
-    every build. A frame with fewer rows, or a spec with no `max_rows`, is returned as
-    it is."""
+    the first buckets of 10,000 stable buckets (`user_hash_bucket`, its own seed, so the
+    sample does not follow the split hash). A bucket is 0.01 percent, so a frame far
+    above the cap still keeps about the cap. The same keys give the same rows on every
+    build. A frame with fewer rows, or a spec with no `max_rows`, is returned as it
+    is. `total` is the row count of the frame when the caller has it already."""
     if not max_rows:
         return frame
-    total = frame.count()
+    if total is None:
+        total = frame.count()
     if total <= max_rows:
         return frame
-    limit = max(1, int(max_rows / total * 100))
-    print(f"capped {total} rows to about {max_rows} (buckets 0 to {limit - 1} of 100)")
-    return frame.filter(user_hash_bucket(grain, CAP_SEED) < limit)
+    limit = max(1, int(max_rows / total * CAP_BUCKETS))
+    print(
+        f"capped {total} rows to about {int(total * limit / CAP_BUCKETS)} "
+        f"(cap {max_rows}; buckets 0 to {limit - 1} of {CAP_BUCKETS})"
+    )
+    return frame.filter(user_hash_bucket(grain, CAP_SEED, CAP_BUCKETS) < limit)
 
 
-def declare_dataset(dataset_id: str, columns: list[str]) -> list[str]:
-    """Register the manifest row, the feature contract and the null classes of a
-    dataset from the spec file and the columns of its frame; the columns that got
-    the default clock are returned."""
+def declare_dataset(
+    dataset_id: str, columns: list[str]
+) -> tuple[list[str], list[tuple], list[tuple]]:
+    """Register the manifest row and the feature contract of a dataset from the spec
+    file and the columns of its frame. Returns the columns that got the default
+    clock, the contract rows and the declared null classes; the fit writes the null
+    classes once, with its decisions."""
     spec = dataset_spec(dataset_id)
     eco = spec["ecosystem"]
     rules = spec.get("contract", {})
@@ -2420,9 +2580,8 @@ def declare_dataset(dataset_id: str, columns: list[str]) -> list[str]:
         for c in label_inputs
     ]
     register_feature_contract(dataset_id, eco, contract)
-    register_null_classes(dataset_id, eco, classes)
     register_dataset(dataset_id, status="assembled")
-    return defaulted
+    return defaulted, contract, classes
 
 
 def build_dataset(
@@ -2431,18 +2590,22 @@ def build_dataset(
     *,
     rid: str,
     source: str,
+    fitted: list,
     blocks: list | None = None,
+    rows: int | None = None,
 ) -> None:
     """The whole build of one dataset from its assembled frame: the heavy frame is
     computed once and written with its partition, fold and group columns (stage 1),
     the contract, the split manifest and the fit read those rows, and the final rows
-    replace them in the family table."""
+    replace them in the family table. `fitted` collects (dataset id, ecosystem,
+    status) for the one manifest update of the caller; `rows` is the row count of
+    `frame` when the caller has it."""
     spec = dataset_spec(dataset_id)
     eco = spec["ecosystem"]
     component = f"ml/{eco}/{dataset_id}"
     label_inputs = spec.get("contract", {}).get("label_inputs", [])
     grain = list(spec["grain"])
-    frame = cap_rows(frame, grain, spec.get("max_rows"))
+    frame = cap_rows(frame, grain, spec.get("max_rows"), rows)
     columns = frame.columns
     assembled_rows = write_dataset_rows(
         add_ml_provenance(partition_frame(frame, dataset_id), dataset_id, eco, rid),
@@ -2452,21 +2615,32 @@ def build_dataset(
         rid=rid,
     )
     assembled = read_dataset(dataset_id).select(*columns, *PARTITION_COLUMNS)
-    assert_unique_grain(assembled, grain, component=component, source=source, rid=rid)
+    # the same pass counts the rows of the used partitions: the fit drops the embargo
+    # and excluded rows, so the fitted rows are compared with these rows, and the
+    # grain stays unique when they are equal (no second scan of the fitted plan)
+    used_rows = assert_unique_grain(
+        assembled,
+        grain,
+        component=component,
+        source=source,
+        rid=rid,
+        partition_col="partition",
+    )
     assert_no_forbidden_columns(
         assembled.drop(*label_inputs), component=component, source=source, rid=rid
     )
-    defaulted = declare_dataset(dataset_id, columns)
+    defaulted, contract, classes = declare_dataset(dataset_id, columns)
     if defaulted:
         print(f"WARN {dataset_id}: columns given the default clock:", defaulted)
     write_dataset_partitions(assembled, dataset_id)
-    write_diagnostic_partitions(assembled, dataset_id)
     fit = spec["fit"]
     out = fit_transform(
         assembled.drop(*label_inputs),
         dataset_id,
         eco,
         group_cols=fit["group_cols"],
+        features=contract_names(contract, "feature"),
+        classes=classes,
         fold_mode=fit["fold_mode"],
         calendar_key=fit["calendar_key"],
         date_col=fit["date_col"],
@@ -2479,10 +2653,6 @@ def build_dataset(
     fitted_rows = write_dataset_rows(
         out, dataset_id, source=source, component=component + "/fit", rid=rid
     )
-    # The fit drops the embargo and excluded rows and adds columns, so the grain stays
-    # unique when the fitted rows equal the assembled rows of the used partitions; this
-    # replaces a second scan of the whole fitted plan (one count of the partition column).
-    used_rows = assembled.filter(F.col("partition").isin(*USED_PARTITIONS)).count()
     check(
         component,
         source,
@@ -2495,14 +2665,13 @@ def build_dataset(
         metric_value=float(fitted_rows),
         rid=rid,
     )
-    set_dataset_status(dataset_id, eco, "fitted")
+    fitted.append((dataset_id, eco, "fitted"))
     final = read_dataset(dataset_id).select(*out.columns)
-    targets = contract_columns(dataset_id, eco, "target")
+    targets = contract_names(contract, "target")
     inspected = inspect_ml_table(
         final,
         dataset_table(dataset_id),
         ecosystem=eco,
-        key_cols=grain,
         partition_col="partition",
         target_col=targets[0] if targets else None,
     )
@@ -2511,12 +2680,21 @@ def build_dataset(
     )
 
 
-def build_datasets(frames: dict, *, rid: str, source: str, blocks: dict | None = None):
+def build_datasets(
+    frames: dict,
+    *,
+    rid: str,
+    source: str,
+    blocks: dict | None = None,
+    counts: dict | None = None,
+):
     """Build every dataset of `frames` (dataset id -> assembled frame) in order;
-    `blocks` holds extra findings blocks per dataset (the dropped target rows). The
-    spec is checked against every frame first; one problem stops the run before any
-    write. The family of each dataset is reopened once, so a rerun after a freeze
-    works; the gate freezes the family again at its next Delta version."""
+    `blocks` holds extra findings blocks per dataset (the dropped target rows) and
+    `counts` the row count of a frame that the caller has already. The spec is
+    checked against every frame first; one problem stops the run before any write.
+    The family of each dataset is reopened once, so a rerun after a freeze works; the
+    gate freezes the family again at its next Delta version. The manifest status of
+    the fitted datasets is updated once at the end, also after a failure."""
     problems = [
         p for name, frame in frames.items() for p in spec_problems(name, frame.columns)
     ]
@@ -2529,16 +2707,22 @@ def build_datasets(frames: dict, *, rid: str, source: str, blocks: dict | None =
         by_family.setdefault((spec["ecosystem"], spec["family"]), dataset_id)
     for dataset_id in by_family.values():
         reopen_family(dataset_id)
-    for dataset_id, frame in frames.items():
-        print(f"=== {dataset_id}")
-        with batched_logs():
-            build_dataset(
-                dataset_id,
-                frame,
-                rid=rid,
-                source=source,
-                blocks=(blocks or {}).get(dataset_id),
-            )
+    fitted = []
+    try:
+        for dataset_id, frame in frames.items():
+            print(f"=== {dataset_id}")
+            with batched_logs():
+                build_dataset(
+                    dataset_id,
+                    frame,
+                    rid=rid,
+                    source=source,
+                    fitted=fitted,
+                    blocks=(blocks or {}).get(dataset_id),
+                    rows=(counts or {}).get(dataset_id),
+                )
+    finally:
+        set_dataset_statuses(fitted)
 
 
 def print_dataset_status(ecosystem: str, datasets) -> None:
@@ -2590,7 +2774,6 @@ def write_stored_table(
         read_ml(table, ecosystem=ecosystem),
         table,
         ecosystem=ecosystem,
-        key_cols=key_cols,
         target_col=target_col,
     )
     write_ml_findings(
@@ -2620,13 +2803,13 @@ def inspect_ml_table(
     table: str,
     *,
     ecosystem: str,
-    key_cols: list[str] | None = None,
     df_before: DataFrame | None = None,
     partition_col: str | None = None,
     target_col: str | None = None,
 ) -> list:
-    """Schema, volume, grain, per-column null rate, forbidden columns and, when
-    the frame carries a partition, rows and target coverage per partition."""
+    """Schema, volume, per-column null rate, forbidden columns and, when the frame
+    carries a partition, rows and target coverage per partition. One pass over the
+    frame; the grain is proved by the writers before the write."""
     rows: list[tuple] = []
     full = ml_fqn(table, ecosystem)
     cols = df_after.columns
@@ -2648,7 +2831,21 @@ def inspect_ml_table(
         "INFO" if not bad else "CRITICAL",
         f"columns={bad}",
     )
-    n_after = df_after.count()
+    partitioned = bool(partition_col) and partition_col in cols
+    with_target = partitioned and bool(target_col) and target_col in cols
+    aggs = [F.count(F.lit(1)).alias("_rows")]
+    aggs += [F.count(F.col(f"`{c}`")).alias(f"_filled{i}") for i, c in enumerate(cols)]
+    if with_target:
+        aggs += [
+            F.count(target_col).alias("_target_n"),
+            F.expr(f"avg(try_cast(`{target_col}` AS DOUBLE))").alias("_target_mean"),
+        ]
+    stats = (
+        df_after.groupBy(partition_col).agg(*aggs).collect()
+        if partitioned
+        else [df_after.agg(*aggs).first()]
+    )
+    n_after = sum(int(r["_rows"]) for r in stats)
     add("volume", "row_count", "rows", float(n_after), None, "INFO", "INFO")
     if df_before is not None:
         n_before = df_before.count()
@@ -2662,47 +2859,23 @@ def inspect_ml_table(
             "INFO",
             f"before={n_before} after={n_after}",
         )
-    if key_cols:
-        dup_n = df_after.groupBy(*key_cols).count().filter(F.col("count") > 1).count()
-        add(
-            "grain",
-            "duplicate_keys",
-            "count",
-            float(dup_n),
-            0.0,
-            "PASS" if dup_n == 0 else "FAIL",
-            "INFO" if dup_n == 0 else "CRITICAL",
-            f"key_cols={key_cols}",
-        )
-    rates = null_rates(df_after, cols)
-    for c in cols:
-        add(
-            "completeness",
-            f"null_rate:{c}",
-            "null_rate",
-            rates[c],
-            None,
-            "INFO",
-            "INFO",
-        )
-    if partition_col and partition_col in cols:
-        agg = [F.count("*").alias("n")]
-        if target_col and target_col in cols:
-            agg += [
-                F.count(target_col).alias("target_n"),
-                F.expr(f"avg(try_cast(`{target_col}` AS DOUBLE))").alias("target_mean"),
-            ]
-        for r in df_after.groupBy(partition_col).agg(*agg).collect():
-            d = r.asDict()
+    for i, c in enumerate(cols):
+        filled = sum(int(r[f"_filled{i}"]) for r in stats)
+        rate = 0.0 if n_after == 0 else (n_after - filled) / n_after
+        add("completeness", f"null_rate:{c}", "null_rate", rate, None, "INFO", "INFO")
+    if partitioned:
+        for r in stats:
+            target_n = r["_target_n"] if with_target else None
+            target_mean = r["_target_mean"] if with_target else None
             add(
                 "partitions",
-                f"partition:{d[partition_col]}",
+                f"partition:{r[partition_col]}",
                 "rows",
-                float(d["n"]),
+                float(r["_rows"]),
                 None,
                 "INFO",
                 "INFO",
-                f"target_n={d.get('target_n')} target_mean={d.get('target_mean')}",
+                f"target_n={target_n} target_mean={target_mean}",
             )
 
     print(f"inspected {full}: {n_after} rows, {len(cols)} columns")
