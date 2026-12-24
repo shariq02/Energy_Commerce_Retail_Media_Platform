@@ -3922,6 +3922,15 @@ def add_project_time(df, utc_col: str = "observation_timestamp_utc"):
     )
 
 
+def with_register_days(frame, columns) -> DataFrame:
+    """The register dates in `columns` as local days. The register holds local
+    midnight as a UTC time, so the UTC date is one day early. Call it once, on the
+    frame as read: a day must not be shifted again."""
+    return frame.withColumns(
+        {c: F.to_date(F.from_utc_timestamp(F.col(c), PROJECT_TZ)) for c in columns}
+    )
+
+
 def nanoseconds_to_timestamp(column):
     """A timestamp from whole nanoseconds since 1970 (a wall clock stays one)."""
     source = F.col(column) if isinstance(column, str) else column
@@ -9340,6 +9349,53 @@ def station_days(weather_daily, weather_observation, rules: dict) -> DataFrame:
     for part in (wind, radiation, sunshine):
         days = days.join(part, STATION_DAY, "full")
     return days
+
+
+# COMMAND ----------
+
+# DBTITLE 1,Analytics -- Home energy units of the German unit register
+HOME_SOLAR_PRODUCTS = {
+    "rooftop solar": "rooftop_solar",
+    "plug-in solar": "plug_in_solar",
+}
+HOME_ENERGY_PRODUCTS = (*HOME_SOLAR_PRODUCTS.values(), "battery_storage")
+
+
+def home_energy_units(units, rules: dict) -> DataFrame:
+    """One row per rooftop solar, plug-in solar and battery unit of home size
+    (`home_unit_maximum_kw`), with the local day it started; `units` as read."""
+    battery = F.col("unit_type") == "electricity_storage"
+    product = F.when(battery, F.lit("battery_storage")).when(
+        F.col("unit_type") == "solar",
+        lit_map(HOME_SOLAR_PRODUCTS)[F.col("solar_plant_type_label_en")],
+    )
+    return (
+        with_register_days(units, ["commissioning_date"])
+        .withColumn("home_energy_product", product)
+        .filter(
+            F.col("home_energy_product").isNotNull()
+            & (F.col("capacity_gross_kw") <= rules["home_unit_maximum_kw"])
+            & F.col("commissioning_date").isNotNull()
+        )
+        .select(
+            "home_energy_product",
+            F.lower("federal_state").alias("federal_state"),
+            "nuts_region_code",
+            F.col("commissioning_date").alias("commissioning_day"),
+        )
+    )
+
+
+def last_complete_register_day(units, rules: dict):
+    """The last day of the last month that the unit register covers well: units are
+    registered late, so the newest months are left out; `units` as read."""
+    newest = (
+        with_register_days(units, ["registration_date"])
+        .filter(F.col("unit_type").isin("solar", "electricity_storage"))
+        .agg(F.max("registration_date").alias("_newest"))
+    )
+    late = -int(rules["register_late_months"])
+    return newest.select(F.last_day(F.add_months("_newest", late))).first()[0]
 
 
 # COMMAND ----------

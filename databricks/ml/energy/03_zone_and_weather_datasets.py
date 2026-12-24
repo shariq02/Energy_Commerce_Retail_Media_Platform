@@ -83,7 +83,10 @@ generation = (
     .groupBy("market_area_code", "local_date", "carrier_code")
     .agg(F.sum("energy_mwh").alias("generation_mwh"))
 )
-units_all = read_gold("generation_unit", source=SOURCE)
+units_all = with_register_days(
+    read_gold("generation_unit", source=SOURCE),
+    ["commissioning_date", "final_decommissioning_date"],
+)
 connection_points = read_gold("grid_connection_point", source=SOURCE)
 hub = read_ml("features_hub_height_fill", ecosystem=ECO)
 calendar = read_ml("features_calendar_market_area", ecosystem=ECO)
@@ -134,14 +137,14 @@ _zoned = (
 _changes = _zoned.select(
     "market_area_code",
     "carrier",
-    F.to_date("commissioning_date").alias("local_date"),
+    F.col("commissioning_date").alias("local_date"),
     (F.col("capacity_net_kw") / 1000).alias("delta_mw"),
     F.lit(1).alias("delta_units"),
 ).unionByName(
     _zoned.filter(F.col("final_decommissioning_date").isNotNull()).select(
         "market_area_code",
         "carrier",
-        F.to_date("final_decommissioning_date").alias("local_date"),
+        F.col("final_decommissioning_date").alias("local_date"),
         (-F.col("capacity_net_kw") / 1000).alias("delta_mw"),
         F.lit(-1).alias("delta_units"),
     )

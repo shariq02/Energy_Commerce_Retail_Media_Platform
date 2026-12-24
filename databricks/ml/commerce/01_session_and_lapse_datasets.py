@@ -517,12 +517,13 @@ target_cart = (
     )
     .withColumn("provenance_tier", F.lit("constructed"))
 )
-# revenue: GA4 sessions with a purchase and a full prefix of ten events
+# revenue: GA4 sessions with a purchase and a full prefix of ten events; a purchase
+# inside the prefix would show the revenue, so those sessions are left out
 target_revenue = (
     ga4_sessions.filter(
         (F.col("transaction_count") > 0) & F.col("total_revenue").isNotNull()
     )
-    .join(prefix_ga4.select("session_key"), "session_key", "left_semi")
+    .join(target_purchase_ga4.select("session_key"), "session_key", "left_semi")
     .select(
         "session_key",
         "user_id",

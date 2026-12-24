@@ -610,13 +610,13 @@ for eco in ECOSYSTEMS:
         feats = {
             r["column_name"] for r in contract_rows(eco, ds) if r["role"] == "feature"
         }
-        classed = {
-            r["column_name"]
+        methods = {
+            r["column_name"]: r["method"]
             for r in read_ml("null_class_registry", ecosystem=eco)
             .filter(F.col("dataset_id") == ds)
             .collect()
         }
-        missing = sorted(feats - classed)
+        missing = sorted(feats - set(methods))
         audit(
             NULLS,
             eco,
@@ -626,7 +626,18 @@ for eco in ECOSYSTEMS:
             f"missing={missing[:15]}",
         )
         cols = [c for c in dataset_columns(ds) if c not in PASSTHROUGH]
-        full = [c for c in cols if filled_rows(ds, c) == 0]
+        # the contract names the columns of this dataset; a feature that the null rule
+        # dropped, or that has a filled replacement, is not empty
+        wanted = feats | {
+            r["column_name"] for r in contract_rows(eco, ds) if r["role"] == "target"
+        }
+        full = sorted(
+            c
+            for c in wanted & set(dataset_profile(ds)["columns"])
+            if c not in cols
+            and not {f"{c}_imputed", f"{c}_filled"} & set(cols)
+            and methods.get(c) != "dropped_at_null_threshold"
+        )
         audit(NULLS, eco, ds, "no_entirely_null_column", not full, f"columns={full}")
         present = set(cols)
         imputed = {
@@ -659,8 +670,16 @@ for eco in ECOSYSTEMS:
             .count()
         )
         # a causal fill carries the gap it bridged; a filled row without a gap length
-        # was not filled from an earlier value
-        filled = [c for c in dataset_columns(ds) if c.endswith("_filled")]
+        # was not filled from an earlier value; a number named `_filled` (the hub height
+        # after the imputation) is no fill flag
+        flags = {
+            f.name
+            for f in read_dataset(ds).schema.fields
+            if f.dataType.simpleString() == "boolean"
+        }
+        filled = [
+            c for c in dataset_columns(ds) if c.endswith("_filled") and c in flags
+        ]
         without_gap = [
             c
             for c in filled

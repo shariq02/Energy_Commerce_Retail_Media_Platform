@@ -135,6 +135,40 @@ parcel_assumed_year: 2022
 # A weather station beyond this distance does not describe the weather of a place well.
 far_weather_station_km: 100
 
+# Home energy units: the greatest gross capacity (kW) of a roof plant or a battery of a
+# home, and the newest months of the unit register that are left out, because units are
+# registered late.
+home_unit_maximum_kw: 30
+register_late_months: 3
+# germany_state_daily: the railway data starts on the first day; only stations with a
+# train stop before the second day are used, because later the data holds more stations.
+state_day_start: "2024-07-01"
+state_day_station_before: "2024-08-01"
+# A stress day of a state: the late share of its trains and the power price are both at
+# or above this percentile of the training days.
+state_stress_percentile: 0.9
+
+# us_goods_flow_weekly_signals: rail carloads count where a railroad originates them (a
+# received carload is the same carload again); a barge rate is in USD per ton.
+us_goods_flow:
+  rail: {series: rail_carloadings, metric: carloads, traffic_type: Originated}
+  barge: {series: grain_transport.mississippi_barge_rates, metric: barge_rate_per_ton}
+  diesel: {series: freight_indicators, metric: EIA Retail No 2 Diesel Price (weekly), segment: U.S. National Average}
+  # column -> metric and segment of the monthly freight indicators
+  monthly:
+    container_imports_teu: {metric: Containerized Imports at U.S. Ports in TEUs, segment: null}
+    goods_imports_million_usd: {metric: U.S. Goods Imports in Millions of $ (Nominal), segment: null}
+    durable_goods_spending_billion_usd: {metric: "Personal Consumption Expenditures in Billions of $: Durable Goods", segment: null}
+    truck_rate_dry_van_usd_per_mile: {metric: Truck Spot Rates in $ per Mile by Truck Type, segment: Dry Van}
+    truck_rate_refrigerated_usd_per_mile: {metric: Truck Spot Rates in $ per Mile by Truck Type, segment: Refrigerated}
+    truck_rate_flatbed_usd_per_mile: {metric: Truck Spot Rates in $ per Mile by Truck Type, segment: Flatbeds}
+# Least and greatest air temperature of a rail accident report that is plausible (F).
+accident_plausible_temperature_fahrenheit: [-60, 130]
+
+# First and last purchase day with a full day of Olist orders; the other days hold a few
+# orders only.
+olist_order_days: ["2017-01-05", "2018-08-22"]
+
 # The last publication year that was over when the works were downloaded.
 literature_last_complete_year: 2025
 

@@ -51,6 +51,13 @@ EVENT_DATES = (
     "grid_operator_change_effective_date",
     "last_updated_at",
 )
+# dates of the two support registrations of a unit, the first filled one counts
+SUPPORT_DATES = (
+    "renewable_energy_act_commissioning_date",
+    "commissioning_date",
+    "registration_date",
+)
+SUPPORT_PREFIXES = ("renewable_support_", "chp_support_")
 UNIT_ATTRIBUTES = [
     "unit_id",
     "unit_type",
@@ -79,8 +86,8 @@ TABLES = {}
 
 def operating_at(units, end):
     """Units commissioned on or before `end` and not finally decommissioned by it."""
-    commissioned = F.to_date("commissioning_date") <= end
-    retired = F.to_date("final_decommissioning_date") <= end
+    commissioned = F.col("commissioning_date") <= end
+    retired = F.col("final_decommissioning_date") <= end
     return units.filter(commissioned & (retired.isNull() | ~retired))
 
 
@@ -102,7 +109,12 @@ gold = {
         "grid_intervention_event",
     )
 }
-units = gold["generation_unit"]
+# every register date of a unit or an event is a local day from here on
+units = with_register_days(
+    gold["generation_unit"],
+    [*UNIT_DATES, *(f"{p}{name}" for p in SUPPORT_PREFIXES for name in SUPPORT_DATES)],
+)
+unit_events = with_register_days(gold["unit_event"], EVENT_DATES)
 generation_daily = read_gold(
     "generation_by_carrier_daily", source=SOURCE, schema=SCHEMA
 )
@@ -122,9 +134,7 @@ consumption = gold["energy_component"].filter(
 # Units with the same carrier and dates count together: the period tables below cross
 # these groups with the periods, not the single units.
 unit_groups = units.groupBy(
-    "carrier_key",
-    F.to_date("commissioning_date").alias("commissioning_date"),
-    F.to_date("final_decommissioning_date").alias("final_decommissioning_date"),
+    "carrier_key", "commissioning_date", "final_decommissioning_date"
 ).agg(
     F.sum("capacity_net_kw").alias("capacity_net_kw"),
     F.count(F.lit(1)).alias("unit_count"),
@@ -182,8 +192,7 @@ by_authorisation = units.select(
     F.col("unit_type").alias("_authorisation_unit_type"),
 ).filter(F.col("_authorisation_id").isNotNull())
 lifecycle = (
-    gold["unit_event"]
-    .join(
+    unit_events.join(
         by_support,
         F.col("renewable_energy_act_support_id") == F.col("_support_id"),
         "left",
@@ -200,7 +209,7 @@ lifecycle = (
         F.coalesce("_support_unit_type", "_authorisation_unit_type").alias(
             "event_unit_type"
         ),
-        F.to_date(F.coalesce(*EVENT_DATES)).alias("event_date"),
+        F.coalesce(*EVENT_DATES).alias("event_date"),
         F.coalesce(
             *[F.when(F.col(name).isNotNull(), F.lit(name)) for name in EVENT_DATES]
         ).alias("event_date_source"),
@@ -221,7 +230,7 @@ for column, kind in UNIT_DATES.items():
             "source_record_id",
             "unit_id",
             F.col("unit_type").alias("event_unit_type"),
-            F.to_date(column).alias("event_date"),
+            F.col(column).alias("event_date"),
             F.lit(column).alias("event_date_source"),
         ),
         allowMissingColumns=True,
@@ -371,7 +380,7 @@ fleet_grain = ["federal_state", "unit_type", "month"]
 def fleet_month(column):
     """The month of a date, FLEET_START at the earliest; an empty date stays empty
     (`greatest` alone would skip it and give FLEET_START)."""
-    month = F.trunc(F.to_date(column), "month")
+    month = F.trunc(column, "month")
     return F.when(month.isNotNull(), F.greatest(month, F.lit(FLEET_START).cast("date")))
 
 
@@ -583,9 +592,7 @@ SUPPORT_COLUMNS = [
     "support_scheme",
     "installed_capacity_kw",
     "electrical_combined_heat_and_power_capacity_kw",
-    "renewable_energy_act_commissioning_date",
-    "commissioning_date",
-    "registration_date",
+    *SUPPORT_DATES,
     "auction_award_number",
 ]
 
@@ -611,20 +618,11 @@ capacity_kw = F.coalesce(
 )
 TABLES["support_scheme_buildout"] = (
     add_provenance(
-        registrations_of("renewable_energy_act_support_id", "renewable_support_")
+        registrations_of("renewable_energy_act_support_id", SUPPORT_PREFIXES[0])
         .unionByName(
-            registrations_of("combined_heat_and_power_support_id", "chp_support_")
+            registrations_of("combined_heat_and_power_support_id", SUPPORT_PREFIXES[1])
         )
-        .withColumn(
-            "vintage_year",
-            F.year(
-                F.coalesce(
-                    "renewable_energy_act_commissioning_date",
-                    "commissioning_date",
-                    "registration_date",
-                )
-            ),
-        )
+        .withColumn("vintage_year", F.year(F.coalesce(*SUPPORT_DATES)))
         .groupBy(*buildout_grain)
         .agg(
             F.count(F.lit(1)).alias("registration_count"),
@@ -660,7 +658,7 @@ adopted = (
     units.filter(
         F.col("unit_type").isin("solar", "electricity_storage")
         & F.col("nuts_region_code").isNotNull()
-        & (F.to_date("commissioning_date") <= F.current_date())
+        & (F.col("commissioning_date") <= F.current_date())
     )
     .select(
         F.col("nuts_region_code").alias("region_code"),
@@ -669,7 +667,7 @@ adopted = (
         .alias("unit_group"),
         size_class.alias("size_class"),
         F.col("use_area_label_en").alias("use_area"),
-        F.trunc(F.to_date("commissioning_date"), "month").alias("month"),
+        F.trunc("commissioning_date", "month").alias("month"),
         "capacity_gross_kw",
     )
     .groupBy(*adoption_series, "month")
@@ -927,10 +925,10 @@ validate_tables(TABLES, **COMMON)
 this_month = F.trunc(F.current_date(), "month")
 register_units = units.filter(
     F.col("federal_state").isNotNull()
-    & (F.trunc(F.to_date("commissioning_date"), "month") <= this_month)
+    & (F.trunc("commissioning_date", "month") <= this_month)
     & (
         F.col("final_decommissioning_date").isNull()
-        | (F.trunc(F.to_date("final_decommissioning_date"), "month") > this_month)
+        | (F.trunc("final_decommissioning_date", "month") > this_month)
     )
 ).count()
 fleet_units = (

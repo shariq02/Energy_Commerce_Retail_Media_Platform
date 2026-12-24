@@ -93,6 +93,11 @@ CALENDARS = [
     "retail_month",
     "olist_purchase",
     "train_delay",
+    "state_day",
+    "goods_flow_week",
+    "border_trade_month",
+    "accident_date",
+    "waybill_date",
     "publication_year",
 ]
 
@@ -128,18 +133,126 @@ def test_the_train_stops_start_with_the_wider_station_set_from_the_calendar(ml):
     assert "2025-11-03" not in notebook
 
 
+def test_every_calendar_of_the_spec_is_tested(ml):
+    assert set(CALENDARS) == set(ml["SPLIT_CALENDARS"])
+
+
+@pytest.mark.parametrize(
+    ("calendar", "first_test_day"),
+    [
+        ("train_delay", "2026-06-01"),
+        ("state_day", "2026-05-01"),
+        ("goods_flow_week", "2025-01-01"),
+        ("border_trade_month", "2024-01-01"),
+        ("accident_date", "2023-01-01"),
+        ("waybill_date", "2023-01-01"),
+        ("olist_purchase", "2018-07-01"),
+        ("buildout_month", "2025-08-01"),
+    ],
+)
+def test_the_logistics_test_periods_start_on_the_agreed_day(
+    ml, calendar, first_test_day
+):
+    assert ml["partition_for_date_py"](first_test_day, calendar) == "test"
+    day_before = _d(first_test_day) - dt.timedelta(days=1)
+    assert ml["partition_for_date_py"](day_before.isoformat(), calendar) == "embargo"
+
+
+def test_a_vessel_and_a_courier_stay_in_one_partition(ml):
+    datasets = ml["ML_SPEC"]["datasets"]
+    for name, group in (
+        ("vessel_next_position", "vessel_id"),
+        ("parcel_duration", "courier_id"),
+        ("parcel_late_completion", "courier_id"),
+    ):
+        assert datasets[name]["split"]["rule"] == "hash_group"
+        assert datasets[name]["split"]["group_cols"] == [group]
+        assert datasets[name]["group_col"] == group
+
+
+def _notebook_cell(path: Path, title: str) -> str:
+    """The text of the notebook cell with this title."""
+    cells = _read(path).split("# COMMAND ----------")
+    return next(cell for cell in cells if f"# DBTITLE 1,{title}" in cell)
+
+
+def _code_lines(cell: str) -> str:
+    return "\n".join(x for x in cell.splitlines() if not x.lstrip().startswith("#"))
+
+
+def test_the_accident_features_hold_nothing_that_follows_from_the_accident(ml):
+    spec = ml["ML_SPEC"]["datasets"]["rail_accident_severity"]
+    cell = _code_lines(
+        _notebook_cell(_ML / "logistics" / "01_logistics_datasets.py", "Rail accidents")
+    )
+    used = set(re.findall(r'"([a-z_]+)"', cell))
+    after = {
+        name
+        for name in used
+        if ml["is_label_derived"](
+            name, spec["label_derived"], spec["label_derived_like"]
+        )
+    }
+    # the two columns that make the target
+    assert after == {"total_killed", "total_injured"}
+    assert 'groupBy("incident_type", "incident_id")' in cell
+    assert spec["grain"] == ["incident_type", "incident_id"]
+
+
+def test_the_previous_stop_is_an_earlier_stop_of_the_same_ride():
+    cell = _notebook_cell(
+        _ML / "logistics" / "01_logistics_datasets.py",
+        "Train arrival delay -- the delay at the stop before",
+    )
+    assert 'Window.partitionBy("_ride")' in cell
+    assert '.orderBy("stop_number_on_ride")' in cell
+    assert "rowsBetween(Window.unboundedPreceding, -1)" in cell
+    pattern = re.search(r'regexp_extract\("train_stop_id", "([^"]+)", 1\)', cell)[1]
+    assert re.match(pattern, "123-2605010830-7")[1] == "123-2605010830"
+    assert re.match(pattern, "-123-2605010830-12")[1] == "-123-2605010830"
+
+
+def test_the_measured_weather_of_the_day_is_declared_as_a_stand_in(ml):
+    columns = [f"same_day_{name}" for name in ml["SAME_DAY_WEATHER"]]
+    for name in ("train_arrival_delay", "train_cancellation", "germany_state_day"):
+        contract = ml["ML_SPEC"]["datasets"][name]["contract"]
+        assert set(columns) <= set(contract["perfect_prognosis"]), name
+
+
+def test_a_left_out_feature_that_does_not_exist_is_reported(ml):
+    spec = yaml.safe_load(
+        (REPO_ROOT / "src" / "schemas" / "mappings" / "model_tasks.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    left_out = spec["tasks"]["train_arrival_delay.delay"]["fit"]["drop"]
+    problems = ml["dropped_feature_problems"]
+    assert problems({"train_arrival_delay": left_out}) == []
+    found = problems({"train_arrival_delay": left_out[1:]})
+    assert len(found) == 1
+    assert left_out[0] in found[0]
+
+
+def test_the_border_trade_is_added_up_from_one_of_its_three_tables():
+    cell = _notebook_cell(
+        _ML / "logistics" / "02_cross_ecosystem_datasets.py", "Border trade per month"
+    )
+    assert 'F.col("commodity_code").isNotNull()' in cell
+    assert 'F.col("state_code").isNull()' in cell
+
+
 @pytest.mark.parametrize(
     ("date", "expected"),
     [
         ("2018-09-30", "excluded"),
         ("2018-10-01", "train"),
-        ("2023-12-29", "train"),
-        ("2023-12-30", "embargo"),
-        ("2023-12-31", "embargo"),
-        ("2024-01-01", "validation"),
-        ("2024-12-29", "validation"),
-        ("2024-12-30", "embargo"),
-        ("2025-01-01", "test"),
+        ("2025-06-28", "train"),
+        ("2025-06-29", "embargo"),
+        ("2025-06-30", "embargo"),
+        ("2025-07-01", "validation"),
+        ("2025-12-29", "validation"),
+        ("2025-12-30", "embargo"),
+        ("2026-01-01", "test"),
         ("2026-09-01", "test"),
     ],
 )
@@ -160,7 +273,7 @@ def test_partition_dates_never_reappear_after_the_embargo(ml):
     day = _d("2018-09-25")
     last = "excluded"
     seen_test = False
-    while day < _d("2026-01-01"):
+    while day < _d("2026-03-01"):
         p = ml["partition_for_date_py"](day.isoformat(), "energy_daily")
         if p == "embargo":
             day += dt.timedelta(days=1)
@@ -319,6 +432,10 @@ def test_the_benchmark_datasets_do_not_read_the_frequency_or_the_coordinates(ml)
         if dataset.get("benchmark_set") is None:
             continue
         assert frequency <= set(dataset["label_derived"]), name
+        # a variant in several sets is mostly a pathogenic one: the count follows the label
+        assert {"benchmark_set_count", "is_in_several_benchmark_sets"} <= set(
+            dataset["label_derived"]
+        ), name
         overrides = dataset["contract"]["overrides"]
         for column in ("variant_key", "contig", "position", "reference_allele"):
             assert overrides[column][0] == "key", name
@@ -338,6 +455,33 @@ def test_the_scores_that_hold_the_label_are_declared_label_derived(ml):
     assert "dependent_cell_line_share" in set(
         datasets["depmap_essentiality"]["label_derived"]
     )
+
+
+def test_the_inputs_of_the_cancer_role_rule_are_declared_label_derived(ml):
+    """The role is a rule on the truncating and missense counts and the sample count."""
+    declared = set(ml["ML_SPEC"]["datasets"]["gene_cancer_role"]["label_derived"])
+    assert {
+        "is_oncogene_candidate",
+        "is_tumor_suppressor_candidate",
+        "truncating_mutations",
+        "missense_mutations",
+        "unique_samples_affected",
+        "cancer_priority_score",
+    } <= declared
+
+
+def test_the_assay_type_of_the_mhc_binding_rows_is_declared_label_derived(ml):
+    """The mass-spectrometry rows have no non-binders: the assay type holds the label."""
+    declared = set(ml["ML_SPEC"]["datasets"]["mhc_binding"]["label_derived"])
+    assert {"assay_response_measured", "assay_method"} <= declared
+
+
+def test_the_fill_check_reads_flag_columns_only():
+    """A number named `_filled` (the imputed hub height) has no gap column."""
+    text = (_ML / "gate" / "01_ml_gates.py").read_text(encoding="utf-8")
+    cell = text.split("# DBTITLE 1,Null handling")[1].split("# COMMAND")[0]
+    assert 'c.endswith("_filled") and c in flags' in cell
+    assert '== "boolean"' in cell
 
 
 def test_no_dataset_declares_a_trend_year_feature(ml):
@@ -561,6 +705,49 @@ def test_the_gate_reads_each_dataset_once_for_its_counts():
     assert "train.count()" not in text
     assert '.filter(F.col("partition") == "train").count()' not in text
     assert "null_rates(read_dataset(ds)" not in text
+
+
+def test_the_gate_reports_an_empty_column_of_the_contract():
+    """A filter on `dataset_columns` holds filled columns only, so it finds nothing."""
+    text = (_ML / "gate" / "01_ml_gates.py").read_text(encoding="utf-8")
+    cell = text.split("# DBTITLE 1,Null handling")[1].split("# COMMAND")[0]
+    assert "for c in wanted & set(dataset_profile(ds)" in cell
+    assert "if filled_rows(ds, c) == 0" not in cell
+    assert 'methods.get(c) != "dropped_at_null_threshold"' in cell
+
+
+def test_the_register_dates_are_read_as_local_days():
+    """A register date is local midnight in UTC: `to_date` alone gives the day before."""
+    paths = [
+        _DB / "analytics" / "energy" / "02_asset_site_weather_marts.py",
+        _ML / "energy" / "02_unit_and_site_datasets.py",
+        _ML / "energy" / "03_zone_and_weather_datasets.py",
+    ]
+    late = re.compile(r'to_date\(\s*"(?:final_de)?commissioning_date|to_date\(column')
+    for path in paths:
+        text = path.read_text(encoding="utf-8")
+        assert "with_register_days(" in text, path.name
+        assert not late.search(text), path.name
+        assert 'to_date("registration_date")' not in text, path.name
+    common = (_DB / "_common.py").read_text(encoding="utf-8")
+    for name in ("home_energy_units", "last_complete_register_day"):
+        body = common.split(f"def {name}(")[1].split("\n\n\n")[0]
+        assert "with_register_days(units" in body, name
+
+
+def test_the_energy_and_revenue_targets_use_the_same_rows_as_their_features():
+    units = (_ML / "energy" / "02_unit_and_site_datasets.py").read_text("utf-8")
+    capacity = units.split("target_capacity = (")[1].split("_asset_events")[0]
+    assert 'F.col("commissioning_month") <= F.lit(str(_last_month))' in capacity
+    assert units.count("_last_month = (") == 1
+    market = (_ML / "energy" / "01_market_datasets.py").read_text("utf-8")
+    assert market.count("_event_is_valid = (") == 1
+    assert "_grid.join(_tso_events" in market.split("target_redispatch = (")[1]
+    sessions = (_ML / "commerce" / "01_session_and_lapse_datasets.py").read_text(
+        "utf-8"
+    )
+    revenue = sessions.split("target_revenue = (")[1].split("provenance_tier")[0]
+    assert "target_purchase_ga4.select" in revenue and "prefix_ga4" not in revenue
 
 
 def test_black_friday_is_the_day_after_the_fourth_thursday_of_november(ml):
@@ -804,9 +991,9 @@ def test_the_new_calendars_close_each_partition_on_their_own_dates(ml):
     assert f("2026-01-01", "unit_year") == "excluded"
     assert f("2018-09-30", "cross_border") == "excluded"
     assert f("2018-10-01", "cross_border") == "train"
-    assert f("2024-06-01", "cross_border") == "validation"
-    assert f("2023-12-01", "buildout_month") == "embargo"
-    assert f("2024-01-01", "buildout_month") == "validation"
+    assert f("2025-09-01", "cross_border") == "validation"
+    assert f("2024-12-01", "buildout_month") == "embargo"
+    assert f("2025-01-01", "buildout_month") == "validation"
 
 
 def test_a_source_split_carves_its_validation_by_gene_or_protein_group(ml):
@@ -4056,6 +4243,33 @@ def test_the_transport_and_trial_limits_are_plausible() -> None:
     assert rules["train_short_notice_minutes"] > 0
     assert rules["rail_minimum_month_carloads"] > 0
     assert 0 < rules["clinical_trial_significance_level"] < 1
+
+
+def test_the_cross_ecosystem_values_are_plausible() -> None:
+    rules = _analytics_rules()
+    start, before = rules["state_day_start"], rules["state_day_station_before"]
+    assert start < before
+    assert 0.5 < rules["state_stress_percentile"] < 1
+    assert rules["home_unit_maximum_kw"] == 30
+    assert rules["register_late_months"] > 0
+    least, greatest = rules["accident_plausible_temperature_fahrenheit"]
+    assert least < 32 < greatest
+    first, last = rules["olist_order_days"]
+    assert first < last
+
+
+def test_the_us_goods_flow_rules_count_a_carload_once() -> None:
+    rules = _analytics_rules()["us_goods_flow"]
+    assert rules["rail"]["traffic_type"] == "Originated"
+    for name, rule in rules["monthly"].items():
+        assert re.fullmatch(r"[a-z_]+", name)
+        assert set(rule) == {"metric", "segment"}
+
+
+def test_the_state_marts_use_only_stations_that_are_there_from_the_start() -> None:
+    text = _read(_ANALYTICS / "logistics" / "02_cross_ecosystem_marts.py")
+    assert 'F.min("local_date").alias("_first_day")' in text
+    assert 'RULES["state_day_station_before"]' in text
 
 
 def test_every_rail_cause_letter_has_its_own_group() -> None:

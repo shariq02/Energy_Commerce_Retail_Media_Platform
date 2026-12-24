@@ -484,13 +484,18 @@ market_quarter_hour = (
 # COMMAND ----------
 
 # DBTITLE 1,Redispatch features -- event history ending two days before the day
+# the target and the history of a day count the same events
+_regime_events = events.filter(
+    F.to_date("event_start_project").between(REGIME_START, REGIME_END)
+)
+_event_is_valid = (
+    F.col("instructing_market_area_code").isin(*TSOS)
+    & (F.col("duration_hours") >= 0)
+    & F.col("energy_mwh").isNotNull()
+)
 _tso_events = (
-    events.filter(
-        F.col("instructing_market_area_code").isin(*TSOS)
-        & (F.col("duration_hours") >= 0)
-    )
+    _regime_events.filter(_event_is_valid)
     .withColumn("local_date", F.to_date("event_start_project"))
-    .filter(F.col("local_date").between(REGIME_START, REGIME_END))
     .groupBy(
         F.col("instructing_market_area_code").alias("market_area_code"), "local_date"
     )
@@ -623,26 +628,8 @@ write_stored_table(
     section="targets",
     target_col="target_value_mwh",
 )
-_regime_events = events.filter(
-    F.to_date("event_start_project").between(REGIME_START, REGIME_END)
-)
-_event_is_valid = (
-    F.col("instructing_market_area_code").isin(*TSOS)
-    & (F.col("duration_hours") >= 0)
-    & F.col("energy_mwh").isNotNull()
-)
-_valid = (
-    _regime_events.filter(_event_is_valid)
-    .withColumn("local_date", F.to_date("event_start_project"))
-    .groupBy(
-        F.col("instructing_market_area_code").alias("market_area_code"), "local_date"
-    )
-    .agg(
-        F.count("*").alias("event_count"), F.sum("energy_mwh").alias("event_energy_mwh")
-    )
-)
 target_redispatch = (
-    _grid.join(_valid, ["market_area_code", "local_date"], "left")
+    _grid.join(_tso_events, ["market_area_code", "local_date"], "left")
     .withColumn("event_count", F.coalesce(F.col("event_count"), F.lit(0)))
     .withColumn("target_any_event", F.col("event_count") > 0)
     .withColumn(
@@ -666,6 +653,7 @@ _excluded_events = count_rows(
         ~F.col("instructing_market_area_code").isin(*TSOS)
         | F.col("instructing_market_area_code").isNull()
     ),
+    missing_energy=F.col("energy_mwh").isNull(),
 )
 BLOCKS["redispatch"] = [
     (
@@ -678,6 +666,7 @@ BLOCKS["redispatch"] = [
                     "other_or_missing_operator",
                     _excluded_events["other_or_missing_operator"],
                 ),
+                ("missing_energy", _excluded_events["missing_energy"]),
             ],
         ),
     )

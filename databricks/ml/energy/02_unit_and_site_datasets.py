@@ -33,6 +33,8 @@ COMPONENT = "ml/energy/unit_and_site"
 RESOLUTIONS = (3600, 900)
 HONDA_LAG_DAYS, HONDA_WEATHER_LAG_DAYS = [2, 3, 7], [2]
 MIGRATION_DATE = "2019-06-01"
+# units are registered late: the newest months of the register are not complete
+REGISTRATION_LAG_MONTHS = 3
 TRAIN_END = SPLIT_CALENDARS["energy_daily"]["train"][1]
 HUB_FEATURES = [
     "capacity_net_kw",
@@ -74,7 +76,10 @@ set_utc_session()
 # COMMAND ----------
 
 # DBTITLE 1,Read Gold -- units, connection points, readings, events, sensors
-units_all = read_gold("generation_unit", source=SOURCE)
+units_all = with_register_days(
+    read_gold("generation_unit", source=SOURCE),
+    ["commissioning_date", "final_decommissioning_date", "registration_date"],
+)
 connection_points = read_gold("grid_connection_point", source=SOURCE)
 readings = read_gold("channel_reading", source="honda_iot").withColumn(
     "interval_start_utc", F.col("observation_timestamp_utc")
@@ -101,7 +106,7 @@ pdf = wind_units_operating.select(
     "rotor_diameter_m",
     "manufacturer",
     F.year("commissioning_date").alias("commissioning_year"),
-    F.to_date("commissioning_date").alias("commissioning_day"),
+    F.col("commissioning_date").alias("commissioning_day"),
     F.col("is_offshore").cast("int").alias("is_offshore_int"),
 ).toPandas()
 assert len(pdf) < 200_000, "hub height fill is for the small wind unit table only"
@@ -264,8 +269,8 @@ honda_site = (
 # DBTITLE 1,Survival -- wind units at risk in the window, and their static features
 _w0 = F.lit(SURVIVAL_WINDOW_START).cast("date")
 _censor = F.lit(SURVIVAL_CENSOR_DATE).cast("date")
-_comm = F.to_date("commissioning_date")
-_dec = F.to_date("final_decommissioning_date")
+_comm = F.col("commissioning_date")
+_dec = F.col("final_decommissioning_date")
 _at_risk = wind_units_operating.filter(
     (_comm <= _censor) & (_dec.isNull() | (_dec >= _w0))
 )
@@ -312,7 +317,7 @@ unit_static = (
         "operator_id",
         "is_offshore",
         F.year("commissioning_date").alias("commissioning_year"),
-        F.to_date("commissioning_date").alias("commissioning_date"),
+        "commissioning_date",
     )
     .join(
         _zones.select(
@@ -333,6 +338,23 @@ unit_static = (
 # COMMAND ----------
 
 # DBTITLE 1,Capacity additions and redispatch matching
+# the last complete month of the register: later months are no target
+_register_end = units_all.agg(F.max("registration_date")).first()[0]
+_last_month = (
+    spark.range(1)
+    .select(
+        F.add_months(
+            F.trunc(F.lit(str(_register_end)).cast("date"), "month"),
+            -REGISTRATION_LAG_MONTHS,
+        )
+    )
+    .first()[0]
+)
+_last_month_block = (
+    "last_complete_month",
+    markdown_table(["month"], [(str(_last_month),)]),
+)
+BLOCKS["capacity_additions"] = [_last_month_block]
 _operating = units_all.filter(
     F.col("lifecycle_state").isin(*OPERATING_STATES)
     & F.col("commissioning_date").isNotNull()
@@ -348,6 +370,7 @@ target_capacity = (
         (F.sum("capacity_net_kw") / 1000).alias("target_capacity_added_mw"),
         F.count("*").alias("units_commissioned"),
     )
+    .filter(F.col("commissioning_month") <= F.lit(str(_last_month)).cast("date"))
     .withColumn("provenance_tier", F.lit("constructed"))
 )
 _asset_events = events.filter(F.col("affected_asset_text").isNotNull())
@@ -515,33 +538,17 @@ BLOCKS["weak_supervision"] = [
 BUILDOUT_TYPES = ["solar", "electricity_storage"]
 PHYSICAL_TYPES = ["wind", "verbrennung", "biomasse", "wasser", "geothermie_gsgk"]
 BUILDOUT_FROM, UNIT_YEARS = "2018-01-01", (2010, 2025)
-REGISTRATION_LAG_MONTHS = 3
 PLACEHOLDER_DATE, PLACEHOLDER_YEAR = "1900-01-01", 2100
-_commissioned = F.to_date("commissioning_date")
-_decommissioned = F.to_date("final_decommissioning_date")
-# a placeholder date (1899 or the year 9999) is null: its unit has no age
+_commissioned = F.col("commissioning_date")
+_decommissioned = F.col("final_decommissioning_date")
+# a placeholder date (1 January 1900 or the year 9999) is null: its unit has no age
 _commissioning_year = F.year(
     F.when(_commissioned > F.lit(PLACEHOLDER_DATE), _commissioned)
 )
 _decommissioning_year = F.year(
     F.when(F.year(_decommissioned) < PLACEHOLDER_YEAR, _decommissioned)
 )
-# buildout: the months after the data end minus the registration lag are left out
-_register_end = (
-    units_all.filter(F.col("unit_type").isin(*BUILDOUT_TYPES))
-    .agg(F.max(F.to_date("registration_date")))
-    .first()[0]
-)
-_last_month = (
-    spark.range(1)
-    .select(
-        F.add_months(
-            F.trunc(F.lit(str(_register_end)).cast("date"), "month"),
-            -REGISTRATION_LAG_MONTHS,
-        )
-    )
-    .first()[0]
-)
+# buildout: the months up to the last complete month of the register
 _months = spark.range(1).select(
     F.explode(
         F.sequence(
@@ -587,9 +594,7 @@ target_buildout = _filled.select(
     .alias("units_added_mean_12m_lag90d"),
     F.month("month_start").alias("month_of_year"),
 ).withColumn("provenance_tier", F.lit("constructed"))
-BLOCKS["solar_storage_buildout"] = [
-    ("last_complete_month", markdown_table(["month"], [(str(_last_month),)]))
-]
+BLOCKS["solar_storage_buildout"] = [_last_month_block]
 # decommissioning: one row per unit and calendar year until the year it ends
 _spans = (
     units_all.filter(F.col("unit_type").isin(*PHYSICAL_TYPES))

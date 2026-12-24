@@ -1337,6 +1337,26 @@ def spec_problems(dataset_id: str, columns) -> list[str]:
     return found
 
 
+def dropped_feature_problems(columns_by_dataset: dict) -> list[str]:
+    """The features that a model task leaves out (`drop` of its fit specification) and
+    that the frame of its dataset lacks: a wrong name would leave out nothing."""
+    tasks = load_yaml("src/schemas/mappings/model_tasks.yml")["tasks"]
+    return [
+        f"{task_id}: {name} is no column of {task['dataset_id']}"
+        for task_id, task in tasks.items()
+        if task["dataset_id"] in columns_by_dataset
+        for name in task["fit"].get("drop", [])
+        if name not in columns_by_dataset[task["dataset_id"]]
+    ]
+
+
+def require_dropped_features(frames: dict) -> None:
+    """Stop when a task leaves out a feature that its frame does not have."""
+    problems = dropped_feature_problems({k: f.columns for k, f in frames.items()})
+    if problems:
+        raise RuntimeError("; ".join(problems))
+
+
 def write_dataset_partitions(assembled: DataFrame, dataset_id: str) -> None:
     """Store the partition manifest of a dataset from its partitioned frame, with the
     diagnostic manifests of the dataset (held-out zone runs, by calendar), in one
@@ -1495,6 +1515,48 @@ def weather_daily_wide(daily: DataFrame, pairs: list[tuple[str, str]]) -> DataFr
         daily.filter(F.col("variable").isin(*{variable for variable, _ in pairs}))
         .groupBy("location_key", "local_date")
         .agg(*values)
+    )
+
+
+def daily_weather(source: str) -> DataFrame:
+    """The `weather_daily` rows of one source."""
+    return read_gold("weather_daily", source=source, schema="energy_gold").filter(
+        F.col("source_system") == source
+    )
+
+
+# the weather of the day itself; it stands in for a weather forecast
+SAME_DAY_WEATHER = (
+    "mean_air_temperature_degc",
+    "min_air_temperature_degc",
+    "max_air_temperature_degc",
+    "precipitation_mm",
+    "max_wind_gust_m_per_s",
+)
+
+
+def same_day_columns(names=SAME_DAY_WEATHER) -> list:
+    """The measured columns of a day under the name `same_day_<column>`."""
+    return [F.col(c).alias(f"same_day_{c}") for c in names]
+
+
+# COMMAND ----------
+
+# DBTITLE 1,Late marketplace orders
+# an order that is still on its way, and past its estimated date, is late
+OVERDUE_STATUSES = ("shipped", "invoiced", "processing", "approved", "created")
+
+
+def overdue_order(orders: DataFrame):
+    """True for an order that was never delivered, is still on its way and has an
+    estimated date before the end of the data (the last delivery in the table)."""
+    data_end = orders.agg(
+        F.max(F.to_date("delivered_to_customer_timestamp_local"))
+    ).first()[0]
+    return (
+        F.col("is_delivered_late").isNull()
+        & F.col("order_status").isin(*OVERDUE_STATUSES)
+        & (F.col("estimated_delivery_date") < F.lit(data_end))
     )
 
 
@@ -3140,7 +3202,8 @@ def unit_station_weights(
 
 
 def unit_months(units: DataFrame, date_from: str, date_to: str) -> DataFrame:
-    """Units alive at the start of each month (commissioned, not yet decommissioned)."""
+    """Units alive at the start of each month (commissioned, not yet decommissioned).
+    The two dates of `units` are local days (`with_register_days`)."""
     months = units.select(
         "unit_id",
         "market_area_code",
@@ -3157,10 +3220,10 @@ def unit_months(units: DataFrame, date_from: str, date_to: str) -> DataFrame:
         ).alias("month"),
     )
     return months.filter(
-        (F.col("commissioning_date").cast("date") <= F.col("month"))
+        (F.col("commissioning_date") <= F.col("month"))
         & (
             F.col("final_decommissioning_date").isNull()
-            | (F.col("final_decommissioning_date").cast("date") > F.col("month"))
+            | (F.col("final_decommissioning_date") > F.col("month"))
         )
     ).drop("commissioning_date", "final_decommissioning_date")
 

@@ -204,16 +204,15 @@ _spec = {
         "weather_imputation": {"masks": "mask_specification"},
     },
     "commerce": {
-        "next_item_rees46": {
-            "user_sample_percent": str(USER_SAMPLE_PERCENT),
-            "sample_seed": USER_SAMPLE_SEED,
-            "rank_ks": str(RANK_KS),
+        **{
+            name: {
+                "rank_ks": str(RANK_KS),
+                "item_vocabulary": str(SEQ_VOCAB),
+                "sampled_items_per_batch": str(SEQ_NEGATIVES),
+            }
+            for name in ("next_item_rees46", "next_item_ga4")
         },
-        "rl_session_sequences": {
-            "user_sample_percent": str(USER_SAMPLE_PERCENT),
-            "sample_seed": USER_SAMPLE_SEED,
-        },
-        "next_item_ga4": {"rank_ks": str(RANK_KS)},
+        "rl_session_sequences": {"event_history": str(SESSION_HISTORY)},
     },
     "genomics": {
         name: {
@@ -246,12 +245,13 @@ for eco, datasets in _spec.items():
 # COMMAND ----------
 
 # DBTITLE 1,Approval settings recorded so far
-_approval_recorded = {}
+_approval_recorded, _approval_texts = {}, {}
 for eco in ECOSYSTEMS:
     rows = read_model("approval_spec", ecosystem=eco).collect()
     _approval_recorded[eco] = {
         (r["rule_id"], r["parameter"]): r["parameter_value"] for r in rows
     }
+    _approval_texts[eco] = {(r["rule_id"], r["description"]) for r in rows}
     print(f"{eco}: {len(rows)} approval setting row(s) recorded")
 
 # COMMAND ----------
@@ -272,8 +272,9 @@ for eco, have in _approval_recorded.items():
 # COMMAND ----------
 
 # DBTITLE 1,Record the approval rule table
+_wanted_texts = {(r, d) for r, _c, d, _p, _v in APPROVAL_RULES}
 for eco, have in _approval_recorded.items():
-    if have == _wanted_rules:
+    if have == _wanted_rules and _approval_texts[eco] == _wanted_texts:
         print(f"OK  {eco}: rule table already recorded, kept")
         continue
     rows = [(r, c, d, p, v, rid, now_utc()) for r, c, d, p, v in APPROVAL_RULES]

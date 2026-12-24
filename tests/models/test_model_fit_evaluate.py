@@ -239,14 +239,14 @@ def test_only_train_and_validation_may_be_read(c):
 
 def test_task_file_is_complete(c):
     tasks = c["TASKS"]
-    assert len(tasks) == 61
-    assert len({t["task_id"] for t in tasks}) == 61
+    assert len(tasks) == 84
+    assert len({t["task_id"] for t in tasks}) == 84
     by_ecosystem = {e: sum(t["ecosystem"] == e for t in tasks) for e in c["ECOSYSTEMS"]}
     assert by_ecosystem == {
         "energy": 21,
         "commerce": 11,
         "genomics": 25,
-        "logistics": 3,
+        "logistics": 26,
         "literature": 1,
     }
     runners = load_model_libs()["RUNNERS"]
@@ -259,6 +259,14 @@ def test_task_file_is_complete(c):
 # target is not the target of the dataset
 _OWN_TARGET = {
     "price_quarter_hour.negative_price",
+    "train_arrival_delay.minutes",
+    "vessel_next_position.north",
+    "germany_state_day.home_units",
+    "germany_state_day.home_units_own_data",
+    "germany_state_day.stress_day",
+    "germany_state_day.stress_day_own_data",
+    "brazil_state_day.late_share",
+    "brazil_state_day.late_share_own_data",
     "honda_anomaly.anomaly",
     "redispatch.event_energy",
     "rl_pumped_storage.policy",
@@ -986,9 +994,120 @@ def test_kaplan_meier_baseline_returns_valid_curves_per_group(lib):
 
 
 def test_session_histories_stop_at_the_session_and_pad_with_zeros(lib):
-    frame = pd.DataFrame({"s": ["s1", "s1", "s1", "s2"], "item": ["a", "b", "c", "a"]})
-    hist = lib["build_histories"](frame, {"a": 1, "b": 2, "c": 3}, 3, "s", "item")
+    session = pd.Series(["s1", "s1", "s1", "s2"])
+    history = lib["SessionHistory"](session, [1, 2, 3, 1], [1, 2, 3, 1], 3)
+    hist = history.batch(np.arange(4))
     assert hist.tolist() == [[0, 0, 1], [0, 1, 2], [1, 2, 3], [0, 0, 1]]
+    assert history.batch([2]).tolist() == [[1, 2, 3]]
+
+
+def test_a_session_history_sorts_the_rows_and_gives_values_back_in_frame_order(lib):
+    session = pd.Series(["s1", "s2", "s1"])
+    history = lib["SessionHistory"](session, [2, 1, 1], [20, 30, 10], 2)
+    assert history.batch(np.arange(3)).tolist() == [[0, 10], [10, 20], [0, 30]]
+    assert history.restore(np.array([10, 20, 30])).tolist() == [20, 30, 10]
+    assert len(lib["SessionHistory"](session.iloc[:0], [], [], 2)) == 0
+
+
+def test_the_ranks_of_a_sequence_model_follow_the_frame_order(lib, monkeypatch):
+    seen = {}
+
+    def ranks(net, history, truth):
+        seen["truth"] = truth.tolist()
+        return truth.astype("float64")
+
+    monkeypatch.setitem(lib, "sequence_ranks", ranks)
+    ranker = lib["SequenceRanker"]("gru", None, {"a": 1, "b": 2}, "s", "n", "i", "t")
+    frame = pd.DataFrame(
+        {"s": ["x", "x"], "n": [2, 1], "i": ["b", "a"], "t": ["a", "b"]}
+    )
+    assert ranker.ranks(frame).tolist() == [1.0, 2.0]
+    assert seen["truth"] == [2, 1]
+
+
+def test_the_drawn_items_stay_in_the_vocabulary_and_prefer_popular_items(lib):
+    drawn = lib["drawn_items"](np.random.default_rng(0), 50_000, 1000)
+    assert drawn.min() >= 1 and drawn.max() <= 1000
+    rates = np.exp(lib["draw_log_rates"](50_000, 1000)[1:].astype("float64"))
+    assert rates.sum() == pytest.approx(50_000, rel=1e-3)
+    assert (drawn == 1).sum() == pytest.approx(rates[0], rel=0.05)
+    assert (np.diff(rates) < 0).all()
+
+
+def test_shuffled_batches_hold_every_row_once_per_epoch(lib):
+    batches = list(lib["shuffled_batches"](np.arange(10), 4, 2, "x"))
+    assert [len(b) for b in batches] == [4, 4, 2, 4, 4, 2]
+    for part in (batches[:3], batches[3:]):
+        assert sorted(np.concatenate(part)) == list(range(10))
+
+
+def test_the_compact_text_codes_grow_over_the_parts(lib):
+    levels = {}
+    first = lib["compact_values"](pd.Series(["b", None, "a"]), "text", levels)
+    second = lib["compact_values"](pd.Series(["c", "a"]), "text", levels)
+    assert first.tolist() == [0, -1, 1] and second.tolist() == [2, 1]
+    assert list(levels) == ["b", "a", "c"]
+    days = lib["compact_values"](pd.Series([1.0, np.nan]), "date", {})
+    assert days[0] == np.datetime64("1970-01-02") and np.isnat(days[1])
+    kinds = [lib["compact_kind"](t) for t in ("string", "date", "bigint", "boolean")]
+    assert kinds == ["text", "date", "long", "number"]
+
+
+def test_the_encoder_gives_a_category_column_the_values_of_its_text(lib):
+    text = pd.DataFrame(
+        {"c": ["u", "v", "u", None], "n": ["10", "20", "30", None], "x": [1.0, 2, 3, 4]}
+    )
+    category = text.astype({"c": "category", "n": "category"})
+    plain = lib["FeatureEncoder"](["c", "n", "x"]).fit(text)
+    small = lib["FeatureEncoder"](["c", "n", "x"], dtype="float32").fit(category)
+    assert small.kinds == plain.kinds == {"c": "cat", "n": "num", "x": "num"}
+    assert small.transform(category).dtype == np.float32
+    np.testing.assert_allclose(small.transform(category), plain.transform(text))
+    np.testing.assert_allclose(small.medians, plain.medians)
+
+
+def test_the_item_rankers_give_the_same_ranks_for_category_columns(lib):
+    train = pd.DataFrame(
+        {"src": ["a", "a", "a", "b", "b"], "t": ["x", "x", "y", "z", "x"]}
+    )
+    valid = pd.DataFrame({"src": ["a", "b", "q"], "t": ["y", "z", "x"]})
+    out = []
+    for kind in (object, "category"):
+        pop = lib["fit_popularity"](train.astype(kind), "t")
+        cooc = lib["fit_cooccurrence"](train.astype(kind), "src", "t", pop, top=5)
+        out.append(cooc.ranks(valid.astype(kind)).tolist())
+    assert out[0] == out[1] == [2.0, 2.0, 6.0]
+
+
+def test_the_markov_policy_falls_back_for_an_unknown_or_missing_event(lib):
+    policy = lib["MarkovPolicy"]({"view": "cart"}, "view", "p")
+    for kind in (object, "category"):
+        frame = pd.DataFrame({"p": ["view", None, "other"]}).astype(kind)
+        assert policy.action(frame).tolist() == ["cart", "view", "view"]
+
+
+def test_a_class_policy_names_the_predicted_positions(lib, monkeypatch):
+    monkeypatch.setitem(lib, "POLICY_CHUNK_ROWS", 2)
+    model = SimpleNamespace(predict=lambda x: x[:, 0].astype("int64"))
+    encoder = lib["FeatureEncoder"](["x"])
+    frame = pd.DataFrame({"x": [0.0, 1.0, 1.0]})
+    policy = lib["ClassPolicy"](encoder.fit(frame), model, False, ["cart", "view"])
+    assert policy.action(frame).tolist() == ["cart", "view", "view"]
+
+
+def test_no_model_is_fitted_on_a_sample():
+    text = _MODEL_LIB.read_text(encoding="utf-8")
+    tasks = (_MODEL_LIB.parents[2] / "src" / "schemas" / "mappings") / "model_tasks.yml"
+    assert "sample_users" not in text
+    assert "sample_users" not in tasks.read_text(encoding="utf-8")
+    for name in ("_anomaly_isolation", "_anomaly_autoencoder", "_train_sequence"):
+        assert ".sample(" not in _function_text(name), name
+        assert ".choice(" not in _function_text(name), name
+
+
+def test_only_a_session_task_gets_the_long_evaluation_limit(lib):
+    assert lib["evaluation_limit"]({"target": "y"}) == 1800
+    assert lib["evaluation_limit"]({"session_col": "session_key"}) == 7200
 
 
 def test_popularity_ranker_ranks_by_train_frequency(lib):
@@ -1068,10 +1187,15 @@ def test_rule_policy_discharges_at_high_prices(lib):
 
 def test_event_histories_exclude_the_current_event(lib):
     frame = pd.DataFrame(
-        {"s": ["a", "a", "a"], "seq_event_type": ["view", "cart", "purchase"]}
+        {
+            "s": ["a", "a", "a"],
+            "step": [1, 2, 3],
+            "seq_event_type": ["view", "cart", "purchase"],
+        }
     )
-    hist = lib["event_histories"](frame, {"view": 1, "cart": 2, "purchase": 3}, 2, "s")
-    assert hist.tolist() == [[0, 0], [0, 1], [1, 2]]
+    ids = {"view": 1, "cart": 2, "purchase": 3}
+    history = lib["event_history"](frame, ids, "s", "step")
+    assert history.batch(np.arange(3))[:, -2:].tolist() == [[0, 0], [0, 1], [1, 2]]
 
 
 def test_pumped_metrics_clip_actions_and_score_timing_at_the_logged_size(lib):
@@ -1737,7 +1861,11 @@ _LARGE_DATASETS = (
     "allele_frequency",
     "unit_decommissioning",
     "train_arrival_delay",
+    "train_cancellation",
     "parcel_late_completion",
+    "parcel_duration",
+    "rail_waybill_revenue",
+    "vessel_next_position",
     "variant_pathogenicity",
     "variant_high_impact",
     "variant_carrier_screening",
@@ -1929,13 +2057,99 @@ def test_a_task_with_no_all_rows_form_stops_before_any_data_is_read(lib, spec):
 
 def test_every_task_on_a_large_dataset_has_an_all_rows_path(lib):
     tasks = [t for t in lib["TASKS"] if t["dataset_id"] in _LARGE_DATASETS]
-    assert len(tasks) == len(_LARGE_DATASETS)
+    assert {t["dataset_id"] for t in tasks} == set(_LARGE_DATASETS)
     for task in tasks:
         assert task["runner"] in ("classification", "regression")
         pairs = lib["spark_model_pairs"](
             _context(task["task_id"]), task["fit"], task["runner"]
         )
         assert pairs
+
+
+def test_a_column_baseline_has_an_all_rows_form(lib):
+    spec = {"models": ["ridge"], "baseline": {"kind": "column", "column": "x"}}
+    pairs = lib["spark_model_pairs"](_context(), spec, "regression")
+    assert pairs == [("ridge", "ridge_spark")]
+
+
+@pytest.mark.parametrize(
+    ("baseline", "expected"), [({"kind": "zero"}, 0.0), ({"kind": "train_mean"}, 4.0)]
+)
+def test_a_constant_baseline_on_spark_keeps_its_value(
+    lib, monkeypatch, baseline, expected
+):
+    monkeypatch.setitem(lib, "F", SimpleNamespace(lit=lambda value: value))
+    stats = {"label_mean": 4.0, "label_median": 3.0}
+    value, model = lib["spark_baseline"]({"baseline": baseline}, stats, ["x"])
+    assert value == expected
+    assert list(model.predict(pd.DataFrame({"x": [1.0, 2.0]}))) == [expected] * 2
+
+
+def test_the_column_baseline_on_spark_equals_the_one_on_pandas(lib, monkeypatch):
+    class _Value:
+        def cast(self, _):
+            return self
+
+        def otherwise(self, fallback):
+            return fallback
+
+    fake = SimpleNamespace(
+        col=lambda name: _Value(), when=lambda *a: _Value(), lit=lambda value: value
+    )
+    monkeypatch.setitem(lib, "F", fake)
+    monkeypatch.setitem(lib, "spark_finite", lambda name: name)
+    train = pd.DataFrame({"x": [1.0, 2.0, 3.0], "y": [5.0, 7.0, 30.0]})
+    spec = {"kind": "column", "column": "x"}
+    fallback, model = lib["spark_baseline"](
+        {"baseline": spec}, {"label_mean": 14.0, "label_median": 7.0}, ["x"]
+    )
+    assert fallback == 7.0
+    frame = pd.DataFrame({"x": [4.0, np.nan]})
+    assert list(model.predict(frame)) == [4.0, 7.0]
+    same = lib["fit_baseline"](train, "y", spec)
+    assert list(same.predict(frame)) == [4.0, 7.0]
+
+
+def test_the_scored_frame_holds_the_column_of_the_baseline():
+    text = _MODEL_LIB.read_text(encoding="utf-8")
+    start = text.index("def _narrow_frame(")
+    body = text[start : text.index("def _columns(", start)]
+    assert 'get("baseline") or {}).get("column")' in body
+    assert "wanted.append(base)" in body
+
+
+# --- the tasks that join the ecosystems -----------------------------------------------
+
+_OWN_DATA = "_own_data"
+
+
+def test_every_own_data_task_differs_from_its_task_only_by_the_left_out_features(lib):
+    tasks = lib["TASK_BY_ID"]
+    twins = [name for name in tasks if name.endswith(_OWN_DATA)]
+    assert len(twins) == 8
+    for name in twins:
+        own, full = tasks[name], tasks[name.removesuffix(_OWN_DATA)]
+        assert own["fit"]["drop"], name
+        assert "drop" not in full["fit"], name
+        assert {k: v for k, v in own["fit"].items() if k != "drop"} == full["fit"]
+        same = [k for k in own if k not in ("task_id", "fit")]
+        assert {k: own[k] for k in same} == {k: full[k] for k in same}
+
+
+def test_only_the_minutes_task_reads_the_previous_stop(lib):
+    context = lib["ML_SPEC"]["datasets"]["train_arrival_delay"]["contract"]["context"]
+    assert context
+    assert all(name.startswith("previous_stop_") for name in context)
+    tasks = lib["TASK_BY_ID"]
+    assert tasks["train_arrival_delay.delay"]["fit"]["drop"] == context
+    assert "drop" not in tasks["train_arrival_delay.minutes"]["fit"]
+
+
+def test_every_baseline_column_stays_in_the_own_data_task(lib):
+    for task in lib["TASKS"]:
+        baseline = task["fit"].get("baseline")
+        if isinstance(baseline, dict) and task["task_id"].endswith(_OWN_DATA):
+            assert baseline.get("column") not in task["fit"]["drop"], task["task_id"]
 
 
 def test_the_spark_names_do_not_meet_the_names_of_the_pandas_models(lib):

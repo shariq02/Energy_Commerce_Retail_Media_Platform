@@ -99,8 +99,6 @@ TRAIN_ROW_CAP = 6_000_000
 NARROW_ROW_CEILING = 400_000_000
 TUNE_MAX_ROWS = 500_000
 TUNE_MAX_FOLDS = 3
-USER_SAMPLE_PERCENT = 10
-USER_SAMPLE_SEED = "ecrmap-model-sample-s1"
 MIN_CLASS_ROWS = 10
 TUNE_HASH_FOLDS = 5
 SURVIVAL_HORIZONS_YEARS = (1, 3, 5)
@@ -683,12 +681,6 @@ def read_frozen(
     return smoke_subset(df) if ctx.smoke and apply_smoke else df
 
 
-def sample_users(df: DataFrame, user_col: str = "user_id") -> DataFrame:
-    """Stable user-level sample; the same users fall in every partition."""
-    bucket = user_hash_bucket([user_col], seed=USER_SAMPLE_SEED)
-    return df.filter(bucket < USER_SAMPLE_PERCENT)
-
-
 LOAD_KEYS = ["market_area_code", "load_kind"]
 CALENDAR_COLUMNS = [
     "day_of_week",
@@ -804,13 +796,159 @@ def to_training_frame(df: DataFrame, *, key_cols: list[str], columns=None):
     return pdf, 1.0
 
 
+# COMMAND ----------
+
+# DBTITLE 1,Compact frames of the long session tables
+
+# rows read from Spark at once
+COMPACT_PART_ROWS = 2_000_000
+COMPACT_DTYPES = {
+    "text": "int32",
+    "date": "datetime64[ns]",
+    "time": "datetime64[ns]",
+    "long": "float64",
+    "number": "float32",
+    "step": "int32",
+    "hashed": "int64",
+}
+
+
+def compact_kind(type_name: str) -> str:
+    """How a Spark column is held in a compact frame."""
+    if type_name == "string":
+        return "text"
+    if type_name == "date":
+        return "date"
+    if type_name.startswith("timestamp"):
+        return "time"
+    return "long" if type_name == "bigint" else "number"
+
+
+def compact_row_capacity(row_bytes: int) -> int:
+    """Rows of this size that fit in driver memory with a feature matrix and the
+    work arrays of a fit: three times the frame, in four fifths of the free memory."""
+    if not library_available("psutil"):
+        return NARROW_ROW_CEILING
+    import psutil
+
+    free = psutil.virtual_memory().available
+    return min(NARROW_ROW_CEILING, int(0.8 * free / (3 * max(row_bytes, 1))))
+
+
+def compact_values(values: pd.Series, kind: str, levels: dict) -> np.ndarray:
+    """One column part in its compact type. Text becomes the codes of `levels`, which
+    grows with every new text; a missing text is -1."""
+    if kind == "text":
+        codes, names = pd.factorize(values)
+        ids = [levels.setdefault(str(v), len(levels)) for v in names]
+        return np.array([*ids, -1], dtype="int32")[codes]
+    if kind == "date":
+        values = pd.to_datetime(values, unit="D")
+    return values.to_numpy(dtype=COMPACT_DTYPES[kind])
+
+
+def compact_frame(df: DataFrame, columns, session: str, step: str, hashed=()):
+    """Every row of `df` as a small pandas frame, ordered by session and step. The rows
+    are read in parts of whole sessions. A column of `hashed` is held as a 64-bit hash
+    of its text, another text column as a category. No row is dropped: a frame that
+    does not fit raises TooManyRows."""
+    types = {f.name: f.dataType.simpleString() for f in df.schema.fields}
+    kinds = {c: compact_kind(types[c]) for c in dict.fromkeys(columns)}
+    kinds |= dict.fromkeys(hashed, "hashed") | {step: "step"}
+    casts = {
+        "date": lambda c: F.datediff(F.col(c), F.lit("1970-01-01").cast("date")),
+        "long": lambda c: F.col(c).cast("double"),
+        "number": lambda c: F.col(c).cast("float"),
+        "step": lambda c: F.col(c).cast("int"),
+        "hashed": lambda c: F.xxhash64(F.col(c).cast("string")),
+    }
+    picks = [casts.get(k, F.col)(c).alias(c) for c, k in kinds.items()]
+    row_bytes = sum(np.dtype(COMPACT_DTYPES[k]).itemsize for k in kinds.values())
+    n = df.count()
+    cap = compact_row_capacity(row_bytes)
+    if n > cap:
+        raise TooManyRows(cap, len(kinds))
+    parts = max(1, -(-n // COMPACT_PART_ROWS))
+    bucket = F.pmod(F.xxhash64(F.col(session).cast("string")), F.lit(parts))
+    levels: dict = {c: {} for c in kinds}
+    arrays: dict = {}
+    at = 0
+    for i in range(parts):
+        rows = df if parts == 1 else df.filter(bucket == i)
+        pdf = rows.select(*picks).toPandas().sort_values([session, step])
+        if parts == 1:
+            n = len(pdf)  # a smoke read may differ from its count
+        if at + len(pdf) > n:
+            raise RuntimeError(f"part {i + 1} of {parts}: more rows than counted ({n})")
+        for c, kind in kinds.items():
+            if c not in arrays:
+                arrays[c] = np.empty(n, dtype=COMPACT_DTYPES[kind])
+            arrays[c][at : at + len(pdf)] = compact_values(pdf[c], kind, levels[c])
+        at += len(pdf)
+        print(f"  .. read part {i + 1} of {parts}: {at} of {n} rows")
+    if at != n:
+        raise RuntimeError(f"read {at} rows, counted {n}")
+    for c, kind in kinds.items():
+        if kind == "text":
+            arrays[c] = pd.Categorical.from_codes(arrays[c], categories=[*levels[c]])
+    out = pd.DataFrame(arrays, copy=False)
+    _note_frame(out, 1.0)
+    return out
+
+
+def session_rows(df: DataFrame, columns, spec: dict, required) -> DataFrame:
+    """A compact frame of a session task: the rows with every `required` column; the
+    session and the split group are held as hashes."""
+    session, step = spec["session_col"], spec["step_col"]
+    for c in required:
+        df = df.filter(F.col(c).isNotNull())
+    hashed = [session, *(c for c in ("group_key",) if c in columns)]
+    return compact_frame(df, columns, session, step, hashed)
+
+
+def session_partitions(df: DataFrame, columns, spec: dict, required) -> list:
+    """The compact train and validation frames; a task needs rows in both."""
+    out = [
+        session_rows(df.filter(F.col("partition") == p), columns, spec, required)
+        for p in ALLOWED_PARTITIONS
+    ]
+    if any(frame.empty for frame in out):
+        raise RuntimeError(
+            f"need train and validation rows, have {len(out[0])} / {len(out[1])}"
+        )
+    return out
+
+
+def mapped_levels(series: pd.Series, mapping: dict, missing, dtype="int64"):
+    """The mapped value of every row, `missing` for a value without one. A category
+    column is mapped once per category."""
+    if isinstance(series.dtype, pd.CategoricalDtype):
+        found = [mapping.get(v, missing) for v in series.cat.categories]
+        return np.array([*found, missing], dtype=dtype)[series.cat.codes.to_numpy()]
+    found = [mapping.get(v, missing) for v in series]
+    return np.array(found, dtype=dtype)
+
+
+def level_counts(series: pd.Series) -> pd.Series:
+    """Rows per value, most frequent first; a category without rows is left out."""
+    counts = series.value_counts()
+    counts.index = counts.index.astype(object)
+    return counts[counts > 0]
+
+
+# COMMAND ----------
+
+# DBTITLE 1,Feature encoder
+
+
 class FeatureEncoder:
     """Frame to float matrix: numeric as is, bool to 0/1, dates to days, text to
     train-fitted level codes (unseen level -> NaN). Plain Python, picklable."""
 
-    def __init__(self, features, max_levels: int = 50):
+    def __init__(self, features, max_levels: int = 50, dtype: str = "float64"):
         self.features = list(features)
         self.max_levels = max_levels
+        self.dtype = dtype
         self.kinds: dict = {}
         self.levels: dict = {}
         self.medians = np.zeros(len(self.features))
@@ -823,6 +961,11 @@ class FeatureEncoder:
             return "date"
         if pd.api.types.is_numeric_dtype(s):
             return "num"
+        if isinstance(s.dtype, pd.CategoricalDtype):
+            counts = level_counts(s)
+            num = pd.to_numeric(pd.Series(counts.index), errors="coerce").notna()
+            share = counts.to_numpy()[num.to_numpy()].sum() / max(counts.sum(), 1)
+            return "num" if counts.empty or share >= 0.95 else "cat"
         nn = s.dropna()
         if not len(nn):
             return "num"
@@ -834,6 +977,14 @@ class FeatureEncoder:
     def _column(self, pdf: pd.DataFrame, c: str) -> np.ndarray:
         s = pdf[c]
         kind = self.kinds[c]
+        if isinstance(s.dtype, pd.CategoricalDtype) and kind != "date":
+            names = s.cat.categories
+            if kind == "num":
+                numbers = pd.to_numeric(pd.Series(names, dtype=object), errors="coerce")
+                mapping = dict(zip(names, numbers, strict=True))
+            else:
+                mapping = self.levels[c]
+            return mapped_levels(s, mapping, np.nan, "float64")
         if kind == "num":
             return pd.to_numeric(s, errors="coerce").to_numpy(dtype="float64")
         if kind == "date":
@@ -844,22 +995,26 @@ class FeatureEncoder:
         return pd.to_numeric(codes, errors="coerce").to_numpy(dtype="float64")
 
     def fit(self, pdf: pd.DataFrame):
+        medians = []
         for c in self.features:
             self.kinds[c] = self._kind(pdf[c])
             if self.kinds[c] == "cat":
-                top = pdf[c].value_counts().head(self.max_levels).index
+                top = level_counts(pdf[c]).head(self.max_levels).index
                 self.levels[c] = {v: i for i, v in enumerate(top)}
-        mat = self.transform(pdf)
-        with np.errstate(all="ignore"):
-            med = np.nanmedian(mat, axis=0) if len(mat) else np.zeros(mat.shape[1])
-        self.medians = np.where(np.isfinite(med), med, 0.0)
+            values = self._column(pdf, c)
+            values = values[~np.isnan(values)]
+            med = float(np.median(values)) if len(values) else 0.0
+            medians.append(med if np.isfinite(med) else 0.0)
+        self.medians = np.array(medians, dtype="float64")
         return self
 
     def transform(self, pdf: pd.DataFrame, fill: bool = False) -> np.ndarray:
-        cols = [self._column(pdf, c) for c in self.features]
-        mat = np.column_stack(cols) if cols else np.zeros((len(pdf), 0))
-        if fill:
-            mat = np.where(np.isnan(mat), self.medians, mat)
+        mat = np.empty((len(pdf), len(self.features)), dtype=self.dtype)
+        for j, c in enumerate(self.features):
+            values = self._column(pdf, c)
+            if fill:
+                values = np.where(np.isnan(values), self.medians[j], values)
+            mat[:, j] = values
         return mat
 
 
@@ -1868,6 +2023,8 @@ def log_candidate_to_mlflow(ctx, name, family, params, metrics, bundle):
 
 # DBTITLE 1,Candidate guard -- time limit, stack print, stage times
 CANDIDATE_LIMIT_SECONDS = 1200
+# the session models read tens of millions of rows
+SESSION_CANDIDATE_LIMIT_SECONDS = 14_400
 STACK_PRINT_SECONDS = 300
 STACK_PRINT_ROWS = 12
 
@@ -1886,6 +2043,25 @@ def _print_main_stack(label: str, waited: float, main_id: int) -> None:
             print(f"  | {line}")
 
 
+def _keep_session_open() -> None:
+    """A small query, so that a long fit outside Spark does not end the session."""
+    try:
+        spark.sql("SELECT 1").collect()
+    # the fit does not need Spark; the next real query shows a lost session
+    except Exception as exc:
+        print(f"WARN Spark session not reached: {type(exc).__name__}")
+
+
+def with_progress(items, total: int, label: str):
+    """The items of a long loop, with one line every STACK_PRINT_SECONDS."""
+    last = _time.time()
+    for done, item in enumerate(items, 1):
+        yield item
+        if _time.time() - last >= STACK_PRINT_SECONDS:
+            print(f"  .. {label}: {done} of {total}")
+            last = _time.time()
+
+
 @_contextlib.contextmanager
 def candidate_guard(
     label: str, limit_seconds: int, stack_seconds: float = STACK_PRINT_SECONDS
@@ -1902,6 +2078,7 @@ def candidate_guard(
     def watch() -> None:
         while not stop.wait(stack_seconds):
             _print_main_stack(label, _time.time() - started, main_id)
+            _keep_session_open()
 
     def on_alarm(signum, frame):
         raise TimeoutError(f"{label}: timeout after {int(limit_seconds)} s")
@@ -3490,7 +3667,7 @@ SPARK_TASK_MODELS = {
     "classification": ("logistic", "gbt_lightgbm"),
     "regression": ("ridge", "gbt_lightgbm"),
 }
-SPARK_BASELINES = ("train_mean", "base_rate", "zero")
+SPARK_BASELINES = ("train_mean", "base_rate", "zero", "column")
 SPARK_LEVELS = 50
 SPARK_MEDIAN_ACCURACY = 100_000
 SCORE_PREFIX = "__score__"
@@ -3649,6 +3826,9 @@ def spark_statistics(train, feats: list[str], target: str) -> dict:
     row = train.agg(
         F.count(F.lit(1)).alias("rows"),
         F.avg(F.col(target).cast("double")).alias("label_mean"),
+        F.percentile_approx(
+            F.col(target).cast("double"), 0.5, SPARK_MEDIAN_ACCURACY
+        ).alias("label_median"),
         *figures,
     ).first()
     stats = {"kinds": kinds, "levels": levels, "medians": {}, "means": {}, "stds": {}}
@@ -3657,8 +3837,26 @@ def spark_statistics(train, feats: list[str], target: str) -> dict:
             row["rows"], row[f"n{i}"], row[f"s{i}"], row[f"q{i}"], row[f"m{i}"]
         )
         stats["medians"][c], stats["means"][c], stats["stds"][c] = med, mean, std
-    stats["rows"], stats["label_mean"] = int(row["rows"]), float(row["label_mean"])
+    stats["rows"] = int(row["rows"])
+    if stats["rows"]:
+        stats["label_mean"] = float(row["label_mean"])
+        stats["label_median"] = float(row["label_median"])
     return stats
+
+
+def spark_baseline(spec, stats: dict, columns) -> tuple:
+    """(prediction column, fitted baseline) of a task: the train mean, zero, or the
+    value of a column with the train median where the column has no value."""
+    base = spec.get("baseline") or {}
+    kind = base.get("kind", "base_rate")
+    if kind == "column":
+        name, fallback = base["column"], stats["label_median"]
+        source = name if name in columns else f"{name}_imputed"
+        value = F.when(spark_finite(source), F.col(source).cast("double"))
+        model = BaselineModel("column", column=name, fallback=fallback)
+        return value.otherwise(F.lit(fallback)), model
+    constant = 0.0 if kind == "zero" else stats["label_mean"]
+    return F.lit(constant), BaselineModel("constant", value=constant)
 
 
 def spark_encoded_columns(feats: list[str], stats: dict) -> list:
@@ -3845,14 +4043,14 @@ def _spark_fit(ctx, task, name, settings, data):
     model = spark_estimator(name, task, settings, stats["rows"]).fit(train)
     path = spark_model_path(ctx, name)
     model.write().overwrite().save(path)
-    scored = spark_apply(model, valid, task, "score").select("label", "score")
+    scored = spark_apply(model, valid, task, "score").select("label", "score", "base")
     got = scored.toPandas()
     y = got["label"].to_numpy(dtype="float64")
     p = got["score"].to_numpy(dtype="float64")
     if task == "classification":
         metrics = _class_metrics(y, p)
     else:
-        base = np.full(len(y), stats["base_value"])
+        base = got["base"].to_numpy(dtype="float64")
         metrics = _point_metrics(y, p, base, False)
     metrics.update(train_side(lambda: _spark_train_metrics(model, train, task)))
     bundle = SparkTabularBundle(name, task, feats, stats, path)
@@ -3874,38 +4072,39 @@ def run_spark_tabular(ctx, df, spec, task: str) -> None:
     stats = spark_statistics(rows.filter(F.col("partition") == "train"), feats, target)
     if not stats["rows"]:
         raise RuntimeError(f"{ctx.task_id}: no train rows")
-    kind = (spec.get("baseline") or {}).get("kind", "base_rate")
-    stats["base_value"] = 0.0 if kind == "zero" else stats["label_mean"]
+    base, base_model = spark_baseline(spec, stats, cols)
     name = f"model_{_re.sub(r'[^a-z0-9]+', '_', ctx.task_id.lower())}"
     encoded = spark_encoded_columns(feats, stats)
     label = F.col(target).cast("double").alias("label")
     try:
-        prepared = store_temporary(rows.select(*encoded, label, "partition"), name)
+        prepared = store_temporary(
+            rows.select(*encoded, label, base.alias("base"), "partition"), name
+        )
         train = spark_assemble(
             prepared.filter(F.col("partition") == "train"), len(feats)
         )
         valid = spark_assemble(
             prepared.filter(F.col("partition") == "validation"), len(feats)
         )
-        y_valid = valid.select("label").toPandas()["label"].to_numpy(dtype="float64")
+        known = valid.select("label", "base").toPandas()
+        y_valid = known["label"].to_numpy(dtype="float64")
         if not len(y_valid):
             raise RuntimeError(f"{ctx.task_id}: no validation rows")
         _note_spark_frame(stats, y_valid, len(feats), task)
         start_task(ctx)
-        base_pred = np.full(len(y_valid), stats["base_value"])
+        base_pred = known["base"].to_numpy(dtype="float64")
         if task == "classification":
             base_metrics = _class_metrics(y_valid, base_pred)
             base_name = "base_rate"
         else:
             base_metrics = _point_metrics(y_valid, base_pred, None, False)
-            base_name = spec["baseline"].get("name", kind)
-        const = BaselineModel("constant", value=stats["base_value"])
+            base_name = spec["baseline"].get("name", spec["baseline"]["kind"])
         info = {"row_fraction": 1.0, "path": "spark_all_rows"}
         run_candidate(
             ctx,
             base_name,
             "baseline",
-            lambda: (const, base_metrics, len(y_valid)),
+            lambda: (base_model, base_metrics, len(y_valid)),
             params=dict(info),
             stage="baseline",
         )
@@ -4249,8 +4448,6 @@ def run_survival(ctx, df, spec):
 # DBTITLE 1,Configuration
 INJECT_RATE = 0.02
 FLAG_QUANTILE = 0.99
-ISOLATION_TRAIN_ROWS = 200_000
-AUTOENCODER_TRAIN_ROWS = 300_000
 AUTOENCODER_EPOCHS = 5
 AUTOENCODER_BATCH = 512
 
@@ -4510,19 +4707,13 @@ def _anomaly_residual(builder, enc, train, y_tr, sc, yc):
 def _anomaly_isolation(enc_y, train):
     from sklearn.ensemble import IsolationForest
 
-    rows = train.sample(
-        n=min(len(train), ISOLATION_TRAIN_ROWS), random_state=MODEL_SEED
-    )
     model = IsolationForest(n_estimators=200, random_state=MODEL_SEED, n_jobs=-1)
-    model.fit(enc_y.transform(rows, fill=True))
+    model.fit(enc_y.transform(train, fill=True))
     return IsolationModel(enc_y, model)
 
 
 def _anomaly_autoencoder(enc_y, train):
-    rows = train.sample(
-        n=min(len(train), AUTOENCODER_TRAIN_ROWS), random_state=MODEL_SEED
-    )
-    x = enc_y.transform(rows, fill=True)
+    x = enc_y.transform(train, fill=True)
     mean = x.mean(axis=0)
     std = np.where(x.std(axis=0) > 0, x.std(axis=0), 1.0)
     return AutoencoderModel(enc_y, mean, std, _train_autoencoder((x - mean) / std))
@@ -5197,7 +5388,7 @@ WEIGHT_CLIP = 3.0
 SESSION_HISTORY = 10
 SESSION_EPOCHS = 2
 SESSION_BATCH = 2048
-SESSION_TRAIN_ROWS = 1_500_000
+POLICY_CHUNK_ROWS = 1_000_000
 
 # COMMAND ----------
 
@@ -5527,15 +5718,28 @@ def run_pumped_storage(ctx, df, spec):
 
 
 class ClassPolicy:
-    """Predicts the logged action class from the state."""
+    """Predicts the logged action class from the state. A model fitted on class
+    positions gets the class names in `classes`."""
 
-    def __init__(self, encoder, model, fill):
+    def __init__(self, encoder, model, fill, classes=None):
         self.encoder, self.model, self.fill = encoder, model, fill
+        self.classes = classes
 
     def action(self, pdf):
-        return np.asarray(
-            self.model.predict(self.encoder.transform(pdf, fill=self.fill))
-        )
+        parts = [
+            np.asarray(
+                self.model.predict(
+                    self.encoder.transform(
+                        pdf.iloc[i : i + POLICY_CHUNK_ROWS], fill=self.fill
+                    )
+                )
+            )
+            for i in range(0, max(len(pdf), 1), POLICY_CHUNK_ROWS)
+        ]
+        found = np.concatenate(parts)
+        if self.classes is None:
+            return found
+        return np.array(self.classes, dtype=object)[found.astype("int64")]
 
 
 class MajorityAction:
@@ -5546,10 +5750,15 @@ class MajorityAction:
         return np.full(len(pdf), self.value, dtype=object)
 
 
+def action_text(values) -> np.ndarray:
+    """Action names as text objects (a fixed-width text array is far larger)."""
+    return pd.Series(values).astype(str).to_numpy(dtype=object)
+
+
 def action_metrics(valid, predicted, spec):
     return agreement_metrics(
-        valid[spec["action_col"]].astype(str).to_numpy(),
-        np.asarray(predicted).astype(str),
+        action_text(valid[spec["action_col"]]),
+        action_text(predicted),
         valid[spec["reward_col"]].to_numpy(dtype="float64"),
     )
 
@@ -5665,17 +5874,60 @@ def run_action_policy(ctx, df, spec):
 # DBTITLE 1,Session event-type sequence policies
 
 
-def event_histories(pdf, type_ids, length, session_col):
-    """Ids of the previous `length` event types in the session, oldest first,
-    zero padded. The frame must be sorted by session and step."""
-    ids = pdf["seq_event_type"].map(type_ids).fillna(0).astype("int64").to_numpy()
-    grouped = pd.DataFrame({"s": pdf[session_col].to_numpy(), "i": ids}).groupby("s")[
-        "i"
-    ]
-    cols = [
-        grouped.shift(j).fillna(0).to_numpy(dtype="int64") for j in range(length, 0, -1)
-    ]
-    return np.column_stack(cols)
+class SessionHistory:
+    """The last `length` ids of the session at each event, oldest first, zero padded.
+    `lag` 0 ends with the event itself, `lag` 1 with the event before it. Rows are
+    numbered by session and step (`order` holds the frame positions); a batch is built
+    when it is read, so the histories of all rows are never in memory together."""
+
+    def __init__(self, session, step, ids, length, lag=0):
+        codes = pd.factorize(session)[0]
+        self.order = np.lexsort((np.asarray(step), codes))
+        codes = codes[self.order]
+        starts = np.ones(len(codes), dtype=bool)
+        starts[1:] = codes[1:] != codes[:-1]
+        self.first = np.maximum.accumulate(np.where(starts, np.arange(len(codes)), 0))
+        self.ids = np.asarray(ids)[self.order]
+        self.back = np.arange(length - 1 + lag, lag - 1, -1)
+
+    def __len__(self):
+        return len(self.order)
+
+    def batch(self, rows) -> np.ndarray:
+        rows = np.asarray(rows)
+        at = rows[:, None] - self.back
+        inside = at >= self.first[rows][:, None]
+        return np.where(inside, self.ids[np.maximum(at, 0)], 0).astype("int64")
+
+    def restore(self, values) -> np.ndarray:
+        """Values per numbered row, back in the order of the frame."""
+        values = np.asarray(values)
+        out = np.empty(len(values), dtype=values.dtype)
+        out[self.order] = values
+        return out
+
+
+def row_batches(n: int, size: int) -> list:
+    """The row numbers 0 to n - 1 in slices of `size`."""
+    return [np.arange(i, min(i + size, n)) for i in range(0, n, size)]
+
+
+def first_ranked(net, history: SessionHistory, size: int) -> np.ndarray:
+    """The class with the highest score of every row, in the order of the frame."""
+    import torch
+
+    net.eval()
+    out = [np.zeros(0, dtype="int64")]
+    with torch.no_grad():
+        for rows in row_batches(len(history), size):
+            out.append(net(torch.as_tensor(history.batch(rows))).argmax(1).numpy())
+    return history.restore(np.concatenate(out))
+
+
+def event_history(pdf, type_ids, session_col, step_col) -> SessionHistory:
+    """The event types before each event of the session."""
+    ids = mapped_levels(pdf["seq_event_type"], type_ids, 0, "int32")
+    return SessionHistory(pdf[session_col], pdf[step_col], ids, SESSION_HISTORY, 1)
 
 
 class SequencePolicy:
@@ -5684,21 +5936,9 @@ class SequencePolicy:
         self.cols = (session_col, step_col)
 
     def action(self, pdf):
-        import torch
-
-        session_col, step_col = self.cols
-        ordered = pdf.sort_values([session_col, step_col])
-        hist = event_histories(ordered, self.type_ids, SESSION_HISTORY, session_col)
-        self.net.eval()
-        out = []
-        with torch.no_grad():
-            for i in range(0, len(hist), SESSION_BATCH):
-                logits = self.net(
-                    torch.as_tensor(hist[i : i + SESSION_BATCH], dtype=torch.long)
-                )
-                out.append(logits.argmax(dim=1).numpy())
-        pred = np.asarray(self.classes)[np.concatenate(out)] if out else np.zeros(0)
-        return pd.Series(pred, index=ordered.index).reindex(pdf.index).to_numpy()
+        history = event_history(pdf, self.type_ids, *self.cols)
+        found = first_ranked(self.net, history, SESSION_BATCH)
+        return np.array(self.classes, dtype=object)[found]
 
 
 def _make_event_net(n_types, n_classes):
@@ -5718,47 +5958,60 @@ def _make_event_net(n_types, n_classes):
     return Net()
 
 
-def _train_event_net(hist, labels, weights, n_types, n_classes):
+def shuffled_batches(rows, size: int, epochs: int, label: str):
+    """The row numbers in shuffled batches, once per epoch, with progress lines."""
+    rng = np.random.default_rng(MODEL_SEED)
+    per_epoch = -(-len(rows) // size)
+
+    def batches():
+        for _ in range(epochs):
+            order = rng.permutation(rows)
+            for i in range(0, len(order), size):
+                yield order[i : i + size]
+
+    return with_progress(batches(), epochs * per_epoch, f"{label} batches")
+
+
+def _train_event_net(history, labels, weights, n_types, n_classes):
+    """`labels` and `weights` are in the order of the frame of `history`."""
     import torch
 
     torch.manual_seed(MODEL_SEED)
     net = _make_event_net(n_types, n_classes)
     opt = torch.optim.Adam(net.parameters(), lr=2e-3)
-    x = torch.as_tensor(hist, dtype=torch.long)
-    y = torch.as_tensor(labels, dtype=torch.long)
-    w = torch.as_tensor(weights, dtype=torch.float32)
+    y = np.asarray(labels, dtype="int64")[history.order]
+    w = np.asarray(weights, dtype="float32")[history.order]
     net.train()
-    for _ in range(SESSION_EPOCHS):
-        order = torch.randperm(len(x))
-        for i in range(0, len(x), SESSION_BATCH):
-            sel = order[i : i + SESSION_BATCH]
-            loss = torch.nn.functional.cross_entropy(
-                net(x[sel]), y[sel], reduction="none"
-            )
-            loss = (loss * w[sel]).sum() / w[sel].sum()
-            opt.zero_grad()
-            loss.backward()
-            opt.step()
+    rows = np.arange(len(history))
+    for sel in shuffled_batches(rows, SESSION_BATCH, SESSION_EPOCHS, "event network"):
+        loss = torch.nn.functional.cross_entropy(
+            net(torch.as_tensor(history.batch(sel))),
+            torch.as_tensor(y[sel]),
+            reduction="none",
+        )
+        weight = torch.as_tensor(w[sel])
+        loss = (loss * weight).sum() / weight.sum()
+        opt.zero_grad()
+        loss.backward()
+        opt.step()
     return net
 
 
 class MarkovPolicy:
-    """Most frequent event type after the previous event type."""
+    """Most frequent event type after the previous event type. `table` is previous
+    event type -> action."""
 
-    def __init__(self, table, fallback, prev_col):
+    def __init__(self, table: dict, fallback, prev_col):
         self.table, self.fallback, self.prev_col = table, fallback, prev_col
 
     def action(self, pdf):
-        merged = pdf[[self.prev_col]].merge(
-            self.table, left_on=self.prev_col, right_on="prev", how="left"
-        )
-        return merged["action"].fillna(self.fallback).to_numpy(dtype=object)
+        return mapped_levels(pdf[self.prev_col], self.table, self.fallback, object)
 
 
 def _session_inputs(ctx, df, spec):
-    """The rows and arrays of a session-policy task: (all rows, train rows, validation
-    rows, train evaluation rows, encoder, actions, reward weights) and the run
-    parameters."""
+    """The rows and arrays of a session-policy task: (train rows, validation rows,
+    train evaluation rows, encoder, action classes, class position of each train row,
+    reward weights) and the run parameters."""
     feats = resolve_features(
         ctx,
         df.columns,
@@ -5771,43 +6024,34 @@ def _session_inputs(ctx, df, spec):
         spec["action_col"],
         spec["reward_col"],
     )
-    cols = list(
-        dict.fromkeys(
-            [*feats, ac, rc, sc, tc, spec["prev_col"], "seq_event_type", "partition"]
-        )
-    )
-    pdf, fraction = to_training_frame(df, key_cols=[sc], columns=cols)
-    pdf = pdf.dropna(subset=[ac, rc]).sort_values([sc, tc]).reset_index(drop=True)
-    pdf[ac] = pdf[ac].astype(str)
-    train, valid = _train_valid_rows(pdf)
+    cols = [*feats, ac, rc, sc, tc, spec["prev_col"], "seq_event_type", "partition"]
+    train, valid = session_partitions(df, cols, spec, [ac, rc])
     train_eval = _train_eval_frame(train, sc)
-    enc = FeatureEncoder(feats).fit(train)
-    y = train[ac].to_numpy()
+    enc = FeatureEncoder(feats, dtype="float32").fit(train)
+    classes = sorted(level_counts(train[ac]).index)
+    y = mapped_levels(train[ac], {c: i for i, c in enumerate(classes)}, -1, "int32")
     w = reward_weights(train[rc])
-    arrays = (pdf, train, valid, train_eval, enc, y, w)
-    return arrays, {"row_fraction": round(fraction, 4)}
+    return (train, valid, train_eval, enc, classes, y, w), {"row_fraction": 1.0}
 
 
 def _session_markov_policy(spec, train, major):
     """The most frequent next event after each previous event."""
-    ac = spec["action_col"]
-    counts = train.groupby([spec["prev_col"], ac]).size().reset_index(name="n")
-    top = counts.sort_values("n", ascending=False).drop_duplicates(spec["prev_col"])
-    table = top.rename(columns={spec["prev_col"]: "prev", ac: "action"})[
-        ["prev", "action"]
-    ]
-    return MarkovPolicy(table, major.value, spec["prev_col"])
+    prev, ac = spec["prev_col"], spec["action_col"]
+    counts = train.groupby([prev, ac], observed=True).size().reset_index(name="n")
+    top = counts.sort_values("n", ascending=False).drop_duplicates(prev)
+    table = dict(zip(top[prev], top[ac], strict=True))
+    return MarkovPolicy(table, major.value, prev)
 
 
 def _session_boosted_fit(build, weighted, spec, arrays):
     """The fit step of a boosted behaviour-cloning policy."""
-    _pdf, train, valid, train_eval, enc, y, w = arrays
+    train, valid, train_eval, enc, classes, y, w = arrays
 
     def fit():
         model = build(GBT_GRID[0])
-        x = enc.transform(train)
-        _fit_policy_model(model, x, y, w, weighted)
-        pol = ClassPolicy(enc, model, False)
+        with timed_stage(f"fit on {len(train)} rows"):
+            _fit_policy_model(model, enc.transform(train), y, w, weighted)
+        pol = ClassPolicy(enc, model, False, classes)
         return (
             pol,
             _policy_scores(pol, valid, train_eval, spec, "action"),
@@ -5817,25 +6061,17 @@ def _session_boosted_fit(build, weighted, spec, arrays):
     return fit
 
 
-def _session_gru_fit(weighted, spec, arrays, vocab):
-    """The fit step of a GRU policy over the previous event types. `vocab` is
-    (event types, event type ids, classes, label ids)."""
-    _pdf, train, valid, train_eval, _enc, _y, w = arrays
-    types, type_ids, classes, label_ids = vocab
-    sc, tc, ac = spec["session_col"], spec["step_col"], spec["action_col"]
+def _session_gru_fit(weighted, spec, arrays):
+    """The fit step of a GRU policy over the previous event types."""
+    train, valid, train_eval, _enc, classes, y, w = arrays
+    sc, tc = spec["session_col"], spec["step_col"]
+    types = sorted(level_counts(train["seq_event_type"]).index)
+    type_ids = {t: i + 1 for i, t in enumerate(types)}
 
     def fit_gru():
-        hist = event_histories(train, type_ids, SESSION_HISTORY, sc)
-        labels = train[ac].map(label_ids).to_numpy()
-        weights = w if weighted else np.ones(len(train))
-        if len(train) > SESSION_TRAIN_ROWS:
-            keep = np.sort(
-                np.random.default_rng(MODEL_SEED).choice(
-                    len(train), SESSION_TRAIN_ROWS, replace=False
-                )
-            )
-            hist, labels, weights = hist[keep], labels[keep], weights[keep]
-        net = _train_event_net(hist, labels, weights, len(types), len(classes))
+        history = event_history(train, type_ids, sc, tc)
+        weights = w if weighted else np.ones(len(train), dtype="float32")
+        net = _train_event_net(history, y, weights, len(types), len(classes))
         pol = SequencePolicy(net, type_ids, classes, sc, tc)
         return (
             pol,
@@ -5853,7 +6089,7 @@ def run_session_policy(ctx, df, spec):
     spec: action_col, reward_col, session_col, step_col, prev_col, key_cols,
     drop, id_features, models."""
     arrays, params = _session_inputs(ctx, df, spec)
-    pdf, train, valid, train_eval, _enc, _y, _w = arrays
+    train, valid, train_eval = arrays[:3]
     ac = spec["action_col"]
     start_task(ctx)
 
@@ -5882,6 +6118,7 @@ def run_session_policy(ctx, df, spec):
                 len(valid),
             ),
             params=params,
+            limit_seconds=SESSION_CANDIDATE_LIMIT_SECONDS,
         )
 
     classifiers = {
@@ -5900,13 +6137,9 @@ def run_session_policy(ctx, df, spec):
                 _session_boosted_fit(build, weighted, spec, arrays),
                 requires=requires,
                 params=dict(params),
+                limit_seconds=SESSION_CANDIDATE_LIMIT_SECONDS,
             )
 
-    types = sorted(pdf["seq_event_type"].dropna().astype(str).unique().tolist())
-    type_ids = {t: i + 1 for i, t in enumerate(types)}
-    classes = sorted(train[ac].unique().tolist())
-    label_ids = {c: i for i, c in enumerate(classes)}
-    vocab = (types, type_ids, classes, label_ids)
     for kind, weighted in (
         ("sequence_gru", False),
         ("sequence_gru_reward_weighted", True),
@@ -5917,9 +6150,10 @@ def run_session_policy(ctx, df, spec):
             ctx,
             kind,
             "offline_rl",
-            _session_gru_fit(weighted, spec, arrays, vocab),
+            _session_gru_fit(weighted, spec, arrays),
             requires=("torch",),
             params={**params, "history": SESSION_HISTORY, "epochs": SESSION_EPOCHS},
+            limit_seconds=SESSION_CANDIDATE_LIMIT_SECONDS,
         )
     finish_task(ctx)
 
@@ -5932,8 +6166,8 @@ SEQ_VOCAB = 20000
 SEQ_DIM = 64
 SEQ_EPOCHS = 2
 SEQ_BATCH = 1024
-SEQ_TRAIN_ROWS = 1_000_000
-SEQ_EVAL_ROWS = 300_000
+# wrong items drawn per training batch; scoring always uses the whole vocabulary
+SEQ_NEGATIVES = 1024
 COOCCURRENCE_TOP = 50
 
 # COMMAND ----------
@@ -5947,50 +6181,58 @@ class PopularityRanker:
         self.truth_col = truth_col
 
     def ranks(self, pdf):
-        return (
-            pdf[self.truth_col].map(self.rank).fillna(np.inf).to_numpy(dtype="float64")
-        )
+        return mapped_levels(pdf[self.truth_col], self.rank, np.inf, "float64")
+
+
+def item_pairs(pdf, src_col, truth_col, item_ids: dict) -> np.ndarray:
+    """One number per row for its item and next item; -1 with an unknown item."""
+    src = mapped_levels(pdf[src_col], item_ids, -1)
+    tgt = mapped_levels(pdf[truth_col], item_ids, -1)
+    return np.where((src < 0) | (tgt < 0), -1, src * len(item_ids) + tgt)
 
 
 class CooccurrenceRanker:
     """Next items seen after the current item, most frequent first; items never
-    seen after it fall back to popularity behind the listed ones."""
+    seen after it fall back to popularity behind the listed ones. `pairs` holds the
+    listed item pairs in rising order and `rank` the rank of each."""
 
-    def __init__(self, table, popularity, src_col, truth_col, top):
-        self.table = table
+    def __init__(self, item_ids, pairs, rank, popularity, src_col, truth_col, top):
+        self.item_ids, self.pairs, self.rank = item_ids, pairs, rank
         self.popularity = popularity
         self.src_col = src_col
         self.truth_col = truth_col
         self.top = top
 
     def ranks(self, pdf):
-        pair = pdf[[self.src_col, self.truth_col]].rename(
-            columns={self.src_col: "src", self.truth_col: "tgt"}
-        )
-        merged = pair.merge(self.table, on=["src", "tgt"], how="left")
-        listed = merged["rank"].to_numpy(dtype="float64")
-        return np.where(
-            np.isfinite(listed), listed, self.top + self.popularity.ranks(pdf)
-        )
+        fallback = self.top + self.popularity.ranks(pdf)
+        if not len(self.pairs):
+            return fallback
+        own = item_pairs(pdf, self.src_col, self.truth_col, self.item_ids)
+        at = np.minimum(np.searchsorted(self.pairs, own), len(self.pairs) - 1)
+        return np.where(self.pairs[at] == own, self.rank[at], fallback)
 
 
 def fit_popularity(train, truth_col) -> PopularityRanker:
-    counts = train[truth_col].value_counts()
+    counts = level_counts(train[truth_col])
     rank = {item: i + 1 for i, item in enumerate(counts.index)}
     return PopularityRanker(rank, truth_col)
 
 
 def fit_cooccurrence(train, src_col, truth_col, popularity, top=COOCCURRENCE_TOP):
-    pairs = (
-        train[[src_col, truth_col]]
-        .rename(columns={src_col: "src", truth_col: "tgt"})
-        .groupby(["src", "tgt"])
-        .size()
-        .reset_index(name="n")
+    items = {*level_counts(train[src_col]).index, *level_counts(train[truth_col]).index}
+    item_ids = {item: i for i, item in enumerate(sorted(items))}
+    pairs, n = np.unique(
+        item_pairs(train, src_col, truth_col, item_ids), return_counts=True
     )
-    pairs["rank"] = pairs.groupby("src")["n"].rank(method="first", ascending=False)
-    table = pairs[pairs["rank"] <= top][["src", "tgt", "rank"]]
-    return CooccurrenceRanker(table, popularity, src_col, truth_col, top)
+    src = pairs // max(len(item_ids), 1)
+    order = np.lexsort((pairs, -n, src))
+    first = np.searchsorted(src, src[order], side="left")
+    rank = np.empty(len(pairs), dtype="float64")
+    rank[order] = np.arange(len(pairs)) - first + 1
+    listed = (rank <= top) & (pairs >= 0)
+    return CooccurrenceRanker(
+        item_ids, pairs[listed], rank[listed], popularity, src_col, truth_col, top
+    )
 
 
 # COMMAND ----------
@@ -6001,21 +6243,31 @@ def fit_cooccurrence(train, src_col, truth_col, popularity, top=COOCCURRENCE_TOP
 def item_diagnostics(train, valid, session_col, step_col, item_col, truth_col):
     """Item vocabulary, and how often the target item already occurred earlier in
     the same session (which a ranker can exploit by repeating its history)."""
+    seen = {*valid[item_col].unique(), *valid[truth_col].unique()}
+    ids = {item: i for i, item in enumerate(seen)}
+    rows = pd.DataFrame(
+        {
+            "session": pd.factorize(valid[session_col])[0],
+            "step": valid[step_col].to_numpy(),
+            "item": mapped_levels(valid[item_col], ids, -1),
+            "next": mapped_levels(valid[truth_col], ids, -1),
+        }
+    )
     first = (
-        valid.groupby([session_col, item_col])[step_col]
+        rows.groupby(["session", "item"])["step"]
         .min()
         .rename("first_step")
         .reset_index()
-        .rename(columns={item_col: truth_col})
+        .rename(columns={"item": "next"})
     )
-    merged = valid[[session_col, step_col, truth_col]].merge(
-        first, on=[session_col, truth_col], how="left"
+    merged = rows[["session", "step", "next"]].merge(
+        first, on=["session", "next"], how="left"
     )
-    vocabulary = set(train[item_col]) | set(train[truth_col])
+    vocabulary = {*train[item_col].unique(), *train[truth_col].unique()}
     return {
         "item_vocabulary_train": len(vocabulary),
         "target_seen_earlier_in_session": float(
-            merged["first_step"].le(merged[step_col]).mean()
+            merged["first_step"].le(merged["step"]).mean()
         ),
         "target_in_train_vocabulary": float(valid[truth_col].isin(vocabulary).mean()),
     }
@@ -6023,20 +6275,13 @@ def item_diagnostics(train, valid, session_col, step_col, item_col, truth_col):
 
 # COMMAND ----------
 
-# DBTITLE 1,Session histories and the sequence network
+# DBTITLE 1,The sequence network
 
 
-def build_histories(pdf, item_ids, length, session_col, item_col):
-    """Item ids of the last `length` events up to and including each row, oldest
-    first, zero padded. The frame must already be sorted by session and step."""
-    ids = pdf[item_col].map(item_ids).fillna(0).astype("int64").to_numpy()
-    frame = pd.DataFrame({"s": pdf[session_col].to_numpy(), "i": ids})
-    grouped = frame.groupby("s")["i"]
-    cols = [
-        grouped.shift(j).fillna(0).to_numpy(dtype="int64")
-        for j in range(length - 1, -1, -1)
-    ]
-    return np.column_stack(cols)
+def item_history(pdf, item_ids, session_col, step_col, item_col) -> SessionHistory:
+    """The items of the session up to and including each event."""
+    ids = mapped_levels(pdf[item_col], item_ids, 0, "int32")
+    return SessionHistory(pdf[session_col], pdf[step_col], ids, SEQ_LENGTH)
 
 
 def _make_sequence_net(kind, vocab, dim=SEQ_DIM, length=SEQ_LENGTH):
@@ -6057,53 +6302,92 @@ def _make_sequence_net(kind, vocab, dim=SEQ_DIM, length=SEQ_LENGTH):
                 self.pos = nn.Parameter(torch.zeros(length, dim))
             self.out = nn.Linear(dim, vocab + 1)
 
-        def forward(self, x):
+        def hidden(self, x):
             h = self.emb(x)
             if kind == "gru":
                 o, _ = self.enc(h)
             else:
                 o = self.enc(h + self.pos)
-            return self.out(o[:, -1])
+            return o[:, -1]
+
+        def forward(self, x):
+            return self.out(self.hidden(x))
 
     return Net()
 
 
-def _train_sequence(kind, hist, target_ids, vocab):
+def drawn_items(rng, n: int, vocab: int) -> np.ndarray:
+    """`n` item ids from 1 to `vocab`; an id is drawn with the probability
+    log(1 + 1 / id) / log(1 + vocab), so popular items (low ids) come more often."""
+    drawn = np.exp(rng.random(n) * np.log(vocab + 1)).astype("int64")
+    return np.clip(drawn, 1, vocab)
+
+
+def draw_log_rates(n: int, vocab: int) -> np.ndarray:
+    """The log of the expected count of every item id in `n` draws; id 0 is unused."""
+    rates = np.zeros(vocab + 1, dtype="float32")
+    ids = np.arange(1, vocab + 1)
+    rates[1:] = np.log(n * np.log1p(1.0 / ids) / np.log(vocab + 1))
+    return rates
+
+
+def _drawn_items_loss(net, x, y, drawn, log_rates):
+    """Cross entropy of the true item against the drawn items. Each score is corrected
+    by the log rate of its item, so the network learns the scores of the full
+    vocabulary; a drawn item that is the true item is left out."""
+    import torch
+
+    h = net.hidden(x)
+    weight, bias = net.out.weight, net.out.bias
+    own = (h * weight[y]).sum(1) + bias[y] - log_rates[y]
+    other = h @ weight[drawn].T + bias[drawn] - log_rates[drawn]
+    other = other.masked_fill(drawn[None, :] == y[:, None], -float("inf"))
+    logits = torch.cat([own[:, None], other], dim=1)
+    return torch.nn.functional.cross_entropy(logits, torch.zeros_like(y))
+
+
+def _train_sequence(kind, history, target_ids, vocab):
+    """Train on every row with a known next item; `target_ids` is in the order of the
+    numbered rows of `history`. A small vocabulary uses the full loss."""
     import torch
 
     torch.manual_seed(MODEL_SEED)
     net = _make_sequence_net(kind, vocab)
     opt = torch.optim.Adam(net.parameters(), lr=1e-3)
-    loss_fn = torch.nn.CrossEntropyLoss(ignore_index=0)
-    x = torch.as_tensor(hist, dtype=torch.long)
-    y = torch.as_tensor(target_ids, dtype=torch.long)
-    n = len(x)
+    rng = np.random.default_rng(MODEL_SEED)
+    log_rates = torch.as_tensor(draw_log_rates(SEQ_NEGATIVES, vocab))
     net.train()
-    for _ in range(SEQ_EPOCHS):
-        order = torch.randperm(n)
-        for i in range(0, n, SEQ_BATCH):
-            idx = order[i : i + SEQ_BATCH]
-            opt.zero_grad()
-            loss_fn(net(x[idx]), y[idx]).backward()
-            opt.step()
+    rows = np.flatnonzero(target_ids > 0)
+    for sel in shuffled_batches(rows, SEQ_BATCH, SEQ_EPOCHS, f"{kind} network"):
+        x = torch.as_tensor(history.batch(sel))
+        y = torch.as_tensor(target_ids[sel].astype("int64"))
+        if vocab <= SEQ_NEGATIVES:
+            loss = torch.nn.functional.cross_entropy(net(x), y)
+        else:
+            drawn = torch.as_tensor(drawn_items(rng, SEQ_NEGATIVES, vocab))
+            loss = _drawn_items_loss(net, x, y, drawn, log_rates)
+        opt.zero_grad()
+        loss.backward()
+        opt.step()
     return net
 
 
-def sequence_ranks(net, hist, truth_ids):
+def sequence_ranks(net, history, truth_ids):
+    """The rank of the true item of every numbered row of `history` among all items."""
     import torch
 
     net.eval()
-    out = []
+    ranks = np.full(len(history), np.inf)
     with torch.no_grad():
-        for i in range(0, len(hist), SEQ_BATCH):
-            logits = net(torch.as_tensor(hist[i : i + SEQ_BATCH], dtype=torch.long))
+        for rows in row_batches(len(history), SEQ_BATCH):
+            rows = rows[truth_ids[rows] > 0]
+            if not len(rows):
+                continue
+            logits = net(torch.as_tensor(history.batch(rows)))
             logits[:, 0] = -float("inf")
-            truth = torch.as_tensor(truth_ids[i : i + SEQ_BATCH], dtype=torch.long)
+            truth = torch.as_tensor(truth_ids[rows].astype("int64"))
             own = logits.gather(1, truth[:, None])
-            rank = (logits > own).sum(1) + 1
-            out.append(torch.where(truth == 0, torch.full_like(rank, -1), rank).numpy())
-    ranks = np.concatenate(out).astype("float64") if out else np.zeros(0)
-    ranks[ranks < 0] = np.inf
+            ranks[rows] = ((logits > own).sum(1) + 1).numpy()
     return ranks
 
 
@@ -6117,15 +6401,10 @@ class SequenceRanker:
         self.cols = (session_col, step_col, item_col, truth_col)
 
     def ranks(self, pdf):
-        session_col, step_col, item_col, truth_col = self.cols
-        ordered = pdf.sort_values([session_col, step_col]).reset_index(drop=True)
-        hist = build_histories(
-            ordered, self.item_ids, SEQ_LENGTH, session_col, item_col
-        )
-        truth = (
-            ordered[truth_col].map(self.item_ids).fillna(0).astype("int64").to_numpy()
-        )
-        return sequence_ranks(self.net, hist, truth)
+        history = item_history(pdf, self.item_ids, *self.cols[:3])
+        truth = mapped_levels(pdf[self.cols[3]], self.item_ids, 0, "int32")
+        ranks = sequence_ranks(self.net, history, truth[history.order])
+        return history.restore(ranks)
 
 
 # COMMAND ----------
@@ -6134,35 +6413,16 @@ class SequenceRanker:
 
 
 def _ranking_inputs(df, spec):
-    """The train, validation and train evaluation rows of a ranking task, with the
-    fraction of rows kept. The evaluation sets keep whole sessions."""
+    """Every train and validation row of a ranking task, and the train rows of the
+    train-side figures (whole sessions)."""
     sc, tc, ic, yc = (
         spec["session_col"],
         spec["step_col"],
         spec["src_col"],
         spec["truth_col"],
     )
-    cols = list(dict.fromkeys([sc, tc, ic, yc, "partition"]))
-    pdf, fraction = to_training_frame(df, key_cols=[sc], columns=cols)
-    pdf = pdf.dropna(subset=[yc, ic]).sort_values([sc, tc]).reset_index(drop=True)
-    tr_m, va_m = _required_masks(pdf)
-    train, valid = pdf[tr_m], pdf[va_m]
-    if len(valid) > SEQ_EVAL_ROWS:
-        chosen = (
-            valid[sc]
-            .drop_duplicates()
-            .sample(frac=SEQ_EVAL_ROWS / len(valid), random_state=MODEL_SEED)
-        )
-        valid = valid[valid[sc].isin(chosen)]
-    train_eval = train
-    if len(train) > SEQ_EVAL_ROWS:
-        chosen_tr = (
-            train[sc]
-            .drop_duplicates()
-            .sample(frac=SEQ_EVAL_ROWS / len(train), random_state=MODEL_SEED)
-        )
-        train_eval = train[train[sc].isin(chosen_tr)]
-    return train, valid, train_eval, fraction
+    train, valid = session_partitions(df, [sc, tc, ic, yc, "partition"], spec, [ic, yc])
+    return train, valid, _train_eval_frame(train, sc)
 
 
 def _ranking_scored(ranker, valid, train_eval) -> dict:
@@ -6181,23 +6441,25 @@ def _ranking_scored(ranker, valid, train_eval) -> dict:
 
 
 def _ranking_sequences(spec, train):
-    """The item ids, the training histories and targets, and the usable rows of the
-    sequence models."""
-    sc, ic, yc = spec["session_col"], spec["src_col"], spec["truth_col"]
-    items = pd.concat([train[ic], train[yc]]).value_counts().head(SEQ_VOCAB).index
+    """The item ids (the most frequent item first), the training histories and the
+    next item of each history row for the sequence models."""
+    sc, tc, ic, yc = (
+        spec["session_col"],
+        spec["step_col"],
+        spec["src_col"],
+        spec["truth_col"],
+    )
+    counts = level_counts(train[ic]).add(level_counts(train[yc]), fill_value=0)
+    items = counts.sort_values(ascending=False, kind="stable").head(SEQ_VOCAB).index
     item_ids = {item: i + 1 for i, item in enumerate(items)}
-    hist_tr = build_histories(train, item_ids, SEQ_LENGTH, sc, ic)
-    target_tr = train[yc].map(item_ids).fillna(0).astype("int64").to_numpy()
-    usable = np.flatnonzero(target_tr > 0)
-    if len(usable) > SEQ_TRAIN_ROWS:
-        rng = np.random.default_rng(MODEL_SEED)
-        usable = np.sort(rng.choice(usable, SEQ_TRAIN_ROWS, replace=False))
-    return item_ids, hist_tr, target_tr, usable
+    history = item_history(train, item_ids, sc, tc, ic)
+    target = mapped_levels(train[yc], item_ids, 0, "int32")[history.order]
+    return item_ids, history, target
 
 
 def _ranking_sequence_fit(kind, spec, sequences, scored, n_valid):
     """The fit step of one sequence ranker (`kind` is gru or transformer)."""
-    item_ids, hist_tr, target_tr, usable = sequences
+    item_ids, history, target = sequences
     sc, tc, ic, yc = (
         spec["session_col"],
         spec["step_col"],
@@ -6206,7 +6468,7 @@ def _ranking_sequence_fit(kind, spec, sequences, scored, n_valid):
     )
 
     def fit():
-        net = _train_sequence(kind, hist_tr[usable], target_tr[usable], len(item_ids))
+        net = _train_sequence(kind, history, target, len(item_ids))
         ranker = SequenceRanker(kind, net, item_ids, sc, tc, ic, yc)
         return ranker, scored(ranker), n_valid
 
@@ -6223,7 +6485,7 @@ def run_ranking(ctx, df, spec):
         spec["src_col"],
         spec["truth_col"],
     )
-    train, valid, train_eval, fraction = _ranking_inputs(df, spec)
+    train, valid, train_eval = _ranking_inputs(df, spec)
     note_diagnostics(item_diagnostics(train, valid, sc, tc, ic, yc))
     start_task(ctx)
 
@@ -6236,7 +6498,7 @@ def run_ranking(ctx, df, spec):
         "popularity",
         "baseline",
         lambda: (pop, scored(pop), len(valid)),
-        params={"row_fraction": round(fraction, 4)},
+        params={"row_fraction": 1.0},
         stage="baseline",
     )
     if "cooccurrence" in spec["models"]:
@@ -6247,10 +6509,11 @@ def run_ranking(ctx, df, spec):
             "ranking",
             lambda: (cooc, scored(cooc), len(valid)),
             params={"top": COOCCURRENCE_TOP},
+            limit_seconds=SESSION_CANDIDATE_LIMIT_SECONDS,
         )
 
     sequences = _ranking_sequences(spec, train)
-    item_ids, _hist, _target, usable = sequences
+    item_ids, _history, target = sequences
     for kind, name in (
         ("gru", "sequence_gru"),
         ("transformer", "sequence_transformer"),
@@ -6262,12 +6525,20 @@ def run_ranking(ctx, df, spec):
             "dim": SEQ_DIM,
             "epochs": SEQ_EPOCHS,
             "history": SEQ_LENGTH,
-            "train_rows": len(usable),
+            "drawn_items": SEQ_NEGATIVES if len(item_ids) > SEQ_NEGATIVES else 0,
+            "train_rows": int((target > 0).sum()),
             "eval_rows": len(valid),
-            "row_fraction": round(fraction, 4),
+            "row_fraction": 1.0,
         }
-        fit = _ranking_sequence_fit(kind, spec, sequences, scored, len(valid))
-        run_candidate(ctx, name, "sequence", fit, requires=("torch",), params=params)
+        run_candidate(
+            ctx,
+            name,
+            "sequence",
+            _ranking_sequence_fit(kind, spec, sequences, scored, len(valid)),
+            requires=("torch",),
+            params=params,
+            limit_seconds=SESSION_CANDIDATE_LIMIT_SECONDS,
+        )
     finish_task(ctx)
 
 
@@ -6421,8 +6692,6 @@ def run_task(task_id: str, rid: str, smoke: bool) -> None:
     ctx = TaskContext(task_id, rid, smoke)
     with buffered_model_rows():
         df = read_frozen(ctx)
-        if task.get("sample_users"):
-            df = sample_users(df)
         df = prepare_frame(task, df, ctx)
         try:
             globals()[RUNNERS[task["runner"]]](ctx, df, task["fit"])
@@ -6554,6 +6823,16 @@ def note_read(ctx: EvalContext, frame, time_col=None, group_col=None) -> None:
 
 
 EVALUATION_LIMIT_SECONDS = 1800
+# a session task scores millions of rows of two partitions
+SESSION_EVALUATION_LIMIT_SECONDS = 7200
+
+
+def evaluation_limit(spec: dict) -> int:
+    """Seconds one forwarded model may take to be scored."""
+    if "session_col" in spec:
+        return SESSION_EVALUATION_LIMIT_SECONDS
+    return EVALUATION_LIMIT_SECONDS
+
 
 # (part of the model name, libraries its stored bundle needs); a name without a match
 # needs only the base environment
@@ -6723,6 +7002,8 @@ def block_labels(frame, rule: dict) -> np.ndarray:
         t = pd.to_datetime(frame[col], errors="coerce")
         return t.dt.strftime("%Y-%m").fillna("none").to_numpy(dtype=object)
     if rule["by"] == "group" and col in frame.columns:
+        if pd.api.types.is_integer_dtype(frame[col]):
+            return frame[col].to_numpy()
         return frame[col].astype(str).to_numpy(dtype=object)
     return np.arange(len(frame)).astype(str).astype(object)
 
@@ -6732,7 +7013,9 @@ class BlockSampler:
     max_rows a seeded subset of blocks is used and the figures say so."""
 
     def __init__(self, labels, max_rows: int, seed: int):
-        codes, uniques = pd.factorize(np.asarray(labels, dtype=object))
+        if not isinstance(labels, np.ndarray):
+            labels = np.asarray(labels, dtype=object)
+        codes, uniques = pd.factorize(labels)
         n = len(codes)
         self.order = np.argsort(codes, kind="stable")
         self.counts = np.bincount(codes, minlength=len(uniques))
@@ -7072,8 +7355,8 @@ def check_partition_integrity(ctx: EvalContext, evaluator: Evaluator) -> None:
         and "group_key" in held.columns
         and "group_key" in earlier.columns
     ):
-        shared = set(held["group_key"].astype(str)) & set(
-            earlier["group_key"].astype(str)
+        shared = set(held["group_key"].drop_duplicates().astype(str)) & set(
+            earlier["group_key"].drop_duplicates().astype(str)
         )
         check(
             ctx.component,
@@ -7113,7 +7396,8 @@ def evaluate_task(ctx: EvalContext, evaluator: Evaluator) -> None:
     scored: dict = {}
     for m in models:
         name = m["model_name"]
-        limit = 0 if name == base_name else EVALUATION_LIMIT_SECONDS
+        spec = getattr(evaluator, "spec", {})
+        limit = 0 if name == base_name else evaluation_limit(spec)
         with candidate_guard(f"{name} {ctx.task_id}", limit):
             if name not in bundles and name not in errors:
                 fetch(m)
@@ -7496,10 +7780,15 @@ class TabularEvaluator(Evaluator):
 
     def _narrow_frame(self, df):
         """Every row of the partition as a compact pandas frame: the target, the
-        partition, the columns of the checks, and the score of each Spark model. The
-        scores come from one Spark query; text columns become categories."""
+        partition, the columns of the checks and of the baseline, and the score of each
+        Spark model. The scores come from one Spark query; text columns become
+        categories."""
         target = self.spec["target"]
         wanted = [target, "partition", *self.extra_columns(df)]
+        base = (self.spec.get("baseline") or {}).get("column")
+        if base:
+            base = base if base in df.columns else f"{base}_imputed"
+            wanted.append(base)
         cols = [c for c in dict.fromkeys(wanted) if c in df.columns]
         width = len(cols) + len(self.spark_bundles)
         cap = driver_row_capacity(width, NARROW_ROW_CEILING)
@@ -7516,6 +7805,8 @@ class TabularEvaluator(Evaluator):
                 picks.append(F.col(c).cast("double").alias(c))
             elif c in days:
                 picks.append(F.datediff(F.col(c), epoch).alias(c))
+            elif c == base:
+                picks.append(F.col(c).cast("float").alias(c))
             else:
                 picks.append(F.col(c))
         for bundle in self.spark_bundles.values():
@@ -7644,8 +7935,7 @@ class SurvivalEvaluator(Evaluator):
 
 
 class RankingEvaluator(Evaluator):
-    """Recall, NDCG and MRR of the true next item; sessions are sampled above the
-    same row cap the candidates were scored with."""
+    """Recall, NDCG and MRR of the true next item, on every row."""
 
     def _frame(self, df):
         spec = self.spec
@@ -7653,15 +7943,11 @@ class RankingEvaluator(Evaluator):
         ic, yc = spec["src_col"], spec["truth_col"]
         wanted = [sc, tc, ic, yc, "partition", *self.extra_columns(df)]
         cols = [c for c in dict.fromkeys(wanted) if c in set(df.columns)]
+        if not isinstance(self.ctx, MonitorContext):
+            return session_rows(df, cols, spec, [ic, yc])
+        # a monitoring window is small and keeps the key text of its rows
         pdf, _ = to_training_frame(df, key_cols=[sc], columns=cols)
-        pdf = pdf.dropna(subset=[yc, ic]).sort_values([sc, tc]).reset_index(drop=True)
-        if len(pdf) > SEQ_EVAL_ROWS:
-            chosen = (
-                pdf[sc]
-                .drop_duplicates()
-                .sample(frac=SEQ_EVAL_ROWS / len(pdf), random_state=MODEL_SEED)
-            )
-            pdf = pdf[pdf[sc].isin(chosen)]
+        pdf = pdf.dropna(subset=[yc, ic]).sort_values([sc, tc])
         return pdf.reset_index(drop=True)
 
     def score(self, bundle, part, bundles):
@@ -8020,14 +8306,15 @@ class ActionEvaluator(Evaluator):
             drop=spec.get("drop", ()),
         )
         ac, rc = spec["action_col"], spec["reward_col"]
-        wanted = [*feats, ac, rc, "partition", *spec["key_cols"]]
-        wanted += self.extra_columns(df)
+        wanted = [*feats, ac, rc, "partition", *self.extra_columns(df)]
         keys = spec["key_cols"]
         if self.session:
             sc, tc = spec["session_col"], spec["step_col"]
             wanted += [sc, tc, spec["prev_col"], "seq_event_type"]
-            keys = [sc]
-        cols = [c for c in dict.fromkeys(wanted) if c in set(df.columns)]
+            if not isinstance(self.ctx, MonitorContext):
+                return session_rows(df, wanted, spec, [ac, rc])
+        # a monitoring window is small and keeps the key text of its rows
+        cols = [c for c in dict.fromkeys([*wanted, *keys]) if c in set(df.columns)]
         pdf, _ = to_training_frame(df, key_cols=keys, columns=cols)
         pdf = pdf.dropna(subset=[ac, rc])
         if self.session:
@@ -8037,9 +8324,9 @@ class ActionEvaluator(Evaluator):
 
     def score(self, bundle, part, bundles):
         frame = self.frame(part)
-        pred = np.asarray(bundle.action(frame)).astype(str)
+        pred = action_text(bundle.action(frame))
         metrics = action_metrics(frame, pred, self.spec)
-        logged = frame[self.spec["action_col"]].astype(str).to_numpy()
+        logged = action_text(frame[self.spec["action_col"]])
         agree = (logged == pred).astype("float64")
 
         def row_stat(idx, agree=agree):
@@ -8113,7 +8400,6 @@ def eval_config(task_id: str) -> dict:
     cfg["spec"] = eval_spec(task_id)
     cfg["history"] = task.get("prepare") == "load_features"
     cfg["events_only"] = task.get("prepare") == "event_days"
-    cfg["sample_users"] = bool(task.get("sample_users"))
     return cfg
 
 
@@ -8147,8 +8433,6 @@ def task_frame(ctx, partition: str) -> DataFrame:
         df = df.filter(
             F.col("target_any_event") & F.col("target_log_event_energy_mwh").isNotNull()
         )
-    if cfg["sample_users"]:
-        df = sample_users(df)
     if ctx.smoke and cfg["kind"] in ("tabular", "survival", "action", "pumped"):
         df = df.limit(SMOKE_ROWS)
     return df
@@ -8271,7 +8555,8 @@ APPROVED = ("approved", "approved_with_conditions")
 BLOCKING_RULES = ("R03", "R05", "R07", "R15")
 DECIDER_ENGINE = "rule_engine"
 DECIDER_OWNER = "owner"
-# (rule id, class, description, parameter, default value)
+# (rule id, class, description, parameter, default value); the knowledge corpus reads this
+# table as text, so it holds literal values only
 APPROVAL_RULES = (
     (
         "R01",
@@ -8284,7 +8569,13 @@ APPROVAL_RULES = (
         "",
     ),
     ("R02", "conditional", "skill interval includes zero", "", ""),
-    ("R03", "blocking", "skill interval wholly below zero", "", ""),
+    (
+        "R03",
+        "blocking",
+        "skill at or below zero, or skill interval wholly below zero",
+        "",
+        "",
+    ),
     (
         "R04",
         "conditional",
@@ -8306,7 +8597,13 @@ APPROVAL_RULES = (
         "min_blocks",
         "5",
     ),
-    ("R06", "restriction", "no ground truth: diagnostic use only", "", ""),
+    (
+        "R06",
+        "restriction",
+        "diagnostic use only: no ground truth, or a label that moves with the logging",
+        "",
+        "",
+    ),
     ("R07", "segment", "a segment with negative skill is not approved", "", ""),
     (
         "R08",
@@ -8369,11 +8666,12 @@ APPROVAL_RULES = (
     ),
 )
 APPROVAL_DEFAULTS = {p: v for _r, _c, _d, p, v in APPROVAL_RULES if p}
+DIAGNOSTIC_ONLY_TEXT = next(d for r, _c, d, _p, _v in APPROVAL_RULES if r == "R06")
 
 # COMMAND ----------
 
 # DBTITLE 1,Task-specific settings
-DIAGNOSTIC_ONLY_TASKS: tuple = ()
+DIAGNOSTIC_ONLY_TASKS = ("cart_abandonment.purchase",)
 OFFLINE_ONLY_TASKS = ("honda_anomaly.anomaly",)
 OFFLINE_ONLY_PARADIGMS = ("offline_rl",)
 # prefix of the recorded metric, and how its skill is read
@@ -8387,6 +8685,13 @@ TASK_NOTES = {
         (
             "The only baseline is item popularity; there is no baseline that uses "
             "the items already seen in the session."
+        )
+    ],
+    "cart_abandonment.purchase": [
+        (
+            "The shop changed how it logs carts during the period, so the share of "
+            "cart sessions with a purchase falls from the train to the later "
+            "partitions; the score does not show the behaviour of buyers alone."
         )
     ],
 }
@@ -8562,6 +8867,10 @@ def _positive_segment_condition(segments: list) -> list:
 
 
 def _skill_rules(metrics: dict) -> tuple[list, list]:
+    point = _val(metrics, "skill_primary")
+    if point is not None and point <= 0:
+        text = f"skill {point:.4g}: not better than the baseline"
+        return [_rule("R03", "blocking", text)], []
     low = _val(metrics, "skill_primary_ci_low")
     high = _val(metrics, "skill_primary_ci_high")
     if low is None or high is None:
@@ -8603,7 +8912,7 @@ def _drift_and_coverage(metrics: dict, spec: dict) -> tuple[list, list]:
 def _restriction(task: dict, metrics: dict) -> tuple[str | None, list, list]:
     task_id = task["task_id"]
     if task_id in DIAGNOSTIC_ONLY_TASKS:
-        text = "no ground truth: diagnostic use only"
+        text = DIAGNOSTIC_ONLY_TEXT
         return "diagnostic_only", [_rule("R06", "restriction", text)], [text]
     if task_id in OFFLINE_ONLY_TASKS or task["paradigm"] in OFFLINE_ONLY_PARADIGMS:
         text = "offline evidence only; operational feasibility is not shown"
@@ -9203,6 +9512,94 @@ INTENDED_USE = {
     "citation_class.top_quarter": (
         "estimates the probability that a work is in the top quarter of the "
         "citations per year of its publication year"
+    ),
+    "train_arrival_delay.minutes": (
+        "estimates the arrival delay of a train stop in minutes when the train "
+        "leaves the previous stop"
+    ),
+    "train_cancellation.canceled": (
+        "estimates the probability that the arrival or the departure of a train "
+        "stop is canceled"
+    ),
+    "rail_accident_severity.casualty": (
+        "estimates the probability that a reported rail accident kills or injures a"
+        " person"
+    ),
+    "parcel_duration.minutes": (
+        "estimates the minutes from the acceptance to the completion of a parcel task"
+    ),
+    "rail_waybill_revenue.revenue_per_ton": (
+        "estimates the freight revenue per ton of a rail waybill in US dollars"
+    ),
+    "vessel_next_position.east": (
+        "estimates the movement of an inland vessel to the east in the next five "
+        "minutes"
+    ),
+    "vessel_next_position.north": (
+        "estimates the movement of an inland vessel to the north in the next five "
+        "minutes"
+    ),
+    "germany_state_day.late_share": (
+        "estimates the share of late train stops of a German state and day"
+    ),
+    "germany_state_day.late_share_own_data": (
+        "estimates the share of late train stops of a German state and day; it "
+        "reads only the train history and the calendar"
+    ),
+    "germany_state_day.home_units": (
+        "estimates the number of home solar and battery units that start in a "
+        "German state on a day"
+    ),
+    "germany_state_day.home_units_own_data": (
+        "estimates the number of home solar and battery units that start in a "
+        "German state on a day; it reads only the purchase history and the calendar"
+    ),
+    "germany_state_day.stress_day": (
+        "estimates the probability that a German state has many late trains on a "
+        "day with a high power price"
+    ),
+    "germany_state_day.stress_day_own_data": (
+        "estimates the probability that a German state has many late trains on a "
+        "day with a high power price; it reads only the train history and the "
+        "calendar"
+    ),
+    "us_goods_flow_weekly.change": (
+        "estimates the weekly change of the rail carloads of a good or of a barge rate"
+    ),
+    "us_goods_flow_weekly.change_own_data": (
+        "estimates the weekly change of the rail carloads of a good or of a barge "
+        "rate; it reads only the flow history and the calendar"
+    ),
+    "border_trade_monthly.change": (
+        "estimates the monthly change of the trade value of a good at a border of "
+        "the United States"
+    ),
+    "border_trade_monthly.change_own_data": (
+        "estimates the monthly change of the trade value of a good at a border of "
+        "the United States; it reads only the trade history and the calendar"
+    ),
+    "brazil_state_day.orders": (
+        "estimates the number of marketplace orders of a Brazilian state and day"
+    ),
+    "brazil_state_day.orders_own_data": (
+        "estimates the number of marketplace orders of a Brazilian state and day; "
+        "it reads only the order history and the calendar"
+    ),
+    "brazil_state_day.late_share": (
+        "estimates the share of the orders of a Brazilian state and day that arrive"
+        " late"
+    ),
+    "brazil_state_day.late_share_own_data": (
+        "estimates the share of the orders of a Brazilian state and day that arrive"
+        " late; it reads only the delivery history and the calendar"
+    ),
+    "home_energy_purchase_monthly.units_added": (
+        "estimates the number of home solar and battery units that start in a "
+        "district and month"
+    ),
+    "home_energy_purchase_monthly.units_added_own_data": (
+        "estimates the number of home solar and battery units that start in a "
+        "district and month; it reads only the purchase history and the calendar"
     ),
 }
 
@@ -11495,19 +11892,19 @@ def sequence_top_items(bundle, frame: pd.DataFrame) -> np.ndarray:
     """The item the sequence network ranks first after each event."""
     import torch
 
-    session_col, step_col, item_col, _truth = bundle.cols
-    ordered = frame.sort_values([session_col, step_col]).reset_index(drop=True)
-    hist = build_histories(ordered, bundle.item_ids, SEQ_LENGTH, session_col, item_col)
-    names = {i: item for item, i in bundle.item_ids.items()}
-    bundle.net.eval()
-    ids = []
-    with torch.no_grad():
-        for i in range(0, len(hist), SEQ_BATCH):
-            batch = torch.as_tensor(hist[i : i + SEQ_BATCH], dtype=torch.long)
-            logits = bundle.net(batch)
+    history = item_history(frame, bundle.item_ids, *bundle.cols[:3])
+
+    class Items(torch.nn.Module):
+        """The network without the padding id."""
+
+        def forward(self, x):
+            logits = bundle.net(x)
             logits[:, 0] = -float("inf")
-            ids.append(logits.argmax(1).numpy())
-    top = np.concatenate(ids) if ids else np.zeros(0, dtype="int64")
+            return logits
+
+    bundle.net.eval()
+    names = {i: item for item, i in bundle.item_ids.items()}
+    top = first_ranked(Items(), history, SEQ_BATCH)
     return np.array([str(names.get(int(i), "unknown")) for i in top], dtype=object)
 
 
@@ -11586,7 +11983,9 @@ def collect_window(entry: dict, window_id: str, bundle, rid: str, spec: dict) ->
         df = task_frame(ctx, ctx.partition)
         if kind not in NO_CAP_KINDS:
             cap = SPARK_CAP_FACTOR * spec["max_window_rows"]
-            df = capped_frame(df, key_columns(cfg), cap)
+            # a session task keeps whole sessions: its models read the history
+            session = cfg["spec"].get("session_col")
+            df = capped_frame(df, [session] if session else key_columns(cfg), cap)
         evaluator.load(df, None, 1.0)
         values, labels, keys = predict_window(kind, evaluator, bundle)
         frame = evaluator.frames["eval"]

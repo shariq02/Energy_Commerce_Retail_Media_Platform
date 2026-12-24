@@ -579,6 +579,29 @@ def test_skill_interval_wholly_below_zero_is_not_approved(lib):
     assert "R03" in _rule_ids(out)
 
 
+@pytest.mark.parametrize("skill", [0.0, -0.01])
+def test_a_model_that_does_not_beat_the_baseline_is_not_approved(lib, skill):
+    out = _decide(lib, "load.load", skill_primary=skill, skill_primary_ci_low=-0.1)
+    assert out["decision"] == "not_approved" and "R03" in _rule_ids(out)
+    rows = _rows("load.load", "cand", bootstrap_blocks=20.0, skill_primary=skill)
+    task = lib["TASK_BY_ID"]["load.load"]
+    out = lib["decide_selected"](task, rows, [], SPEC, 1)
+    assert out["decision"] == "not_approved" and "R03" in _rule_ids(out)
+
+
+def test_a_small_positive_skill_with_an_interval_over_zero_is_conditional(lib):
+    out = _decide(lib, "load.load", skill_primary=0.01, skill_primary_ci_low=-0.02)
+    assert out["decision"] == "approved_with_conditions"
+    assert "R02" in _rule_ids(out) and "R03" not in _rule_ids(out)
+
+
+def test_the_purchase_after_a_cart_is_for_diagnostic_use_only(lib):
+    out = _decide(lib, "cart_abandonment.purchase", skill_primary=0.1)
+    assert out["restriction"] == "diagnostic_only"
+    assert "R06" in _rule_ids(out)
+    assert any("logs carts" in note for note in out["notes"])
+
+
 def test_missing_skill_interval_is_conditional(lib):
     task = lib["TASK_BY_ID"]["load.load"]
     rows = _rows(

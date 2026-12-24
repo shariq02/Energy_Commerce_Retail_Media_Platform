@@ -474,14 +474,14 @@ tasks:
     primary_metric: ndcg_at_10
     higher_is_better: true
     runner: ranking
-    sample_users: true
+    # one network only: 20 million training rows, and the GRU scored below it
     fit:
       session_col: session_key
       step_col: step
       src_col: seq_product_id
       truth_col: target_next_product_id
       key_cols: [session_key, step]
-      models: [cooccurrence, sequence_gru, sequence_transformer]
+      models: [cooccurrence, sequence_transformer]
     eval: {kind: ranking, blocks: group}
 
   rl_session_sequences.policy:
@@ -494,7 +494,6 @@ tasks:
     primary_metric: action_agreement
     higher_is_better: true
     runner: session_policy
-    sample_users: true
     fit:
       action_col: target_action_event_type
       reward_col: reward
@@ -517,9 +516,7 @@ tasks:
       models:
         - markov
         - behaviour_cloning_gbt_lightgbm
-        - behaviour_cloning_gbt_sklearn
         - reward_weighted_gbt_lightgbm
-        - reward_weighted_gbt_sklearn
         - sequence_gru
         - sequence_gru_reward_weighted
     eval: {kind: action, blocks: group}
@@ -851,7 +848,7 @@ tasks:
     ecosystem: logistics
     target: target_is_arrival_delayed
     runner: classification
-    fit: {target: target_is_arrival_delayed, key_cols: [train_stop_id], models: [logistic, gbt_lightgbm], fold_mode: rolling, date_col: local_date, gap_days: 1}
+    fit: {target: target_is_arrival_delayed, key_cols: [train_stop_id], models: [logistic, gbt_lightgbm], fold_mode: rolling, date_col: local_date, gap_days: 1, drop: [previous_stop_delay_minutes, previous_stop_count_since, previous_stop_planned_travel_minutes]}
     eval: {kind: tabular, blocks: month_local, time_col: local_date}
 
   parcel_late_completion.late:
@@ -861,6 +858,269 @@ tasks:
     runner: classification
     fit: {target: target_is_completed_after_window, key_cols: [task_key], models: [logistic, gbt_lightgbm], fold_mode: grouped}
     eval: {kind: tabular, blocks: group}
+
+  # the minutes are predicted when the train leaves the last stop with a known delay
+  train_arrival_delay.minutes:
+    dataset_id: train_arrival_delay
+    ecosystem: logistics
+    task_type: regression
+    target: target_arrival_delay_minutes
+    baseline: previous_stop_delay
+    primary_metric: mae
+    higher_is_better: false
+    runner: regression
+    fit: {target: target_arrival_delay_minutes, key_cols: [train_stop_id], baseline: {kind: column, column: previous_stop_delay_minutes, name: previous_stop_delay}, models: [ridge, gbt_lightgbm], fold_mode: rolling, date_col: local_date, gap_days: 1}
+    eval: {kind: tabular, blocks: month_local, time_col: local_date}
+
+  train_cancellation.canceled:
+    dataset_id: train_cancellation
+    ecosystem: logistics
+    target: target_is_canceled
+    runner: classification
+    fit: {target: target_is_canceled, key_cols: [train_stop_id], models: [logistic, gbt_lightgbm], fold_mode: rolling, date_col: local_date, gap_days: 1}
+    eval: {kind: tabular, blocks: month_local, time_col: local_date}
+
+  rail_accident_severity.casualty:
+    dataset_id: rail_accident_severity
+    ecosystem: logistics
+    target: target_has_casualty
+    runner: classification
+    fit: {target: target_has_casualty, key_cols: [incident_type, incident_id], id_features: [incident_type], models: [logistic, gbt_lightgbm], fold_mode: rolling, date_col: incident_date, gap_days: 1}
+    eval: {kind: tabular, blocks: {by: month, col: incident_date}, time_col: incident_date, segments: [incident_type]}
+
+  parcel_duration.minutes:
+    dataset_id: parcel_duration
+    ecosystem: logistics
+    task_type: regression
+    target: target_completion_minutes
+    baseline: train_mean
+    primary_metric: mae
+    higher_is_better: false
+    runner: regression
+    fit: {target: target_completion_minutes, key_cols: [task_key], baseline: {kind: train_mean, name: train_mean}, models: [ridge, gbt_lightgbm], fold_mode: grouped}
+    eval: {kind: tabular, blocks: group, segments: [task_type]}
+
+  rail_waybill_revenue.revenue_per_ton:
+    dataset_id: rail_waybill_revenue
+    ecosystem: logistics
+    task_type: regression
+    target: target_revenue_per_ton_usd
+    baseline: train_mean
+    primary_metric: mae
+    higher_is_better: false
+    runner: regression
+    fit: {target: target_revenue_per_ton_usd, key_cols: [waybill_id], baseline: {kind: train_mean, name: train_mean}, models: [ridge, gbt_lightgbm], fold_mode: rolling, date_col: waybill_date, gap_days: 1}
+    eval: {kind: tabular, blocks: {by: month, col: waybill_date}, time_col: waybill_date}
+
+  vessel_next_position.east:
+    dataset_id: vessel_next_position
+    ecosystem: logistics
+    task_type: regression
+    target: target_movement_east_m
+    baseline: constant_speed
+    primary_metric: mae
+    higher_is_better: false
+    runner: regression
+    fit: {target: target_movement_east_m, key_cols: [track_id], baseline: {kind: column, column: constant_speed_movement_east_m, name: constant_speed}, models: [ridge, gbt_lightgbm], fold_mode: grouped}
+    eval: {kind: tabular, blocks: group, segments: [water_area_type]}
+
+  vessel_next_position.north:
+    dataset_id: vessel_next_position
+    ecosystem: logistics
+    task_type: regression
+    target: target_movement_north_m
+    baseline: constant_speed
+    primary_metric: mae
+    higher_is_better: false
+    runner: regression
+    fit: {target: target_movement_north_m, key_cols: [track_id], baseline: {kind: column, column: constant_speed_movement_north_m, name: constant_speed}, models: [ridge, gbt_lightgbm], fold_mode: grouped}
+    eval: {kind: tabular, blocks: group, segments: [water_area_type]}
+
+  germany_state_day.late_share:
+    dataset_id: germany_state_day
+    ecosystem: logistics
+    task_type: regression
+    target: target_train_late_share
+    baseline: last_four_weeks
+    primary_metric: mae
+    higher_is_better: false
+    runner: regression
+    fit: {target: target_train_late_share, key_cols: [state_name, local_date], id_features: [state_name], baseline: {kind: column, column: late_share_mean_28d_lag2, name: last_four_weeks}, models: [ridge, gbt_lightgbm], fold_mode: rolling, date_col: local_date, gap_days: 2}
+    eval: {kind: tabular, blocks: month_local, time_col: local_date, segments: [state_name]}
+
+  # the same task with the data of its own ecosystem only: the difference between the two
+  # tasks is the gain of the other ecosystems
+  germany_state_day.late_share_own_data:
+    dataset_id: germany_state_day
+    ecosystem: logistics
+    task_type: regression
+    target: target_train_late_share
+    baseline: last_four_weeks
+    primary_metric: mae
+    higher_is_better: false
+    runner: regression
+    fit: {target: target_train_late_share, key_cols: [state_name, local_date], id_features: [state_name], baseline: {kind: column, column: late_share_mean_28d_lag2, name: last_four_weeks}, models: [ridge, gbt_lightgbm], fold_mode: rolling, date_col: local_date, gap_days: 2, drop: [home_units_added_lag28, home_units_added_lag35, home_units_added_lag364, home_units_added_mean_28d_lag28, day_ahead_power_price_eur_per_mwh, national_consumption_mwh_lag2, national_power_price_eur_per_mwh_lag2, national_consumption_mwh_lag7, national_power_price_eur_per_mwh_lag7, same_day_mean_air_temperature_degc, same_day_min_air_temperature_degc, same_day_max_air_temperature_degc, same_day_precipitation_mm, same_day_max_wind_gust_m_per_s, same_day_national_sunshine_duration_minutes]}
+    eval: {kind: tabular, blocks: month_local, time_col: local_date, segments: [state_name]}
+
+  germany_state_day.home_units:
+    dataset_id: germany_state_day
+    ecosystem: logistics
+    task_type: regression_count
+    target: target_home_units_added
+    baseline: four_weeks_before
+    primary_metric: mae
+    higher_is_better: false
+    runner: regression
+    fit: {target: target_home_units_added, key_cols: [state_name, local_date], id_features: [state_name], baseline: {kind: column, column: home_units_added_lag28, name: four_weeks_before}, models: [ridge, poisson_gbt_lightgbm], fold_mode: rolling, date_col: local_date, gap_days: 2}
+    eval: {kind: tabular, blocks: {by: group, col: local_date}, time_col: local_date, segments: [state_name]}
+
+  germany_state_day.home_units_own_data:
+    dataset_id: germany_state_day
+    ecosystem: logistics
+    task_type: regression_count
+    target: target_home_units_added
+    baseline: four_weeks_before
+    primary_metric: mae
+    higher_is_better: false
+    runner: regression
+    fit: {target: target_home_units_added, key_cols: [state_name, local_date], id_features: [state_name], baseline: {kind: column, column: home_units_added_lag28, name: four_weeks_before}, models: [ridge, poisson_gbt_lightgbm], fold_mode: rolling, date_col: local_date, gap_days: 2, drop: [late_share_lag2, canceled_share_lag2, train_stop_count_lag2, late_share_lag7, canceled_share_lag7, train_stop_count_lag7, late_share_mean_7d_lag2, late_share_mean_28d_lag2, day_ahead_power_price_eur_per_mwh, national_consumption_mwh_lag2, national_power_price_eur_per_mwh_lag2, national_consumption_mwh_lag7, national_power_price_eur_per_mwh_lag7, same_day_mean_air_temperature_degc, same_day_min_air_temperature_degc, same_day_max_air_temperature_degc, same_day_precipitation_mm, same_day_max_wind_gust_m_per_s, same_day_national_sunshine_duration_minutes]}
+    eval: {kind: tabular, blocks: {by: group, col: local_date}, time_col: local_date, segments: [state_name]}
+
+  germany_state_day.stress_day:
+    dataset_id: germany_state_day
+    ecosystem: logistics
+    target: target_is_stress_day
+    runner: classification
+    fit: {target: target_is_stress_day, key_cols: [state_name, local_date], id_features: [state_name], models: [logistic, gbt_lightgbm], fold_mode: rolling, date_col: local_date, gap_days: 2}
+    eval: {kind: tabular, blocks: {by: group, col: local_date}, time_col: local_date, segments: [state_name]}
+
+  germany_state_day.stress_day_own_data:
+    dataset_id: germany_state_day
+    ecosystem: logistics
+    target: target_is_stress_day
+    runner: classification
+    fit: {target: target_is_stress_day, key_cols: [state_name, local_date], id_features: [state_name], models: [logistic, gbt_lightgbm], fold_mode: rolling, date_col: local_date, gap_days: 2, drop: [home_units_added_lag28, home_units_added_lag35, home_units_added_lag364, home_units_added_mean_28d_lag28, day_ahead_power_price_eur_per_mwh, national_consumption_mwh_lag2, national_power_price_eur_per_mwh_lag2, national_consumption_mwh_lag7, national_power_price_eur_per_mwh_lag7, same_day_mean_air_temperature_degc, same_day_min_air_temperature_degc, same_day_max_air_temperature_degc, same_day_precipitation_mm, same_day_max_wind_gust_m_per_s, same_day_national_sunshine_duration_minutes]}
+    eval: {kind: tabular, blocks: {by: group, col: local_date}, time_col: local_date, segments: [state_name]}
+
+  us_goods_flow_weekly.change:
+    dataset_id: us_goods_flow_weekly
+    ecosystem: logistics
+    task_type: regression
+    target: target_flow_log_change
+    baseline: no_change
+    primary_metric: mae
+    higher_is_better: false
+    runner: regression
+    fit: {target: target_flow_log_change, key_cols: [flow_type, flow_name, week_start], id_features: [flow_type, flow_name], baseline: {kind: zero, name: no_change}, models: [ridge, gbt_lightgbm], fold_mode: rolling, date_col: week_start, gap_days: 7}
+    eval: {kind: tabular, blocks: {by: month, col: week_start}, time_col: week_start, segments: [flow_type]}
+
+  us_goods_flow_weekly.change_own_data:
+    dataset_id: us_goods_flow_weekly
+    ecosystem: logistics
+    task_type: regression
+    target: target_flow_log_change
+    baseline: no_change
+    primary_metric: mae
+    higher_is_better: false
+    runner: regression
+    fit: {target: target_flow_log_change, key_cols: [flow_type, flow_name, week_start], id_features: [flow_type, flow_name], baseline: {kind: zero, name: no_change}, models: [ridge, gbt_lightgbm], fold_mode: rolling, date_col: week_start, gap_days: 7, drop: [diesel_price_usd_per_gallon_lag7, diesel_price_usd_per_gallon_lag14, accident_air_temperature_fahrenheit_lag7, accident_air_temperature_fahrenheit_lag14, diesel_log_change_4w_lag7, container_imports_teu_lag90d, goods_imports_million_usd_lag90d, durable_goods_spending_billion_usd_lag90d, truck_rate_dry_van_usd_per_mile_lag90d, truck_rate_refrigerated_usd_per_mile_lag90d, truck_rate_flatbed_usd_per_mile_lag90d, container_imports_teu_log_change_3m_lag90d, goods_imports_million_usd_log_change_3m_lag90d, durable_goods_spending_billion_usd_log_change_3m_lag90d, truck_rate_dry_van_usd_per_mile_log_change_3m_lag90d, truck_rate_refrigerated_usd_per_mile_log_change_3m_lag90d, truck_rate_flatbed_usd_per_mile_log_change_3m_lag90d]}
+    eval: {kind: tabular, blocks: {by: month, col: week_start}, time_col: week_start, segments: [flow_type]}
+
+  border_trade_monthly.change:
+    dataset_id: border_trade_monthly
+    ecosystem: logistics
+    task_type: regression
+    target: target_trade_log_change
+    baseline: no_change
+    primary_metric: mae
+    higher_is_better: false
+    runner: regression
+    fit: {target: target_trade_log_change, key_cols: [commodity_code, country_code, trade_direction, month_start], id_features: [commodity_code, country_code, trade_direction], baseline: {kind: zero, name: no_change}, models: [ridge, gbt_lightgbm], fold_mode: rolling, date_col: month_start, gap_days: 31}
+    eval: {kind: tabular, blocks: {by: month, col: month_start}, time_col: month_start, segments: [country_code, trade_direction]}
+
+  border_trade_monthly.change_own_data:
+    dataset_id: border_trade_monthly
+    ecosystem: logistics
+    task_type: regression
+    target: target_trade_log_change
+    baseline: no_change
+    primary_metric: mae
+    higher_is_better: false
+    runner: regression
+    fit: {target: target_trade_log_change, key_cols: [commodity_code, country_code, trade_direction, month_start], id_features: [commodity_code, country_code, trade_direction], baseline: {kind: zero, name: no_change}, models: [ridge, gbt_lightgbm], fold_mode: rolling, date_col: month_start, gap_days: 31, drop: [diesel_price_usd_per_gallon_lag60d, accident_air_temperature_fahrenheit_lag60d, container_imports_teu_lag90d, goods_imports_million_usd_lag90d, durable_goods_spending_billion_usd_lag90d, truck_rate_dry_van_usd_per_mile_lag90d, truck_rate_refrigerated_usd_per_mile_lag90d, truck_rate_flatbed_usd_per_mile_lag90d, container_imports_teu_log_change_3m_lag90d, goods_imports_million_usd_log_change_3m_lag90d, durable_goods_spending_billion_usd_log_change_3m_lag90d, truck_rate_dry_van_usd_per_mile_log_change_3m_lag90d, truck_rate_refrigerated_usd_per_mile_log_change_3m_lag90d, truck_rate_flatbed_usd_per_mile_log_change_3m_lag90d]}
+    eval: {kind: tabular, blocks: {by: month, col: month_start}, time_col: month_start, segments: [country_code, trade_direction]}
+
+  brazil_state_day.orders:
+    dataset_id: brazil_state_day
+    ecosystem: logistics
+    task_type: regression_count
+    target: target_orders
+    baseline: week_before
+    primary_metric: mae
+    higher_is_better: false
+    runner: regression
+    fit: {target: target_orders, key_cols: [customer_state_code, purchase_date], id_features: [customer_state_code], baseline: {kind: column, column: orders_lag7, name: week_before}, models: [ridge, poisson_gbt_lightgbm], fold_mode: rolling, date_col: purchase_date, gap_days: 47}
+    eval: {kind: tabular, blocks: {by: group, col: purchase_date}, time_col: purchase_date}
+
+  brazil_state_day.orders_own_data:
+    dataset_id: brazil_state_day
+    ecosystem: logistics
+    task_type: regression_count
+    target: target_orders
+    baseline: week_before
+    primary_metric: mae
+    higher_is_better: false
+    runner: regression
+    fit: {target: target_orders, key_cols: [customer_state_code, purchase_date], id_features: [customer_state_code], baseline: {kind: column, column: orders_lag7, name: week_before}, models: [ridge, poisson_gbt_lightgbm], fold_mode: rolling, date_col: purchase_date, gap_days: 47, drop: [late_delivery_share_28d_lag2, mean_order_freight_28d_lag2, same_day_air_temperature_mean, same_day_air_temperature_max, same_day_precipitation_sum, same_day_wind_gust_10m_max]}
+    eval: {kind: tabular, blocks: {by: group, col: purchase_date}, time_col: purchase_date}
+
+  brazil_state_day.late_share:
+    dataset_id: brazil_state_day
+    ecosystem: logistics
+    task_type: regression
+    target: target_order_late_share
+    baseline: last_four_weeks
+    primary_metric: mae
+    higher_is_better: false
+    runner: regression
+    fit: {target: target_order_late_share, key_cols: [customer_state_code, purchase_date], id_features: [customer_state_code], baseline: {kind: column, column: late_delivery_share_28d_lag2, name: last_four_weeks}, models: [ridge, gbt_lightgbm], fold_mode: rolling, date_col: purchase_date, gap_days: 47}
+    eval: {kind: tabular, blocks: {by: group, col: purchase_date}, time_col: purchase_date}
+
+  brazil_state_day.late_share_own_data:
+    dataset_id: brazil_state_day
+    ecosystem: logistics
+    task_type: regression
+    target: target_order_late_share
+    baseline: last_four_weeks
+    primary_metric: mae
+    higher_is_better: false
+    runner: regression
+    fit: {target: target_order_late_share, key_cols: [customer_state_code, purchase_date], id_features: [customer_state_code], baseline: {kind: column, column: late_delivery_share_28d_lag2, name: last_four_weeks}, models: [ridge, gbt_lightgbm], fold_mode: rolling, date_col: purchase_date, gap_days: 47, drop: [orders_lag2, orders_lag7, national_orders_lag2, national_orders_lag7, orders_mean_7d_lag2, orders_mean_28d_lag2, same_day_air_temperature_mean, same_day_air_temperature_max, same_day_precipitation_sum, same_day_wind_gust_10m_max]}
+    eval: {kind: tabular, blocks: {by: group, col: purchase_date}, time_col: purchase_date}
+
+  home_energy_purchase_monthly.units_added:
+    dataset_id: home_energy_purchase_monthly
+    ecosystem: logistics
+    task_type: regression_count
+    target: target_units_added
+    baseline: last_three_months
+    primary_metric: mae
+    higher_is_better: false
+    runner: regression
+    fit: {target: target_units_added, key_cols: [nuts_region_code, home_energy_product, month_start], id_features: [home_energy_product], baseline: {kind: column, column: units_added_mean_3m_lag60d, name: last_three_months}, models: [ridge, poisson_gbt_lightgbm], fold_mode: rolling, date_col: month_start, gap_days: 31}
+    eval: {kind: tabular, blocks: {by: month, col: month_start}, time_col: month_start, segments: [home_energy_product]}
+
+  home_energy_purchase_monthly.units_added_own_data:
+    dataset_id: home_energy_purchase_monthly
+    ecosystem: logistics
+    task_type: regression_count
+    target: target_units_added
+    baseline: last_three_months
+    primary_metric: mae
+    higher_is_better: false
+    runner: regression
+    fit: {target: target_units_added, key_cols: [nuts_region_code, home_energy_product, month_start], id_features: [home_energy_product], baseline: {kind: column, column: units_added_mean_3m_lag60d, name: last_three_months}, models: [ridge, poisson_gbt_lightgbm], fold_mode: rolling, date_col: month_start, gap_days: 31, drop: [sunshine_minutes_per_day_lag60d, sunshine_minutes_per_day_lag365d, power_price_mean_7m_lag365d, population, gross_domestic_product_per_person_eur]}
+    eval: {kind: tabular, blocks: {by: month, col: month_start}, time_col: month_start, segments: [home_energy_product]}
 
   # ---- literature ----
   citation_class.top_quarter:
