@@ -2509,13 +2509,25 @@ def fit_transform(
     the null classes are written once, here, with the decisions of the fit."""
     df = load_partitioned(assembled)
     if not impute:
+        # no imputation, but a feature with no value in any row is dropped like in
+        # the fitted path; a column with some values stays as the source has it
+        feats = [c for c in features if c in df.columns]
+        classed = {c for c, k, _m, _p in classes if k in ("D", "F")}
+        rates = null_rates(df, feats) if feats else {}
+        empty = columns_to_drop(rates, threshold=1.0, exempt=classed | set(exempt))
         merge_null_classes(
             dataset_id,
             ecosystem,
             classes,
-            [(c, "A", "no_imputation", None) for c in features],
+            [
+                (c, "A", "dropped_at_null_threshold", {"threshold": 1.0})
+                if c in empty
+                else (c, "A", "no_imputation", None)
+                for c in features
+            ],
         )
-        return df
+        print(f"{dataset_id}: dropped {len(empty)} empty column(s) {empty[:10]}")
+        return df.drop(*empty)
     feats = [c for c in features if c in df.columns]
     train = df.filter(F.col("partition") == "train")
     rates = null_rates(train, feats)

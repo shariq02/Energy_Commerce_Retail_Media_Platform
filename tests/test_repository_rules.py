@@ -716,6 +716,15 @@ def test_the_gate_reports_an_empty_column_of_the_contract():
     assert 'methods.get(c) != "dropped_at_null_threshold"' in cell
 
 
+def test_a_dataset_without_imputation_still_drops_its_empty_columns():
+    """The benchmark sets use `impute: false`; the gate fails a feature with no value."""
+    text = (_ML / "_ml_lib.py").read_text(encoding="utf-8")
+    branch = text.split("    if not impute:")[1].split("    train = df.filter")[0]
+    assert "columns_to_drop(rates, threshold=1.0" in branch
+    assert '"dropped_at_null_threshold", {"threshold": 1.0}' in branch
+    assert "return df.drop(*empty)" in branch
+
+
 def test_the_register_dates_are_read_as_local_days():
     """A register date is local midnight in UTC: `to_date` alone gives the day before."""
     paths = [
