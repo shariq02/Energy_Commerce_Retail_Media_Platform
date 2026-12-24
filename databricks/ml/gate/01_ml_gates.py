@@ -13,8 +13,9 @@
 # MAGIC **Date:** November 2026
 # MAGIC
 # MAGIC **Purpose:** audit every fitted dataset of every ecosystem (the list comes from
-# MAGIC the dataset manifest): the leakage checks, the null-handling checks and, when a
-# MAGIC whole family passes both, the freeze of its family table at one Delta version.
+# MAGIC the dataset manifest): the build currency (the stored build fingerprint is the
+# MAGIC current one), the leakage checks, the null-handling checks and, when a whole
+# MAGIC family passes all three, the freeze of its family table at one Delta version.
 # MAGIC Run after the build notebooks. ONLY names the datasets to audit again; the stored
 # MAGIC results of the others stay, and the freeze still covers every family.
 
@@ -41,6 +42,7 @@ PASSTHROUGH = {
     "group_key",
 }
 MIN_LABELLED_ROWS = 30
+CURRENCY = "00_build_currency_audit"
 LEAKAGE = "01_leakage_audit"
 NULLS = "02_null_handling_audit"
 TWO_SIDED_ALLOWED = {"weather_imputation", "honda_anomaly"}
@@ -56,6 +58,8 @@ rid = ml_run_id()
 # the audit rows are appended in batches of this size and once more at the end
 AUDIT_BATCH_ROWS = 200
 start_log_batch()
+# the manifest of an earlier run lacks the build fingerprint column until this call
+ensure_registry_columns()
 
 # COMMAND ----------
 
@@ -174,6 +178,24 @@ def null_share(ds, partition, column):
     part = dataset_profile(ds)["partitions"][partition]
     return (part["rows"] - part["filled"][column]) / part["rows"]
 
+
+# COMMAND ----------
+
+# DBTITLE 1,Build currency -- each dataset was built by the current spec and build code
+for eco in ECOSYSTEMS:
+    for d in audited(eco):
+        ds = d["dataset_id"]
+        # the build stores `<specification>.<frame columns>`; the gate holds no frame
+        stored = (d["build_fingerprint"] or "").split(".")[0]
+        current = build_fingerprint(ds)
+        audit(
+            CURRENCY,
+            eco,
+            ds,
+            "build_is_current",
+            stored == current,
+            f"stored={stored or 'none'} current={current}",
+        )
 
 # COMMAND ----------
 
@@ -736,7 +758,7 @@ print(
 # DBTITLE 1,Write the gate results and fail on any FAIL
 stop_log_batch()  # the held audit rows are stored before any failure is raised
 for eco in ECOSYSTEMS:
-    for gate in (LEAKAGE, NULLS):
+    for gate in (CURRENCY, LEAKAGE, NULLS):
         mine = [
             (ds, g, c, s, det, rid, now_utc())
             for (e, ds, g, c, s, det) in results
@@ -822,7 +844,7 @@ for eco in ECOSYSTEMS:
         failed = []
         for ds in built:
             mine = gates.filter(F.col("dataset_id") == ds)
-            for gate in (LEAKAGE, NULLS):
+            for gate in (CURRENCY, LEAKAGE, NULLS):
                 run = mine.filter(F.col("gate") == gate).agg(F.max("run_at")).first()[0]
                 if run is None:
                     failed.append(f"{ds}:{gate} not run")

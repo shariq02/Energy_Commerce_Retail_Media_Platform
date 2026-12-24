@@ -36,6 +36,10 @@ GA4_CUTOFFS = [GA4_LAPSE_TRAIN_CUTOFF, GA4_LAPSE_EVALUATION_CUTOFF]
 # GA4 events next to a purchase leave the prefix features
 ADJACENT = ("begin_checkout", "add_shipping_info", "add_payment_info", "purchase")
 FRAMES, BLOCKS = {}, {}
+# Empty: build the datasets that are out of date (their stored build fingerprint is not
+# the current one). Dataset ids: build only these. ("all",): build every dataset, as
+# after a change of the Gold data.
+REBUILD = ()
 
 
 def rees46_prefix_aggregates():
@@ -627,7 +631,7 @@ BLOCKS["session_purchase_ga4"] = [_exclusion_ga4, _prefix_ga4_block]
 # COMMAND ----------
 
 # DBTITLE 1,Build the datasets -- contract, split, fit and the family rows
-build_datasets(FRAMES, rid=rid, source=SOURCE, blocks=BLOCKS)
+build_datasets(FRAMES, rid=rid, source=SOURCE, blocks=BLOCKS, rebuild=REBUILD)
 
 # COMMAND ----------
 

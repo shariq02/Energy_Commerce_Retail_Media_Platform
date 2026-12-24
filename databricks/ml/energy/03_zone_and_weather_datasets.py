@@ -53,6 +53,10 @@ ACCEPT = {
 MASK_SEED, HELD_OUT_STATION_PERCENT = 42, 15
 LENGTH_BUCKETS_HOURS = [1, 2, 3, 6, 12, 24, 48, 96]
 FRAMES, BLOCKS = {}, {}
+# Empty: build the datasets that are out of date (their stored build fingerprint is not
+# the current one). Dataset ids: build only these. ("all",): build every dataset, as
+# after a change of the Gold data.
+REBUILD = ()
 
 # COMMAND ----------
 
@@ -649,7 +653,7 @@ FRAMES["self_supervised_other"] = _load.select(
 # COMMAND ----------
 
 # DBTITLE 1,Build the datasets -- contract, split, fit and the family rows
-build_datasets(FRAMES, rid=rid, source=SOURCE, blocks=BLOCKS)
+build_datasets(FRAMES, rid=rid, source=SOURCE, blocks=BLOCKS, rebuild=REBUILD)
 
 # COMMAND ----------
 

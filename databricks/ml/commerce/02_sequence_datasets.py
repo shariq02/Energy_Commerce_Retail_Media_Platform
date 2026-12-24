@@ -33,6 +33,10 @@ REES46, GA4 = "rees46_events", "ga4_events"
 # reward weight of each event type times the item price
 EVENT_REWARD_WEIGHT = {"view": 0.0, "cart": 0.1, "purchase": 1.0}
 FRAMES, BLOCKS = {}, {}
+# Empty: build the datasets that are out of date (their stored build fingerprint is not
+# the current one). Dataset ids: build only these. ("all",): build every dataset, as
+# after a change of the Gold data.
+REBUILD = ()
 
 # COMMAND ----------
 
@@ -251,7 +255,7 @@ FRAMES["rl_session_sequences"] = assembled_frame(
 # COMMAND ----------
 
 # DBTITLE 1,Build the datasets -- contract, split, fit and the family rows
-build_datasets(FRAMES, rid=rid, source=SOURCE, blocks=BLOCKS)
+build_datasets(FRAMES, rid=rid, source=SOURCE, blocks=BLOCKS, rebuild=REBUILD)
 
 # COMMAND ----------
 

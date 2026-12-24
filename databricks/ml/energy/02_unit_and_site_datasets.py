@@ -66,6 +66,10 @@ QUARTER_HOUR = {"step": 900, "block": 16, "period": 48, "candidates": [1, 2, 4, 
 METHODS = ("locf", "locf_diurnal", "linear_extrapolation")
 MASK_SHARE = 10  # one block in ten is masked
 FRAMES, BLOCKS = {}, {}
+# Empty: build the datasets that are out of date (their stored build fingerprint is not
+# the current one). Dataset ids: build only these. ("all",): build every dataset, as
+# after a change of the Gold data.
+REBUILD = ()
 
 # COMMAND ----------
 
@@ -694,7 +698,7 @@ FRAMES["unit_decommissioning"] = unit_years
 # COMMAND ----------
 
 # DBTITLE 1,Build the datasets -- contract, split, fit and the family rows
-build_datasets(FRAMES, rid=rid, source=SOURCE, blocks=BLOCKS)
+build_datasets(FRAMES, rid=rid, source=SOURCE, blocks=BLOCKS, rebuild=REBUILD)
 
 # COMMAND ----------
 

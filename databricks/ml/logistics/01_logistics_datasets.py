@@ -46,6 +46,10 @@ RULES = load_yaml("src/schemas/mappings/analytics_rules.yml")
 # positions; the target is the last later one, five minutes after the last known one
 TRACK_POSITIONS = 10
 FRAMES, BLOCKS = {}, {}
+# Empty: build the datasets that are out of date (their stored build fingerprint is not
+# the current one). Dataset ids: build only these. ("all",): build every dataset, as
+# after a change of the Gold data.
+REBUILD = ()
 
 # COMMAND ----------
 
@@ -627,7 +631,7 @@ FRAMES["vessel_next_position"] = vessel_tracks.select(
 
 # DBTITLE 1,Build the datasets -- contract, split, fit and the family rows
 require_dropped_features(FRAMES)
-build_datasets(FRAMES, rid=rid, source=SOURCE, blocks=BLOCKS)
+build_datasets(FRAMES, rid=rid, source=SOURCE, blocks=BLOCKS, rebuild=REBUILD)
 
 # COMMAND ----------
 

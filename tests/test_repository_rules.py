@@ -27,11 +27,13 @@ validates rows. All tests write only to a temporary folder.
 from __future__ import annotations
 
 import ast
+import contextlib
 import copy
 import datetime as dt
 import json
 import math
 import re
+import subprocess
 import unicodedata
 from pathlib import Path
 from types import SimpleNamespace
@@ -681,7 +683,9 @@ def test_a_build_writes_each_registry_table_once_and_updates_the_status_once():
     runs = text[
         text.index("def build_datasets(") : text.index("def print_dataset_status(")
     ]
-    assert "finally:\n        set_dataset_statuses(fitted)" in runs
+    assert (
+        "finally:\n        set_dataset_statuses(fitted, fingerprints=current)" in runs
+    )
     assert (
         'read_ml("null_class_registry"' not in text[text.index("def fit_transform(") :]
     )
@@ -3073,6 +3077,265 @@ def test_registry_tables_are_defined_and_used():
     }
     assert registry == ddl
     assert used & registry
+
+
+class _Columns:
+    """A frame that holds only the column names and types the fingerprint reads."""
+
+    def __init__(self, dtypes=()):
+        self.dtypes = list(dtypes)
+        self.columns = [name for name, _ in self.dtypes]
+
+
+def test_the_build_fingerprint_follows_the_spec_the_constants_and_the_frame(
+    ml, monkeypatch
+):
+    fingerprint = ml["build_fingerprint"]
+    base = fingerprint("benchmark_maps")
+    assert base == fingerprint("benchmark_maps") and len(base) == 16
+    assert base != fingerprint("benchmark_spectralbio")
+    spec = ml["ML_SPEC"]["datasets"]["benchmark_maps"]
+    monkeypatch.setitem(spec, "notes", "another text")
+    assert fingerprint("benchmark_maps") == base  # the notes are text only
+    monkeypatch.setitem(spec, "capability", "another capability")
+    assert fingerprint("benchmark_maps") != base
+    monkeypatch.undo()
+    monkeypatch.setitem(ml, "BUILD_LOGIC_VERSION", ml["BUILD_LOGIC_VERSION"] + 1)
+    assert fingerprint("benchmark_maps") != base
+    monkeypatch.undo()
+    two = _Columns([("a", "string"), ("b", "int")])
+    swapped = _Columns([("b", "int"), ("a", "string")])
+    framed = fingerprint("benchmark_maps", two)
+    assert framed.split(".")[0] == base  # the gate compares this part
+    assert framed == fingerprint("benchmark_maps", swapped)
+    fewer = _Columns([("a", "string")])
+    retyped = _Columns([("a", "string"), ("b", "double")])
+    assert framed != fingerprint("benchmark_maps", fewer)
+    assert framed != fingerprint("benchmark_maps", retyped)
+
+
+def test_a_dataset_is_stale_with_another_or_no_stored_fingerprint(ml, monkeypatch):
+    class _Rows:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def select(self, *columns):
+            return self
+
+        def collect(self):
+            return self.rows
+
+    stored = {
+        "genomics": [
+            {"dataset_id": "benchmark_maps", "build_fingerprint": "aa"},
+            {"dataset_id": "gene_pharmacogene", "build_fingerprint": None},
+        ],
+        "energy": [{"dataset_id": "price_daily", "build_fingerprint": "cc"}],
+    }
+    monkeypatch.setitem(
+        ml, "read_ml", lambda table, *, ecosystem: _Rows(stored[ecosystem])
+    )
+    current = {
+        "benchmark_maps": "aa",
+        "gene_pharmacogene": "bb",
+        "price_daily": "dd",
+        "gene_cancer_role": "ee",
+    }
+    assert ml["stale_datasets"](current) == [
+        "gene_pharmacogene",
+        "price_daily",
+        "gene_cancer_role",
+    ]
+
+
+def test_the_rebuild_tuple_selects_by_name_or_all_or_leaves_it_to_the_build(ml):
+    select = ml["selected_by_rebuild"]
+    assert select("a", ()) and select("a", (ml["REBUILD_ALL"],))
+    assert select("a", ("a", "b")) and not select("a", ("b",))
+
+
+def _run_build_datasets(ml, monkeypatch, *, stale, rebuild):
+    """`build_datasets` over three datasets with the Spark steps replaced; returns the
+    datasets built, the families reopened and the status updates."""
+    built, reopened, updates = [], [], []
+
+    def build_one(dataset_id, frame, *, rid, source, fitted, blocks):
+        built.append(dataset_id)
+        fitted.append((dataset_id, "genomics", "fitted"))
+
+    steps = {
+        "ensure_registry_columns": lambda: None,
+        "stale_datasets": lambda current: [d for d in current if d in stale],
+        "spec_problems": lambda name, columns: [],
+        "reopen_family": reopened.append,
+        "batched_logs": contextlib.nullcontext,
+        "build_dataset": build_one,
+        "set_dataset_statuses": lambda changes, fingerprints=None: updates.append(
+            (changes, fingerprints)
+        ),
+    }
+    for name, step in steps.items():
+        monkeypatch.setitem(ml, name, step)
+    ids = ("benchmark_maps", "benchmark_spectralbio", "gene_pharmacogene")
+    frames = {d: _Columns([("a", "string")]) for d in ids}
+    ml["build_datasets"](frames, rid="r", source="s", rebuild=rebuild)
+    return built, reopened, updates
+
+
+def test_a_run_builds_only_the_stale_datasets_and_stores_the_fingerprints(
+    ml, monkeypatch
+):
+    built, reopened, updates = _run_build_datasets(
+        ml, monkeypatch, stale={"benchmark_spectralbio"}, rebuild=()
+    )
+    assert built == ["benchmark_spectralbio"]
+    assert reopened == ["benchmark_spectralbio"]
+    ((changes, fingerprints),) = updates
+    assert changes == [("benchmark_spectralbio", "genomics", "fitted")]
+    frame = _Columns([("a", "string")])
+    expected = ml["build_fingerprint"]("benchmark_spectralbio", frame)
+    assert fingerprints["benchmark_spectralbio"] == expected
+
+
+def test_a_run_with_nothing_stale_writes_and_reopens_nothing(ml, monkeypatch):
+    assert _run_build_datasets(ml, monkeypatch, stale=set(), rebuild=()) == ([], [], [])
+
+
+def test_the_rebuild_override_builds_the_named_datasets_or_all(ml, monkeypatch):
+    named, *_ = _run_build_datasets(
+        ml, monkeypatch, stale=set(), rebuild=("gene_pharmacogene",)
+    )
+    assert named == ["gene_pharmacogene"]
+    monkeypatch.undo()
+    everything, *_ = _run_build_datasets(
+        ml, monkeypatch, stale=set(), rebuild=(ml["REBUILD_ALL"],)
+    )
+    assert everything == [
+        "benchmark_maps",
+        "benchmark_spectralbio",
+        "gene_pharmacogene",
+    ]
+    monkeypatch.undo()
+    with pytest.raises(RuntimeError, match="does not build"):
+        _run_build_datasets(ml, monkeypatch, stale=set(), rebuild=("no_such_dataset",))
+
+
+def test_the_manifest_row_has_one_value_for_each_ddl_column(ml):
+    ddl = ml["REGISTRY_DDL"]["dataset_manifest"]
+    names = [part.split(" ", 1)[0] for part in ddl.split(", ")]
+    assert names[-1] == "build_fingerprint"
+    # register_dataset: 14 values of identity, the split values, then the fingerprint
+    assert len(names) == 14 + len(ml["split_columns"]("benchmark_maps")) + 1
+
+
+def test_a_registry_table_without_the_fingerprint_column_gets_it(ml, monkeypatch):
+    ddl = ml["REGISTRY_DDL"]["dataset_manifest"]
+    everything = [part.split(" ", 1)[0] for part in ddl.split(", ")]
+
+    def run(columns):
+        statements = []
+
+        class _Table:
+            pass
+
+        _Table.columns = columns
+
+        class _Spark:
+            def sql(self, text):
+                statements.append(text)
+
+            def table(self, name):
+                return _Table
+
+        monkeypatch.setitem(ml, "spark", _Spark())
+        monkeypatch.setitem(ml, "_REGISTRY_COLUMNS", {})
+        full = ml["create_ml_registry_table"]("dataset_manifest", ddl, "energy")
+        return full, [s for s in statements if s.startswith("ALTER TABLE")]
+
+    old = [c for c in everything if c != "build_fingerprint"]
+    full, alters = run(old)
+    assert alters == [f"ALTER TABLE {full} ADD COLUMNS (build_fingerprint string)"]
+    assert run(everything)[1] == []
+
+
+_BUILD_LOGIC_FUNCTIONS = (
+    "add_ml_provenance",
+    "apply_category_levels",
+    "apply_group_medians",
+    "build_dataset",
+    "columns_to_drop",
+    "declare_dataset",
+    "derive_contract",
+    "fit_levels",
+    "fit_medians",
+    "fit_memberships",
+    "fit_transform",
+    "load_partitioned",
+    "merge_null_classes",
+    "null_rates",
+    "partition_frame",
+    "write_dataset_partitions",
+    "_fitted_null_classes",
+    "_null_rate_decisions",
+)
+
+
+def _build_logic_dumps(text):
+    """The tree of each function that decides what a build writes, without its
+    docstring, so a comment, a docstring or a line break changes nothing."""
+    dumps = {}
+    functions = [n for n in ast.parse(text).body if isinstance(n, ast.FunctionDef)]
+    for node in functions:
+        if node.name in _BUILD_LOGIC_FUNCTIONS or node.name.startswith("_partition_"):
+            first = node.body[0]
+            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant):
+                node.body = node.body[1:] or [ast.Pass()]
+            dumps[node.name] = ast.dump(node)
+    return dumps
+
+
+def test_a_change_of_the_build_code_raises_the_build_logic_version():
+    """The stored fingerprints hold `BUILD_LOGIC_VERSION`; a function that decides what
+    a build writes cannot change against the last commit without a higher number."""
+    path = "databricks/ml/_ml_lib.py"
+    try:
+        shown = subprocess.run(
+            ["git", "show", f"HEAD:{path}"],
+            capture_output=True,
+            check=True,
+            cwd=REPO_ROOT,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        pytest.skip("no committed copy of the library to compare with")
+    committed_text = shown.stdout.decode("utf-8")
+    now_text = _read(_ML / "_ml_lib.py")
+    before, after = _build_logic_dumps(committed_text), _build_logic_dumps(now_text)
+    changed = sorted(n for n in {*before, *after} if before.get(n) != after.get(n))
+
+    def version(text):
+        found = re.search(r"^BUILD_LOGIC_VERSION = (\d+)", text, re.MULTILINE)
+        return int(found.group(1)) if found else 0
+
+    raised = version(now_text) > version(committed_text)
+    assert not changed or raised, f"raise BUILD_LOGIC_VERSION; changed: {changed}"
+
+
+def test_the_gate_audits_the_build_currency_and_the_freeze_requires_it():
+    text = _read(_ML / "gate" / "01_ml_gates.py")
+    assert '"build_is_current"' in text
+    assert text.count("(CURRENCY, LEAKAGE, NULLS)") == 2  # the write and the freeze
+    assert "ensure_registry_columns()" in text
+
+
+@pytest.mark.parametrize(
+    "path",
+    [p for p in _notebooks(_ML) if "build_datasets(" in _read(p)],
+    ids=lambda p: _name(p),
+)
+def test_a_build_notebook_hands_its_rebuild_override_to_the_build(path):
+    text = _read(path)
+    assert re.search(r"^REBUILD = \(\)$", text, re.MULTILINE), _name(path)
+    assert "rebuild=REBUILD)" in text, _name(path)
 
 
 def test_the_ml_folder_stays_under_the_file_target():

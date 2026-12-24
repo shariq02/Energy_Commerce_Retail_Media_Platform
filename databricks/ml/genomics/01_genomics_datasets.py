@@ -20,8 +20,9 @@
 # MAGIC three Open Targets literature columns (Europe PMC, score year 2021) and 16
 # MAGIC numeric columns of the Wikipedia lead of the gene. The identifier and coordinate
 # MAGIC columns of a benchmark keep the role `key`. Class flags of Gold are true or null, so a target is the flag
-# MAGIC with null read as false on the rows where its rule was evaluated. REBUILD names
-# MAGIC the datasets to build again after a change; the build reopens frozen families.
+# MAGIC with null read as false on the rows where its rule was evaluated. The build
+# MAGIC makes the datasets that are out of date (spec, build code or frame columns changed);
+# MAGIC REBUILD overrides it; the build reopens frozen families.
 
 # COMMAND ----------
 
@@ -34,8 +35,10 @@
 ECO = "genomics"
 SOURCE = "genomics"
 COMPONENT = "ml/genomics"
-# Empty: build every genomics dataset. Dataset ids: build only these. The build
-# reopens a frozen family itself; the gate freezes it again.
+# Empty: build the datasets that are out of date (their stored build fingerprint is not
+# the current one). Dataset ids: build only these. ("all",): build every dataset, as
+# after a change of the Gold data. The build reopens a frozen family itself; the gate
+# freezes it again.
 REBUILD = ()
 # columns that carry provenance or identify a row, never a feature
 TECHNICAL = {
@@ -165,7 +168,7 @@ _target = F.coalesce(
 for _name, _spec in ML_SPEC["datasets"].items():
     if _spec["ecosystem"] != ECO or _spec.get("benchmark_set") is None:
         continue
-    if REBUILD and _name not in REBUILD:
+    if not selected_by_rebuild(_name, REBUILD):
         continue
     _rows = benchmarks.filter(F.col("benchmark_set") == _spec["benchmark_set"])
     _framed = _rows
@@ -724,17 +727,7 @@ FRAMES["faers_outcome"] = (
 # COMMAND ----------
 
 # DBTITLE 1,Build the datasets -- contract, split, fit and the family rows
-_unknown = [d for d in REBUILD if d not in FRAMES]
-if _unknown:
-    raise RuntimeError(
-        f"REBUILD names datasets this notebook does not build: {_unknown}"
-    )
-build_datasets(
-    {k: v for k, v in FRAMES.items() if not REBUILD or k in REBUILD},
-    rid=rid,
-    source=SOURCE,
-    blocks=BLOCKS,
-)
+build_datasets(FRAMES, rid=rid, source=SOURCE, blocks=BLOCKS, rebuild=REBUILD)
 
 # COMMAND ----------
 

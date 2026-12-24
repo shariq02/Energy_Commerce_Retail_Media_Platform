@@ -23,7 +23,9 @@
 # MAGIC partition columns once, declare the contract, store the partition manifest, drop
 # MAGIC columns by the null rule, fit the imputers of the final fit and of every fold on the
 # MAGIC training rows only, apply the final fit, record the fitted parameters and write the
-# MAGIC final rows. The inspection of a built table (`inspect_ml_table`,
+# MAGIC final rows. A run builds only the datasets that are out of date: the manifest holds
+# MAGIC the build fingerprint of each dataset (`build_fingerprint`, `stale_datasets`).
+# MAGIC The inspection of a built table (`inspect_ml_table`,
 # MAGIC `write_ml_findings`) with the label-proxy checks. The cell, unit-weight and zone-day
 # MAGIC computations of the zone weather (ERA5 wind cells and DWD radiation stations). Gold
 # MAGIC is read, never changed.
@@ -38,6 +40,7 @@
 # DBTITLE 1,Imports
 import copy as _copy
 import datetime as _dt
+import hashlib as _hashlib
 import json as _json
 import re as _re
 
@@ -105,6 +108,12 @@ SCHEMA_OBJECT_QUOTA = 100
 SCHEMA_OBJECT_WARN = 80
 SCHEMA_OBJECT_STOP = 95
 DATASET_VERSION = "v1"
+# Raise it in the change that alters what the build writes into a dataset (the fit,
+# the null rule, the split, the contract). Every build fingerprint holds it, so the
+# next run builds all datasets again; a test names the functions that decide it.
+BUILD_LOGIC_VERSION = 1
+# `REBUILD = (REBUILD_ALL,)` in a build notebook builds all of its datasets
+REBUILD_ALL = "all"
 SPLIT_VERSION = "s1"
 NULL_DROP_THRESHOLD = 0.95
 CATEGORY_MIN_COUNT = 20
@@ -247,11 +256,29 @@ def with_ecosystem(df: DataFrame, ecosystem: str) -> DataFrame:
 
 
 def create_ml_registry_table(name: str, ddl: str, ecosystem: str) -> str:
-    """Create a registry table if it is missing; returns its full name."""
+    """Create a registry table if it is missing and add the columns of its DDL that
+    the stored table lacks (a column added to `REGISTRY_DDL` reaches the tables of
+    earlier runs here); returns its full name."""
     full = ml_fqn(name, ecosystem)
     table_ddl = ddl_with_ecosystem(ddl) if name in ML_SHARED_TABLES else ddl
     spark.sql(f"CREATE TABLE IF NOT EXISTS {full} ({table_ddl}) USING delta")
+    have = set(registry_columns(full))
+    missing = [
+        part for part in table_ddl.split(", ") if part.split(" ", 1)[0] not in have
+    ]
+    if missing:
+        spark.sql(f"ALTER TABLE {full} ADD COLUMNS ({', '.join(missing)})")
+        _REGISTRY_COLUMNS.pop(full, None)
+        added = [part.split(" ", 1)[0] for part in missing]
+        print(f"OK  {full}: columns added {added}")
     return full
+
+
+def ensure_registry_columns() -> None:
+    """The registry tables exist with every column of `REGISTRY_DDL`; the build and the
+    gate call it first, so no run of the setup notebook is needed after a new column."""
+    for name, ddl in REGISTRY_DDL.items():
+        create_ml_registry_table(name, ddl, "energy")
 
 
 def ml_run_id() -> str:
@@ -263,7 +290,8 @@ def ml_run_id() -> str:
 # DBTITLE 1,Registry table definitions (created by 00_ml_setup)
 REGISTRY_DDL = {
     # one row per dataset: the identity, the family table, the freeze and the split
-    # specification (split_family, split_rule, the calendar and the fold scheme)
+    # specification (split_family, split_rule, the calendar and the fold scheme) and
+    # the fingerprint of the build that wrote its rows (empty until the build ends)
     "dataset_manifest": (
         "dataset_id string, dataset_version string, ecosystem string, "
         "family string, capability string, grain_key array<string>, "
@@ -273,7 +301,8 @@ REGISTRY_DDL = {
         "split_family string, split_rule string, train_start string, "
         "train_end string, validation_start string, validation_end string, "
         "test_start string, test_end string, embargo_days int, "
-        "hash_seed string, fold_scheme string, split_notes string"
+        "hash_seed string, fold_scheme string, split_notes string, "
+        "build_fingerprint string"
     ),
     "partition_manifest": (
         "dataset_id string, split_version string, grain_key string, "
@@ -657,8 +686,8 @@ _REGISTRY_COLUMNS = {}
 
 
 def registry_columns(full: str) -> list[str]:
-    """The columns of a registry table, read once for each table in a session: the
-    setup creates the tables and nothing changes their columns."""
+    """The columns of a registry table, read once for each table in a session: only
+    `create_ml_registry_table` changes them, and it clears the stored list."""
     if full not in _REGISTRY_COLUMNS:
         _REGISTRY_COLUMNS[full] = spark.table(full).columns
     return _REGISTRY_COLUMNS[full]
@@ -734,6 +763,7 @@ def register_dataset(dataset_id: str, status: str | None = None) -> None:
                 spec["notes"] or None,
                 now_utc(),
                 *split_columns(dataset_id),
+                None,  # the build fingerprint: the build writes it when it ends
             )
         ],
         REGISTRY_DDL["dataset_manifest"],
@@ -746,9 +776,12 @@ def register_dataset(dataset_id: str, status: str | None = None) -> None:
     )
 
 
-def set_dataset_statuses(changes: list[tuple[str, str, str]]) -> None:
+def set_dataset_statuses(
+    changes: list[tuple[str, str, str]], fingerprints: dict | None = None
+) -> None:
     """changes: (dataset_id, ecosystem, status). One UPDATE of the manifest for each
-    ecosystem and status."""
+    ecosystem and status; `fingerprints` (dataset id -> build fingerprint) go into the
+    same UPDATE."""
     by_target = {}
     for dataset_id, ecosystem, status in changes:
         by_target.setdefault((ecosystem, status), []).append(dataset_id)
@@ -756,10 +789,77 @@ def set_dataset_statuses(changes: list[tuple[str, str, str]]) -> None:
         full = ml_fqn("dataset_manifest", ecosystem)
         listed = ", ".join(f"'{i}'" for i in ids)
         where = ecosystem_predicate(ecosystem, f"dataset_id IN ({listed})")
-        spark.sql(
-            f"UPDATE {full} SET status = '{status}', "
-            f"updated_at = current_timestamp() WHERE {where}"
+        assignments = f"status = '{status}', updated_at = current_timestamp()"
+        if fingerprints:
+            cases = " ".join(f"WHEN '{i}' THEN '{fingerprints[i]}'" for i in ids)
+            assignments += f", build_fingerprint = CASE dataset_id {cases} END"
+        spark.sql(f"UPDATE {full} SET {assignments} WHERE {where}")
+
+
+def _canonical(value):
+    """The value with every dict sorted by the text of its keys (a key that the file
+    reader made a number or a flag does not stop the sort)."""
+    if isinstance(value, dict):
+        items = sorted(value.items(), key=lambda item: str(item[0]))
+        return {str(k): _canonical(v) for k, v in items}
+    if isinstance(value, (list, tuple)):
+        return [_canonical(v) for v in value]
+    return value
+
+
+def _short_hash(value) -> str:
+    """Sixteen hex characters of the SHA-256 of a value, as JSON."""
+    text = _json.dumps(_canonical(value), default=str)
+    return _hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def build_fingerprint(dataset_id: str, frame: DataFrame | None = None) -> str:
+    """What the stored build of a dataset depends on: its entry in the spec file (the
+    notes are text only), the calendars and cutoffs, the constants of the fit and
+    `BUILD_LOGIC_VERSION`. With the assembled frame, a hash of its column names and
+    types follows after a dot: a feature added in a notebook changes the fingerprint
+    although the spec file does not change."""
+    spec = {k: v for k, v in dataset_spec(dataset_id).items() if k != "notes"}
+    specification = _short_hash(
+        {
+            "spec": spec,
+            "calendars": ML_SPEC["calendars"],
+            "cutoffs": ML_SPEC["cutoffs"],
+            "constants": [
+                DATASET_VERSION,
+                SPLIT_VERSION,
+                NULL_DROP_THRESHOLD,
+                CATEGORY_MIN_COUNT,
+                CATEGORY_MAX_LEVELS,
+                MIN_REALISED_LAG_DAYS,
+                BUILD_LOGIC_VERSION,
+            ],
+        }
+    )
+    if frame is None:
+        return specification
+    return f"{specification}.{_short_hash(sorted(frame.dtypes))}"
+
+
+def stale_datasets(current: dict) -> list[str]:
+    """The datasets of `current` (dataset id -> build fingerprint) whose manifest row
+    holds another fingerprint or none, in the order of `current`."""
+    stored = {}
+    for ecosystem in sorted({dataset_spec(d)["ecosystem"] for d in current}):
+        rows = (
+            read_ml("dataset_manifest", ecosystem=ecosystem)
+            .select("dataset_id", "build_fingerprint")
+            .collect()
         )
+        stored.update({r["dataset_id"]: r["build_fingerprint"] for r in rows})
+    return [d for d, fingerprint in current.items() if stored.get(d) != fingerprint]
+
+
+def selected_by_rebuild(dataset_id: str, rebuild: tuple) -> bool:
+    """True when the REBUILD tuple of a notebook leaves the dataset to the build: the
+    tuple is empty (the build picks the datasets that are out of date), or it names
+    the dataset, or it holds `REBUILD_ALL`."""
+    return not rebuild or REBUILD_ALL in rebuild or dataset_id in rebuild
 
 
 def register_null_classes(
@@ -2720,13 +2820,36 @@ def build_datasets(
     rid: str,
     source: str,
     blocks: dict | None = None,
+    rebuild: tuple = (),
 ):
-    """Build every dataset of `frames` (dataset id -> assembled frame) in order;
+    """Build the datasets of `frames` (dataset id -> assembled frame) that are out of
+    date, in order: those whose stored build fingerprint differs from the current one
+    (see `build_fingerprint`), and those that were never built. `rebuild` overrides
+    it: dataset ids build exactly those, `(REBUILD_ALL,)` builds all of `frames`
+    (needed after a change of the Gold data, which the fingerprint does not see).
     `blocks` holds extra findings blocks per dataset (the dropped target rows). The
-    spec is checked against every frame first; one problem stops the run before any write.
-    The family of each dataset is reopened once, so a rerun after a freeze works; the
-    gate freezes the family again at its next Delta version. The manifest status of
-    the fitted datasets is updated once at the end, also after a failure."""
+    spec is checked against every chosen frame first; one problem stops the run before
+    any write. The family of each dataset is reopened once, so a rerun after a freeze
+    works; the gate freezes the family again at its next Delta version. The manifest
+    status and fingerprint of the fitted datasets are updated once at the end, also
+    after a failure."""
+    unknown = [d for d in rebuild if d != REBUILD_ALL and d not in frames]
+    if unknown:
+        raise RuntimeError(
+            f"REBUILD names datasets this notebook does not build: {unknown}"
+        )
+    ensure_registry_columns()
+    current = {name: build_fingerprint(name, frame) for name, frame in frames.items()}
+    if rebuild:
+        chosen = [d for d in frames if selected_by_rebuild(d, rebuild)]
+    else:
+        chosen = stale_datasets(current)
+    print(f"build {len(chosen)} of {len(frames)} datasets: {chosen}")
+    if not rebuild:
+        print(f"current, not built: {[d for d in frames if d not in chosen]}")
+    if not chosen:
+        return
+    frames = {name: frames[name] for name in chosen}
     problems = [
         p for name, frame in frames.items() for p in spec_problems(name, frame.columns)
     ]
@@ -2753,7 +2876,7 @@ def build_datasets(
                     blocks=(blocks or {}).get(dataset_id),
                 )
     finally:
-        set_dataset_statuses(fitted)
+        set_dataset_statuses(fitted, fingerprints=current)
 
 
 def print_dataset_status(ecosystem: str, datasets) -> None:
