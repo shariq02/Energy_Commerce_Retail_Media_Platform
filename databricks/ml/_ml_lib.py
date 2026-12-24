@@ -985,13 +985,10 @@ def rolling_fold(date_col: str, calendar_key: str):
     return out
 
 
-def user_hash_bucket(
-    key_cols: list[str], seed: str = USER_HASH_SEED, buckets: int = 100
-):
-    """0..buckets-1 stable bucket for an entity id (same entity, same bucket, always);
-    100 buckets are whole percents."""
+def user_hash_bucket(key_cols: list[str], seed: str = USER_HASH_SEED):
+    """0..99 stable bucket for an entity id (same entity, same bucket, always)."""
     parts = [F.lit(seed)] + [F.col(c).cast("string") for c in key_cols]
-    return F.pmod(F.xxhash64(*parts), F.lit(buckets))
+    return F.pmod(F.xxhash64(*parts), F.lit(100))
 
 
 def user_partition(key_cols: list[str], seed: str = USER_HASH_SEED):
@@ -1292,10 +1289,6 @@ def spec_problems(dataset_id: str, columns) -> list[str]:
             if c and c not in have
         ]
 
-    cap = spec.get("max_rows")
-    bad_cap = isinstance(cap, bool) or not isinstance(cap, int) or cap < 1
-    if cap is not None and bad_cap:
-        found.append(f"{dataset_id}: max_rows must be a positive whole number")
     floor = spec.get("min_labelled_rows")
     bad_floor = isinstance(floor, bool) or not isinstance(floor, int) or floor < 1
     if floor is not None and bad_floor:
@@ -2513,36 +2506,6 @@ def fit_transform(
 # DBTITLE 1,Declare, build and finish datasets
 
 
-CAP_SEED = "row_cap"
-CAP_BUCKETS = 10_000
-
-
-def cap_rows(
-    frame: DataFrame,
-    grain: list[str],
-    max_rows: int | None,
-    total: int | None = None,
-) -> DataFrame:
-    """About `max_rows` rows of a frame that holds more: the rows whose grain falls in
-    the first buckets of 10,000 stable buckets (`user_hash_bucket`, its own seed, so the
-    sample does not follow the split hash). A bucket is 0.01 percent, so a frame far
-    above the cap still keeps about the cap. The same keys give the same rows on every
-    build. A frame with fewer rows, or a spec with no `max_rows`, is returned as it
-    is. `total` is the row count of the frame when the caller has it already."""
-    if not max_rows:
-        return frame
-    if total is None:
-        total = frame.count()
-    if total <= max_rows:
-        return frame
-    limit = max(1, int(max_rows / total * CAP_BUCKETS))
-    print(
-        f"capped {total} rows to about {int(total * limit / CAP_BUCKETS)} "
-        f"(cap {max_rows}; buckets 0 to {limit - 1} of {CAP_BUCKETS})"
-    )
-    return frame.filter(user_hash_bucket(grain, CAP_SEED, CAP_BUCKETS) < limit)
-
-
 def declare_dataset(
     dataset_id: str, columns: list[str]
 ) -> tuple[list[str], list[tuple], list[tuple]]:
@@ -2592,20 +2555,17 @@ def build_dataset(
     source: str,
     fitted: list,
     blocks: list | None = None,
-    rows: int | None = None,
 ) -> None:
     """The whole build of one dataset from its assembled frame: the heavy frame is
     computed once and written with its partition, fold and group columns (stage 1),
     the contract, the split manifest and the fit read those rows, and the final rows
     replace them in the family table. `fitted` collects (dataset id, ecosystem,
-    status) for the one manifest update of the caller; `rows` is the row count of
-    `frame` when the caller has it."""
+    status) for the one manifest update of the caller."""
     spec = dataset_spec(dataset_id)
     eco = spec["ecosystem"]
     component = f"ml/{eco}/{dataset_id}"
     label_inputs = spec.get("contract", {}).get("label_inputs", [])
     grain = list(spec["grain"])
-    frame = cap_rows(frame, grain, spec.get("max_rows"), rows)
     columns = frame.columns
     assembled_rows = write_dataset_rows(
         add_ml_provenance(partition_frame(frame, dataset_id), dataset_id, eco, rid),
@@ -2686,12 +2646,10 @@ def build_datasets(
     rid: str,
     source: str,
     blocks: dict | None = None,
-    counts: dict | None = None,
 ):
     """Build every dataset of `frames` (dataset id -> assembled frame) in order;
-    `blocks` holds extra findings blocks per dataset (the dropped target rows) and
-    `counts` the row count of a frame that the caller has already. The spec is
-    checked against every frame first; one problem stops the run before any write.
+    `blocks` holds extra findings blocks per dataset (the dropped target rows). The
+    spec is checked against every frame first; one problem stops the run before any write.
     The family of each dataset is reopened once, so a rerun after a freeze works; the
     gate freezes the family again at its next Delta version. The manifest status of
     the fitted datasets is updated once at the end, also after a failure."""
@@ -2719,7 +2677,6 @@ def build_datasets(
                     source=source,
                     fitted=fitted,
                     blocks=(blocks or {}).get(dataset_id),
-                    rows=(counts or {}).get(dataset_id),
                 )
     finally:
         set_dataset_statuses(fitted)

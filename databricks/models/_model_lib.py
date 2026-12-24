@@ -96,6 +96,7 @@ MODEL_SPLIT_VERSION = "e1"
 ALLOWED_PARTITIONS = ("train", "validation")
 SMOKE_ROWS = 4000
 TRAIN_ROW_CAP = 6_000_000
+NARROW_ROW_CEILING = 400_000_000
 TUNE_MAX_ROWS = 500_000
 TUNE_MAX_FOLDS = 3
 USER_SAMPLE_PERCENT = 10
@@ -762,9 +763,9 @@ def resolve_features(
     return feats
 
 
-def training_row_cap(n_columns: int) -> int:
-    """Rows that fit comfortably in driver memory for this width."""
-    cap = TRAIN_ROW_CAP
+def driver_row_capacity(n_columns: int, ceiling: int) -> int:
+    """Rows of this width that fit comfortably in driver memory, at most `ceiling`."""
+    cap = ceiling
     if library_available("psutil"):
         import psutil
 
@@ -773,24 +774,34 @@ def training_row_cap(n_columns: int) -> int:
     return max(cap, 10_000)
 
 
+def training_row_cap(n_columns: int) -> int:
+    """Rows that fit comfortably in driver memory for this width."""
+    return driver_row_capacity(n_columns, TRAIN_ROW_CAP)
+
+
+class TooManyRows(RuntimeError):
+    """A frame holds more rows than the driver can take. A runner with an all-rows
+    path on Spark catches it; the others stop. No rows are ever dropped."""
+
+    def __init__(self, cap: int, n_columns: int):
+        super().__init__(
+            f"more than {cap} rows of {n_columns} columns do not fit in driver memory"
+        )
+        self.cap = cap
+
+
 def to_training_frame(df: DataFrame, *, key_cols: list[str], columns=None):
-    """(pandas frame, row fraction). Loads up to the memory-derived cap; above it
-    a stable hash sample over key_cols is taken. The fraction is rounded down to a
-    multiple of 0.05 so it does not drift with free memory."""
+    """(pandas frame, row fraction). Every row is loaded; a frame above the memory-
+    derived cap raises TooManyRows. The fraction is always 1.0: no row is sampled.
+    `key_cols` stays for the callers."""
     cols = list(dict.fromkeys(columns or df.columns))
     d = df.select(*cols)
     cap = training_row_cap(len(cols))
     pdf = d.limit(cap + 1).toPandas()
-    fraction, total = 1.0, None
     if len(pdf) > cap:
-        total = d.count()
-        fraction = max(_math.floor(cap / total * 20) / 20, 0.05)
-        bucket = F.pmod(
-            F.xxhash64(*[F.col(c).cast("string") for c in key_cols]), F.lit(10000)
-        )
-        pdf = d.filter(bucket < int(fraction * 10000)).toPandas()
-    _note_frame(pdf, fraction, cap=cap, total=total)
-    return pdf, fraction
+        raise TooManyRows(cap, len(cols))
+    _note_frame(pdf, 1.0, cap=cap)
+    return pdf, 1.0
 
 
 class FeatureEncoder:
@@ -3077,9 +3088,9 @@ class TabularBundle:
 # DBTITLE 1,Frame preparation shared by the tabular runners
 
 
-def _prepare(ctx, df, spec):
-    """(pandas frame, features, row fraction): train and validation rows with
-    the target, features, folds and any baseline columns. `extra_features` are
+def _prepare_columns(ctx, df, spec):
+    """(features, columns): the features of the task and every column a runner reads:
+    the target, partition, folds, keys and any baseline columns. `extra_features` are
     columns added after the contract was registered (see the load notebook)."""
     feats = resolve_features(
         ctx,
@@ -3098,6 +3109,13 @@ def _prepare(ctx, df, spec):
         for cand in (c, f"{c}_imputed" if c else None):
             if cand and cand in have and cand not in cols:
                 cols.append(cand)
+    return feats, cols
+
+
+def _prepare(ctx, df, spec):
+    """(pandas frame, features, row fraction): train and validation rows with
+    the target, features, folds and any baseline columns."""
+    feats, cols = _prepare_columns(ctx, df, spec)
     pdf, fraction = to_training_frame(df, key_cols=spec["key_cols"], columns=cols)
     y = pd.to_numeric(pdf[spec["target"]], errors="coerce")
     pdf = pdf[np.isfinite(y.to_numpy(dtype="float64"))].reset_index(drop=True)
@@ -3334,7 +3352,10 @@ def run_regression(ctx, df, spec):
     extra_features, drop, fold_mode, date_col, gap_days, price, quantile,
     quantile_cols, diagnostic{name, cols, group_col}: a group-mean model recorded
     beside the baseline, with every model's skill over it and its error per group."""
-    pdf, feats, fraction = _prepare(ctx, df, spec)
+    try:
+        pdf, feats, fraction = _prepare(ctx, df, spec)
+    except TooManyRows:
+        return run_spark_tabular(ctx, df, spec, "regression")
     tr_m, va_m = _masks(pdf)
     y = pd.to_numeric(pdf[spec["target"]], errors="coerce").to_numpy(dtype="float64")
     enc = FeatureEncoder(feats).fit(pdf[tr_m])
@@ -3384,7 +3405,10 @@ def run_classification(ctx, df, spec):
     """Base rate baseline and the logistic and boosted-tree candidates.
 
     spec: target, key_cols, models, optional id_features, drop, fold_mode."""
-    pdf, feats, fraction = _prepare(ctx, df, spec)
+    try:
+        pdf, feats, fraction = _prepare(ctx, df, spec)
+    except TooManyRows:
+        return run_spark_tabular(ctx, df, spec, "classification")
     tr_m, va_m = _masks(pdf)
     y = pd.to_numeric(pdf[spec["target"]], errors="coerce").to_numpy(dtype="int64")
     enc = FeatureEncoder(feats).fit(pdf[tr_m])
@@ -3446,6 +3470,464 @@ def run_classification(ctx, df, spec):
 
         run_candidate(ctx, name, "tabular", fit, requires=requires, params=params)
     finish_task(ctx)
+
+
+# COMMAND ----------
+
+# DBTITLE 1,All-rows path on Spark (a task that does not fit driver memory)
+# A task whose rows do not fit in the driver is trained and scored on every row on the
+# cluster. The features are encoded once into a temporary table; each fit reads that
+# table; each model scores each partition once. Models: Spark ML, saved in a volume.
+
+SPARK_CANDIDATE_LIMIT_SECONDS = 7200
+SPARK_MODELS = {
+    "logistic": "logistic_spark",
+    "ridge": "ridge_spark",
+    "gbt_lightgbm": "gbt_spark",
+}
+SPARK_MODEL_NAMES = tuple(SPARK_MODELS.values())
+SPARK_TASK_MODELS = {
+    "classification": ("logistic", "gbt_lightgbm"),
+    "regression": ("ridge", "gbt_lightgbm"),
+}
+SPARK_BASELINES = ("train_mean", "base_rate", "zero")
+SPARK_LEVELS = 50
+SPARK_MEDIAN_ACCURACY = 100_000
+SCORE_PREFIX = "__score__"
+SPARK_FEATURE = "xf"
+
+
+def spark_settings(spec_name: str) -> dict:
+    """The settings of the first grid entry: the tuning rule above 500,000 train rows."""
+    return {
+        "logistic": LOGISTIC_GRID[0],
+        "ridge": RIDGE_GRID[0],
+        "gbt_lightgbm": GBT_GRID[0],
+    }[spec_name]
+
+
+def spark_logistic_penalty(c: float, rows: int) -> float:
+    """Spark's `regParam` for the sklearn setting C: Spark minimises the mean loss plus
+    regParam/2 times the squared weights; sklearn minimises C times the summed loss
+    plus half the squared weights."""
+    return 1.0 / (float(c) * rows)
+
+
+def spark_ridge_penalty(alpha: float, rows: int) -> float:
+    """Spark's `regParam` for the sklearn Ridge `alpha` (summed squared error plus alpha
+    times the squared weights)."""
+    return float(alpha) / rows
+
+
+def spark_boosting_settings(p: dict) -> dict:
+    """Spark tree settings for the LightGBM grid entry: trees as deep as `num_leaves`
+    needs, 255 bins as LightGBM."""
+    return {
+        "maxIter": int(p["n_estimators"]),
+        "stepSize": float(p["learning_rate"]),
+        "maxDepth": max(1, _math.ceil(_math.log2(p["num_leaves"]))),
+        "minInstancesPerNode": int(p.get("min_child_samples", 20)),
+        "maxBins": 255,
+        "seed": MODEL_SEED,
+    }
+
+
+def spark_kind(dtype) -> str:
+    """How a column is encoded: num, date, datetime or text (decided later)."""
+    name = dtype.simpleString()
+    if name in ("boolean", "tinyint", "smallint", "int", "bigint", "float", "double"):
+        return "num"
+    if name.startswith("decimal"):
+        return "num"
+    if name == "date":
+        return "date"
+    if name.startswith("timestamp"):
+        return "datetime"
+    if name == "string":
+        return "text"
+    raise RuntimeError(f"a column of type {name} has no encoding on the all-rows path")
+
+
+def filled_moments(rows, count, total, total_sq, median):
+    """(median, mean, std) of a column after its missing values take the median. A
+    column with no spread keeps the std 1, as the scaler of the pandas path."""
+    med = float(median) if median is not None else 0.0
+    missing = rows - int(count or 0)
+    mean = (float(total or 0.0) + missing * med) / rows
+    var = (float(total_sq or 0.0) + missing * med * med) / rows - mean * mean
+    return med, mean, _math.sqrt(var) if var > 1e-12 else 1.0
+
+
+def spark_model_pairs(ctx, spec, task: str) -> list[tuple[str, str]]:
+    """(name in the task file, name on Spark) for each model of the task. A task with a
+    model, a baseline or a setting that has no all-rows path stops here, before any
+    data is read."""
+    allowed = SPARK_TASK_MODELS[task]
+    bad = [n for n in spec["models"] if n not in allowed]
+    unsupported = [k for k in ("quantile", "diagnostic", "price") if spec.get(k)]
+    default = "base_rate" if task == "classification" else None
+    kind = (spec.get("baseline") or {}).get("kind", default)
+    if bad or unsupported or kind not in SPARK_BASELINES:
+        raise RuntimeError(
+            f"{ctx.task_id}: no all-rows path for models {bad}, settings "
+            f"{unsupported}, baseline {kind}"
+        )
+    return [(n, SPARK_MODELS[n]) for n in spec["models"]]
+
+
+def spark_value(name: str, stats: dict):
+    """The column as a double, null where it is missing. A text column is read as a
+    number when most of it parses, else as the code of its most frequent levels."""
+    kind, col = stats["kinds"][name], F.col(name)
+    if kind == "num":
+        x = col.cast("double")
+    elif kind == "num_text":
+        x = F.expr(f"try_cast(`{name}` as double)")
+    elif kind == "date":
+        x = F.datediff(col, F.lit("1970-01-01").cast("date")).cast("double")
+    elif kind == "datetime":
+        x = F.unix_micros(col).cast("double") / 86_400_000_000.0
+    else:
+        levels = stats["levels"][name]
+        if not levels:
+            return F.lit(None).cast("double")
+        codes = F.create_map(*[F.lit(v) for pair in levels.items() for v in pair])
+        x = F.try_element_at(codes, col.cast("string")).cast("double")
+    return F.when(F.isnan(x), F.lit(None)).otherwise(x)
+
+
+def spark_finite(name: str):
+    """True where the target is a finite number."""
+    y = F.col(name).cast("double")
+    return y.isNotNull() & ~F.isnan(y) & (F.abs(y) != float("inf"))
+
+
+def spark_statistics(train, feats: list[str], target: str) -> dict:
+    """The encoder figures of the train rows: the kind of each column, the levels of a
+    text column, and the median, mean and spread of every column after the missing
+    values take the median. One aggregation over the rows, and one query for each text
+    column's levels."""
+    schema = {f.name: f.dataType for f in train.schema.fields}
+    kinds = {c: spark_kind(schema[c]) for c in feats}
+    texts = [c for c in feats if kinds[c] == "text"]
+    if texts:
+        shares = [
+            F.avg(
+                F.when(
+                    F.col(c).isNotNull(),
+                    F.expr(f"try_cast(`{c}` as double)").isNotNull().cast("double"),
+                )
+            ).alias(f"t{i}")
+            for i, c in enumerate(texts)
+        ]
+        share = train.agg(*shares).first()
+        for i, c in enumerate(texts):
+            numeric = share[f"t{i}"] is None or share[f"t{i}"] >= 0.95
+            kinds[c] = "num_text" if numeric else "cat"
+    levels = {}
+    for c in feats:
+        if kinds[c] == "cat":
+            top = (
+                train.filter(F.col(c).isNotNull())
+                .groupBy(F.col(c).cast("string").alias("level"))
+                .count()
+                .orderBy(F.desc("count"), "level")
+                .limit(SPARK_LEVELS)
+                .collect()
+            )
+            levels[c] = {r["level"]: i for i, r in enumerate(top)}
+    draft = {"kinds": kinds, "levels": levels}
+    figures = []
+    for i, c in enumerate(feats):
+        x = spark_value(c, draft)
+        figures += [
+            F.percentile_approx(x, 0.5, SPARK_MEDIAN_ACCURACY).alias(f"m{i}"),
+            F.count(x).alias(f"n{i}"),
+            F.sum(x).alias(f"s{i}"),
+            F.sum(x * x).alias(f"q{i}"),
+        ]
+    row = train.agg(
+        F.count(F.lit(1)).alias("rows"),
+        F.avg(F.col(target).cast("double")).alias("label_mean"),
+        *figures,
+    ).first()
+    stats = {"kinds": kinds, "levels": levels, "medians": {}, "means": {}, "stds": {}}
+    for i, c in enumerate(feats):
+        med, mean, std = filled_moments(
+            row["rows"], row[f"n{i}"], row[f"s{i}"], row[f"q{i}"], row[f"m{i}"]
+        )
+        stats["medians"][c], stats["means"][c], stats["stds"][c] = med, mean, std
+    stats["rows"], stats["label_mean"] = int(row["rows"]), float(row["label_mean"])
+    return stats
+
+
+def spark_encoded_columns(feats: list[str], stats: dict) -> list:
+    """The features as scaled float columns xf0, xf1, ...: missing values take the
+    train median, then the train mean and spread."""
+    return [
+        (
+            (
+                F.coalesce(spark_value(c, stats), F.lit(stats["medians"][c]))
+                - F.lit(stats["means"][c])
+            )
+            / F.lit(stats["stds"][c])
+        )
+        .cast("float")
+        .alias(f"{SPARK_FEATURE}{i}")
+        for i, c in enumerate(feats)
+    ]
+
+
+def spark_assemble(sdf: DataFrame, n_features: int) -> DataFrame:
+    """The encoded columns as one `features` vector."""
+    from pyspark.ml.feature import VectorAssembler
+
+    names = [f"{SPARK_FEATURE}{i}" for i in range(n_features)]
+    return VectorAssembler(
+        inputCols=names, outputCol="features", handleInvalid="keep"
+    ).transform(sdf)
+
+
+def spark_estimator(name: str, task: str, settings: dict, rows: int):
+    """The Spark ML estimator of a model on the features vector and the label."""
+    from pyspark.ml.classification import GBTClassifier, LogisticRegression
+    from pyspark.ml.regression import GBTRegressor, LinearRegression
+
+    cols = {"featuresCol": "features", "labelCol": "label"}
+    if name == "logistic_spark":
+        penalty = spark_logistic_penalty(settings["C"], rows)
+        return LogisticRegression(
+            **cols,
+            regParam=penalty,
+            elasticNetParam=0.0,
+            maxIter=100,
+            standardization=False,
+        )
+    if name == "ridge_spark":
+        penalty = spark_ridge_penalty(settings["alpha"], rows)
+        return LinearRegression(
+            **cols, regParam=penalty, elasticNetParam=0.0, standardization=False
+        )
+    trees = GBTClassifier if task == "classification" else GBTRegressor
+    return trees(**cols, **spark_boosting_settings(settings))
+
+
+def load_spark_model(name: str, task: str, path: str):
+    """A fitted Spark model from its folder."""
+    from pyspark.ml.classification import (
+        GBTClassificationModel,
+        LogisticRegressionModel,
+    )
+    from pyspark.ml.regression import GBTRegressionModel, LinearRegressionModel
+
+    classes = {
+        ("logistic_spark", "classification"): LogisticRegressionModel,
+        ("ridge_spark", "regression"): LinearRegressionModel,
+        ("gbt_spark", "classification"): GBTClassificationModel,
+        ("gbt_spark", "regression"): GBTRegressionModel,
+    }
+    return classes[(name, task)].load(path)
+
+
+def spark_apply(model, sdf: DataFrame, task: str, out: str) -> DataFrame:
+    """The frame with the score of the model in column `out`: the probability of the
+    positive class, or the estimate."""
+    scored = model.transform(sdf)
+    if task == "classification":
+        from pyspark.ml.functions import vector_to_array
+
+        return scored.withColumn(out, vector_to_array(F.col("probability"))[1])
+    return scored.withColumn(out, F.col("prediction"))
+
+
+def spark_model_path(ctx, name: str) -> str:
+    """The volume folder of one fitted model; the run id keeps earlier runs apart."""
+    task = _re.sub(r"[^a-z0-9]+", "_", ctx.task_id.lower())
+    root = f"/Volumes/{CATALOG}/{VOLUME_SCHEMA}/{LIBRARY_VOLUME}/spark_models"
+    return f"{root}/{ctx.ecosystem}/{task}/{ctx.rid}/{name}"
+
+
+class SparkTabularBundle:
+    """A model fitted on Spark: the statistics of its encoder and the folder of the
+    saved model. Picklable. predict() takes a pandas frame: a frame that the evaluator
+    built already holds the score of this bundle, any other frame is scored on Spark."""
+
+    def __init__(self, name, task, features, stats, model_path):
+        self.name = name
+        self.task = task
+        self.features = list(features)
+        self.stats = stats
+        self.model_path = model_path
+
+    def __getstate__(self):
+        state = dict(self.__dict__)
+        state.pop("_loaded", None)
+        return state
+
+    def score_column(self) -> str:
+        return SCORE_PREFIX + self.name
+
+    def _model(self):
+        if getattr(self, "_loaded", None) is None:
+            self._loaded = load_spark_model(self.name, self.task, self.model_path)
+        return self._loaded
+
+    def scored(self, sdf: DataFrame) -> DataFrame:
+        """The Spark frame of raw rows with this model's score column added."""
+        encoded = sdf.select("*", *spark_encoded_columns(self.features, self.stats))
+        assembled = spark_assemble(encoded, len(self.features))
+        out = spark_apply(self._model(), assembled, self.task, self.score_column())
+        drop = ["features", "rawPrediction", "probability", "prediction"]
+        drop += [f"{SPARK_FEATURE}{i}" for i in range(len(self.features))]
+        return out.drop(*drop)
+
+    def predict(self, pdf):
+        column = self.score_column()
+        if column in pdf.columns:
+            return pdf[column].to_numpy(dtype="float64")
+        position = "__row"
+        frame = spark.createDataFrame(pdf.assign(**{position: np.arange(len(pdf))}))
+        out = self.scored(frame).select(position, column).toPandas()
+        return out.sort_values(position)[column].to_numpy(dtype="float64")
+
+
+def _spark_train_metrics(model, train: DataFrame, task: str) -> dict:
+    """The train-side figures over every train row, as Spark aggregations."""
+    scored = spark_apply(model, train, task, "score")
+    label, score = F.col("label"), F.col("score")
+    if task == "classification":
+        p = F.least(F.greatest(score, F.lit(1e-15)), F.lit(1 - 1e-15))
+        loss = -(label * F.log(p) + (F.lit(1.0) - label) * F.log(F.lit(1.0) - p))
+        row = scored.agg(F.avg(loss).alias("log_loss")).first()
+        from pyspark.ml.evaluation import BinaryClassificationEvaluator
+
+        area = BinaryClassificationEvaluator(
+            rawPredictionCol="score", labelCol="label", metricName="areaUnderPR"
+        ).evaluate(scored)
+        return {"train_log_loss": float(row["log_loss"]), "train_pr_auc": float(area)}
+    err = score - label
+    row = scored.agg(
+        F.avg(F.abs(err)).alias("mae"), F.sqrt(F.avg(err * err)).alias("rmse")
+    ).first()
+    return {"train_mae": float(row["mae"]), "train_rmse": float(row["rmse"])}
+
+
+def _note_spark_frame(stats: dict, y_valid, n_columns: int, task: str) -> None:
+    """What the task's data looks like, for the data notes of the run."""
+    _FRAME_NOTES.append(
+        {
+            "rows": int(stats["rows"] + len(y_valid)),
+            "columns": int(n_columns),
+            "sample_fraction": 1.0,
+            "rows_by_partition": {
+                "train": int(stats["rows"]),
+                "validation": len(y_valid),
+            },
+            "all_rows_on_spark": True,
+        }
+    )
+    valid = {"rows": len(y_valid)}
+    train = {"rows": int(stats["rows"])}
+    if task == "classification":
+        valid["positive_rate"] = round(float(np.mean(y_valid)), 4)
+        train["positive_rate"] = round(stats["label_mean"], 4)
+    else:
+        valid["mean"], valid["std"] = float(np.mean(y_valid)), float(np.std(y_valid))
+        valid["min"], valid["max"] = float(np.min(y_valid)), float(np.max(y_valid))
+        train["mean"] = stats["label_mean"]
+    _FRAME_NOTES.append({"target": {"train": train, "validation": valid}})
+
+
+def _spark_fit(ctx, task, name, settings, data):
+    """The fit step of one model on Spark: fit on every train row, save the model,
+    score the validation rows once and the train rows once."""
+    train, valid, feats, stats = data
+    model = spark_estimator(name, task, settings, stats["rows"]).fit(train)
+    path = spark_model_path(ctx, name)
+    model.write().overwrite().save(path)
+    scored = spark_apply(model, valid, task, "score").select("label", "score")
+    got = scored.toPandas()
+    y = got["label"].to_numpy(dtype="float64")
+    p = got["score"].to_numpy(dtype="float64")
+    if task == "classification":
+        metrics = _class_metrics(y, p)
+    else:
+        base = np.full(len(y), stats["base_value"])
+        metrics = _point_metrics(y, p, base, False)
+    metrics.update(train_side(lambda: _spark_train_metrics(model, train, task)))
+    bundle = SparkTabularBundle(name, task, feats, stats, path)
+    return bundle, metrics, len(y)
+
+
+def run_spark_tabular(ctx, df, spec, task: str) -> None:
+    """The baseline and the candidates of a classification or regression task whose
+    rows do not fit in the driver, on every row.
+
+    The encoder figures come from one aggregation over the train rows; the encoded
+    train and validation rows are written once to a temporary table that every fit
+    reads; the validation rows are scored once for each model."""
+    pairs = spark_model_pairs(ctx, spec, task)
+    feats, cols = _prepare_columns(ctx, df, spec)
+    target = spec["target"]
+    parts = F.col("partition").isin(*ALLOWED_PARTITIONS)
+    rows = df.select(*cols).filter(spark_finite(target) & parts)
+    stats = spark_statistics(rows.filter(F.col("partition") == "train"), feats, target)
+    if not stats["rows"]:
+        raise RuntimeError(f"{ctx.task_id}: no train rows")
+    kind = (spec.get("baseline") or {}).get("kind", "base_rate")
+    stats["base_value"] = 0.0 if kind == "zero" else stats["label_mean"]
+    name = f"model_{_re.sub(r'[^a-z0-9]+', '_', ctx.task_id.lower())}"
+    encoded = spark_encoded_columns(feats, stats)
+    label = F.col(target).cast("double").alias("label")
+    try:
+        prepared = store_temporary(rows.select(*encoded, label, "partition"), name)
+        train = spark_assemble(
+            prepared.filter(F.col("partition") == "train"), len(feats)
+        )
+        valid = spark_assemble(
+            prepared.filter(F.col("partition") == "validation"), len(feats)
+        )
+        y_valid = valid.select("label").toPandas()["label"].to_numpy(dtype="float64")
+        if not len(y_valid):
+            raise RuntimeError(f"{ctx.task_id}: no validation rows")
+        _note_spark_frame(stats, y_valid, len(feats), task)
+        start_task(ctx)
+        base_pred = np.full(len(y_valid), stats["base_value"])
+        if task == "classification":
+            base_metrics = _class_metrics(y_valid, base_pred)
+            base_name = "base_rate"
+        else:
+            base_metrics = _point_metrics(y_valid, base_pred, None, False)
+            base_name = spec["baseline"].get("name", kind)
+        const = BaselineModel("constant", value=stats["base_value"])
+        info = {"row_fraction": 1.0, "path": "spark_all_rows"}
+        run_candidate(
+            ctx,
+            base_name,
+            "baseline",
+            lambda: (const, base_metrics, len(y_valid)),
+            params=dict(info),
+            stage="baseline",
+        )
+        data = (train, valid, feats, stats)
+        for spec_name, model_name in pairs:
+            settings = spark_settings(spec_name)
+            params = {**info, "spec_model": spec_name, **settings}
+
+            def fit(model_name=model_name, settings=settings):
+                return _spark_fit(ctx, task, model_name, settings, data)
+
+            run_candidate(
+                ctx,
+                model_name,
+                "tabular",
+                fit,
+                params=params,
+                limit_seconds=SPARK_CANDIDATE_LIMIT_SECONDS,
+            )
+        finish_task(ctx)
+    finally:
+        drop_temporary_tables()
 
 
 # COMMAND ----------
@@ -5942,7 +6424,12 @@ def run_task(task_id: str, rid: str, smoke: bool) -> None:
         if task.get("sample_users"):
             df = sample_users(df)
         df = prepare_frame(task, df, ctx)
-        globals()[RUNNERS[task["runner"]]](ctx, df, task["fit"])
+        try:
+            globals()[RUNNERS[task["runner"]]](ctx, df, task["fit"])
+        except TooManyRows as exc:
+            raise RuntimeError(
+                f"{task_id}: {exc}; the {task['runner']} runner has no all-rows path"
+            ) from exc
 
 
 # COMMAND ----------
@@ -6985,6 +7472,62 @@ class TabularEvaluator(Evaluator):
         super().__init__(ctx, cfg)
         task = TASK_BY_ID[getattr(ctx, "spec_task_id", ctx.task_id)]
         self.classification = task["task_type"] == "classification"
+        # the forwarded models fitted on Spark; the caller sets them before load()
+        self.spark_models: list = []
+        self.spark_bundles: dict = {}
+
+    def load(self, df_eval, df_validation, validation_fraction: float = 1.0):
+        """The frames of the two partitions. With models fitted on Spark, every row is
+        scored on Spark and the frames keep the columns the checks need and the scores."""
+        if not self.spark_models:
+            return super().load(df_eval, df_validation, validation_fraction)
+        self.spark_bundles = {
+            m["model_name"]: load_bundle(m) for m in self.spark_models
+        }
+        self.frames["eval"] = self._narrow_frame(df_eval)
+        note_read(
+            self.ctx,
+            self.frames["eval"],
+            self.cfg.get("time_col"),
+            self.cfg["blocks"].get("col"),
+        )
+        if df_validation is not None:
+            self.frames["validation"] = self._narrow_frame(df_validation)
+
+    def _narrow_frame(self, df):
+        """Every row of the partition as a compact pandas frame: the target, the
+        partition, the columns of the checks, and the score of each Spark model. The
+        scores come from one Spark query; text columns become categories."""
+        target = self.spec["target"]
+        wanted = [target, "partition", *self.extra_columns(df)]
+        cols = [c for c in dict.fromkeys(wanted) if c in df.columns]
+        width = len(cols) + len(self.spark_bundles)
+        cap = driver_row_capacity(width, NARROW_ROW_CEILING)
+        if df.select(target).limit(cap + 1).count() > cap:
+            raise TooManyRows(cap, width)
+        scored = df.filter(spark_finite(target))
+        for bundle in self.spark_bundles.values():
+            scored = bundle.scored(scored)
+        days = {f.name for f in df.schema.fields if f.dataType.simpleString() == "date"}
+        epoch = F.lit("1970-01-01").cast("date")
+        picks = []
+        for c in cols:
+            if c == target:
+                picks.append(F.col(c).cast("double").alias(c))
+            elif c in days:
+                picks.append(F.datediff(F.col(c), epoch).alias(c))
+            else:
+                picks.append(F.col(c))
+        for bundle in self.spark_bundles.values():
+            column = bundle.score_column()
+            picks.append(F.col(column).cast("float").alias(column))
+        pdf = scored.select(*picks).toPandas()
+        for c in days & set(pdf.columns):
+            pdf[c] = pd.to_datetime(pdf[c], unit="D")
+        for c in pdf.columns:
+            if pdf[c].dtype == object:
+                pdf[c] = pdf[c].astype("category")
+        return pdf
 
     def _columns(self, df, feats) -> list:
         spec = self.spec
@@ -7002,6 +7545,7 @@ class TabularEvaluator(Evaluator):
         return cols
 
     def _frame(self, df, fraction: float = 1.0):
+        # `fraction` is kept for the callers: every row is read
         spec = self.spec
         feats = resolve_features(
             self.ctx,
@@ -7009,12 +7553,6 @@ class TabularEvaluator(Evaluator):
             id_features=[*spec.get("id_features", ()), *spec.get("extra_features", ())],
             drop=spec.get("drop", ()),
         )
-        if fraction < 1.0:
-            bucket = F.pmod(
-                F.xxhash64(*[F.col(c).cast("string") for c in spec["key_cols"]]),
-                F.lit(10000),
-            )
-            df = df.filter(bucket < int(fraction * 10000))
         pdf, _ = to_training_frame(
             df, key_cols=spec["key_cols"], columns=self._columns(df, feats)
         )
@@ -7691,6 +8229,11 @@ def check_only_is_current(name: str, rid: str, smoke: bool) -> bool:
     return _evaluation_is_current(CheckContext(name, rid, smoke))
 
 
+def spark_models_of(models) -> list:
+    """The forwarded models that were fitted on Spark."""
+    return [m for m in models if m["model_name"] in SPARK_MODEL_NAMES]
+
+
 def run_evaluator(ctx) -> None:
     cfg = ctx.config
     evaluator = globals()[EVALUATOR_NAMES[cfg["kind"]]](ctx, cfg)
@@ -7698,6 +8241,8 @@ def run_evaluator(ctx) -> None:
     check_model_libraries(ctx.task_id, models)
     if hasattr(evaluator, "event_cap"):
         evaluator.event_cap = recon_event_cap(models)
+    if hasattr(evaluator, "spark_models"):
+        evaluator.spark_models = spark_models_of(models)
     try:
         evaluator.load(
             task_frame(ctx, ctx.partition),
@@ -9608,6 +10153,8 @@ def reproduce_task(task_id: str, entries: list, rid: str) -> list:
     by_name = {m["model_name"]: m for m in models}
     base_name = next(m["model_name"] for m in models if m["rank"] == 0)
     bundles, errors, rows = {}, {}, []
+    if hasattr(evaluator, "spark_models"):
+        evaluator.spark_models = spark_models_of(models)
     try:
         if evaluator.can_reproduce:
             frame = validation_frame(ctx)

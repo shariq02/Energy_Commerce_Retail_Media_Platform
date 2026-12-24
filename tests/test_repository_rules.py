@@ -121,11 +121,6 @@ def test_every_calendar_has_an_embargo_and_rolling_blocks_inside_train(ml, key):
         assert _d(cal["train"][0]) <= _d(a) <= _d(b) <= _d(cal["train"][1])
 
 
-def test_the_row_cap_has_fine_buckets_and_the_split_keeps_whole_percents(ml):
-    assert ml["CAP_BUCKETS"] == 10_000
-    assert ml["user_hash_bucket"].__defaults__[-1] == 100
-
-
 def test_the_train_stops_start_with_the_wider_station_set_from_the_calendar(ml):
     assert ml["SPLIT_CALENDARS"]["train_delay"]["train"][0] == "2025-11-03"
     notebook = _read(_ML / "logistics" / "01_logistics_datasets.py")
@@ -676,7 +671,7 @@ def test_spec_problems_names_a_missing_fit_key_and_a_missing_column(ml):
     assert "_probe: grain column local_date is not in the frame" in problems
 
 
-@pytest.mark.parametrize("key", ["max_rows", "min_labelled_rows"])
+@pytest.mark.parametrize("key", ["min_labelled_rows"])
 @pytest.mark.parametrize("bad", [0, -5, 1.5, "10", True])
 def test_spec_problems_rejects_a_bad_row_limit(ml, key, bad):
     problems = _probe_problems(
@@ -685,14 +680,17 @@ def test_spec_problems_rejects_a_bad_row_limit(ml, key, bad):
     assert f"_probe: {key} must be a positive whole number" in problems
 
 
-@pytest.mark.parametrize(
-    ("key", "good"), [("max_rows", 1_000_000), ("min_labelled_rows", 10)]
-)
-def test_spec_problems_accepts_a_positive_row_limit(ml, key, good):
+def test_spec_problems_accepts_a_positive_row_limit(ml):
     problems = _probe_problems(
-        ml, "price_daily", _price_daily_columns(ml), **{key: good}
+        ml, "price_daily", _price_daily_columns(ml), min_labelled_rows=10
     )
     assert problems == []
+
+
+def test_no_dataset_keeps_only_part_of_its_rows(ml):
+    spec = ml["ML_SPEC"]["datasets"]
+    assert [k for k, v in spec.items() if "max_rows" in v] == []
+    assert "cap_rows" not in ml
 
 
 def test_the_monthly_retail_dataset_declares_its_own_label_floor(ml):

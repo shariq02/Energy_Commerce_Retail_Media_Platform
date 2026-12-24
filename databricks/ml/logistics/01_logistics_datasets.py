@@ -41,7 +41,7 @@ DELIVERY_FLAGS = (
 OVERDUE_STATUSES = ("shipped", "invoiced", "processing", "approved", "created")
 # the first day of the wider station set of the railway data (the train calendar)
 TRAIN_START = SPLIT_CALENDARS["train_delay"]["train"][0]
-FRAMES, BLOCKS, COUNTS = {}, {}, {}
+FRAMES, BLOCKS = {}, {}
 
 # COMMAND ----------
 
@@ -258,10 +258,6 @@ BLOCKS["train_arrival_delay"] = [
         ),
     )
 ]
-# the stops of the dataset are the used stops of the block: the row cap needs no count
-COUNTS["train_arrival_delay"] = next(
-    (r["stops"] for r in _stop_use if r["reason"] == "used"), None
-)
 target_delay = (
     _stops.filter(
         F.col("arrival_delay_minutes").isNotNull()
@@ -337,7 +333,7 @@ FRAMES["parcel_late_completion"] = movements.filter(
 # COMMAND ----------
 
 # DBTITLE 1,Build the datasets -- contract, split, fit and the family rows
-build_datasets(FRAMES, rid=rid, source=SOURCE, blocks=BLOCKS, counts=COUNTS)
+build_datasets(FRAMES, rid=rid, source=SOURCE, blocks=BLOCKS)
 
 # COMMAND ----------
 

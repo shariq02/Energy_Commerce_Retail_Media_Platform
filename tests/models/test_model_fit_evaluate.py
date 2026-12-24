@@ -7,9 +7,10 @@ Date: November 2026
 Loaded through `tests/_notebook_loader.py`. The shared library (tasks, tables, folds,
 findings text and flags, skip rule), the known-answer metrics, the baselines and the
 other fit helpers, the candidate guard (time limit, stack print and the recorded
-outcome of a slow candidate, with fake record functions) and the evaluation (resampling,
-scoring per paradigm, flag rules, findings text, partition integrity). No Spark session
-and no stored model is used.
+outcome of a slow candidate, with fake record functions), the evaluation (resampling,
+scoring per paradigm, flag rules, findings text, partition integrity) and the all-rows
+path (the size rule, the Spark settings, the encoder figures, the structure of the Spark
+runner). No Spark session and no stored model is used.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ import re
 import signal
 import threading
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -1715,3 +1717,303 @@ def test_the_baseline_check_reads_the_results_held_in_memory(
     assert contexts[0][0] == "finished"
     assert f"baseline_ok={expected}" in contexts[0][1]["detail"]
     assert "mae=" in capsys.readouterr().out
+
+
+# --- the all-rows path on Spark --------------------------------------------------
+
+
+_MODEL_LIB = (
+    Path(__file__).resolve().parents[2] / "databricks" / "models" / "_model_lib.py"
+)
+
+# the datasets that were capped at the build or fitted on a fraction of their rows
+_LARGE_DATASETS = (
+    "variant_reclassification",
+    "faers_outcome",
+    "depmap_essentiality",
+    "gtex_expression",
+    "gene_disease_progression",
+    "mhc_binding",
+    "allele_frequency",
+    "unit_decommissioning",
+    "train_arrival_delay",
+    "parcel_late_completion",
+    "variant_pathogenicity",
+    "variant_high_impact",
+    "variant_carrier_screening",
+    "variant_actionable_rare",
+    "benchmark_gnomad_balanced",
+)
+
+
+class _Type:
+    def __init__(self, name):
+        self.name = name
+
+    def simpleString(self):
+        return self.name
+
+
+class _Frame:
+    """A stand-in for a Spark frame: `limit(n).toPandas()` returns n rows at most."""
+
+    def __init__(self, rows, taken=None):
+        self.rows, self.taken = rows, taken
+
+    def select(self, *columns):
+        return self
+
+    def limit(self, n):
+        return _Frame(min(self.rows, n))
+
+    def toPandas(self):
+        return pd.DataFrame({"partition": ["train"] * self.rows, "x": range(self.rows)})
+
+
+def _function_text(name: str) -> str:
+    text = _MODEL_LIB.read_text(encoding="utf-8")
+    start = text.index(f"def {name}(")
+    return text[start : text.index("\n\n\n", start)]
+
+
+# --- the size rule: no row is ever sampled -------------------------------------
+
+
+def test_a_frame_above_the_cap_raises_and_is_never_sampled(lib, monkeypatch):
+    monkeypatch.setitem(lib, "training_row_cap", lambda n_columns: 5)
+    with pytest.raises(lib["TooManyRows"], match="do not fit in driver memory") as hit:
+        lib["to_training_frame"](_Frame(8), key_cols=["x"], columns=["partition", "x"])
+    assert hit.value.cap == 5
+    assert isinstance(hit.value, RuntimeError)
+
+
+def test_a_frame_within_the_cap_is_loaded_whole_with_the_fraction_one(lib, monkeypatch):
+    monkeypatch.setitem(lib, "training_row_cap", lambda n_columns: 5)
+    pdf, fraction = lib["to_training_frame"](
+        _Frame(4), key_cols=["x"], columns=["partition", "x"]
+    )
+    assert len(pdf) == 4
+    assert fraction == 1.0
+
+
+def test_the_loader_has_no_hash_sample_left():
+    text = _function_text("to_training_frame")
+    assert "xxhash64" not in text
+    assert "bucket" not in text
+
+
+def test_the_capacity_follows_the_memory_with_a_floor_and_a_ceiling(lib, monkeypatch):
+    monkeypatch.setitem(lib, "library_available", lambda name: False)
+    assert lib["driver_row_capacity"](30, 6_000_000) == 6_000_000
+    assert lib["driver_row_capacity"](30, 500) == 10_000
+
+
+# --- the settings of the Spark models ------------------------------------------
+
+
+def test_the_logistic_penalty_matches_the_sklearn_setting(lib):
+    # sklearn: C * summed loss + half the squared weights; Spark: mean loss +
+    # regParam / 2 * squared weights, so regParam = 1 / (C * rows)
+    assert lib["spark_logistic_penalty"](0.1, 1_000_000) == pytest.approx(1e-5)
+    assert lib["spark_logistic_penalty"](10.0, 100) == pytest.approx(1e-3)
+
+
+def test_the_ridge_penalty_matches_the_sklearn_setting(lib):
+    assert lib["spark_ridge_penalty"](1.0, 1_000_000) == pytest.approx(1e-6)
+    assert lib["spark_ridge_penalty"](100.0, 200) == pytest.approx(0.5)
+
+
+def test_the_boosting_settings_follow_the_lightgbm_grid(lib):
+    first = lib["spark_boosting_settings"](lib["GBT_GRID"][0])
+    assert first == {
+        "maxIter": 300,
+        "stepSize": 0.05,
+        "maxDepth": 5,
+        "minInstancesPerNode": 20,
+        "maxBins": 255,
+        "seed": lib["MODEL_SEED"],
+    }
+    second = lib["spark_boosting_settings"](lib["GBT_GRID"][1])
+    assert second["maxDepth"] == 4
+    assert second["minInstancesPerNode"] == 50
+
+
+def test_each_model_takes_the_first_grid_entry_as_the_tuning_rule_above_the_limit(lib):
+    assert lib["spark_settings"]("logistic") == lib["LOGISTIC_GRID"][0]
+    assert lib["spark_settings"]("ridge") == lib["RIDGE_GRID"][0]
+    assert lib["spark_settings"]("gbt_lightgbm") == lib["GBT_GRID"][0]
+
+
+# --- the encoder figures ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("type_name", "kind"),
+    [
+        ("boolean", "num"),
+        ("int", "num"),
+        ("double", "num"),
+        ("decimal(10,2)", "num"),
+        ("date", "date"),
+        ("timestamp", "datetime"),
+        ("timestamp_ntz", "datetime"),
+        ("string", "text"),
+    ],
+)
+def test_the_kind_of_a_column_follows_its_type(lib, type_name, kind):
+    assert lib["spark_kind"](_Type(type_name)) == kind
+
+
+def test_a_nested_column_has_no_encoding(lib):
+    with pytest.raises(RuntimeError, match="no encoding on the all-rows path"):
+        lib["spark_kind"](_Type("array<int>"))
+
+
+def test_the_moments_count_the_missing_values_as_the_median(lib):
+    # the column 1, 2, 3 and one missing value, which takes the median 2
+    median, mean, std = lib["filled_moments"](4, 3, 6.0, 14.0, 2.0)
+    filled = np.array([1.0, 2.0, 3.0, 2.0])
+    assert median == 2.0
+    assert mean == pytest.approx(filled.mean())
+    assert std == pytest.approx(filled.std())
+
+
+def test_a_column_without_spread_keeps_the_scale_one(lib):
+    assert lib["filled_moments"](5, 5, 15.0, 45.0, 3.0) == (3.0, 3.0, 1.0)
+
+
+def test_a_column_without_any_value_is_zero_with_the_scale_one(lib):
+    assert lib["filled_moments"](5, 0, None, None, None) == (0.0, 0.0, 1.0)
+
+
+# --- the models of a task ----------------------------------------------------------
+
+
+def _context(task_id="demo.task"):
+    return SimpleNamespace(task_id=task_id, ecosystem="logistics", rid="run1")
+
+
+def test_the_models_of_a_classification_task_get_their_spark_names(lib):
+    spec = {"models": ["logistic", "gbt_lightgbm"]}
+    pairs = lib["spark_model_pairs"](_context(), spec, "classification")
+    assert pairs == [("logistic", "logistic_spark"), ("gbt_lightgbm", "gbt_spark")]
+
+
+def test_a_regression_task_needs_a_baseline_with_an_all_rows_form(lib):
+    spec = {"models": ["ridge"], "baseline": {"kind": "train_mean"}}
+    pairs = lib["spark_model_pairs"](_context(), spec, "regression")
+    assert pairs == [("ridge", "ridge_spark")]
+    with pytest.raises(RuntimeError, match="no all-rows path"):
+        lib["spark_model_pairs"](_context(), {"models": ["ridge"]}, "regression")
+    with pytest.raises(RuntimeError, match="no all-rows path"):
+        lib["spark_model_pairs"](
+            _context(),
+            {"models": ["ridge"], "baseline": {"kind": "group_mean"}},
+            "regression",
+        )
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        {"models": ["logistic", "gbt_sklearn"]},
+        {"models": ["logistic"], "quantile": ["quantile_gbt_lightgbm"]},
+        {"models": ["logistic"], "diagnostic": {"name": "x"}},
+        {"models": ["logistic"], "price": True},
+    ],
+)
+def test_a_task_with_no_all_rows_form_stops_before_any_data_is_read(lib, spec):
+    with pytest.raises(RuntimeError, match="demo.task: no all-rows path"):
+        lib["spark_model_pairs"](_context(), spec, "classification")
+
+
+def test_every_task_on_a_large_dataset_has_an_all_rows_path(lib):
+    tasks = [t for t in lib["TASKS"] if t["dataset_id"] in _LARGE_DATASETS]
+    assert len(tasks) == len(_LARGE_DATASETS)
+    for task in tasks:
+        assert task["runner"] in ("classification", "regression")
+        pairs = lib["spark_model_pairs"](
+            _context(task["task_id"]), task["fit"], task["runner"]
+        )
+        assert pairs
+
+
+def test_the_spark_names_do_not_meet_the_names_of_the_pandas_models(lib):
+    taken = set(lib["CLASSIFIERS"]) | set(lib["REGRESSORS"])
+    assert not taken & set(lib["SPARK_MODEL_NAMES"])
+    assert set(lib["SPARK_MODELS"]) <= taken
+
+
+def test_the_forwarded_models_on_spark_are_found_by_name(lib):
+    models = [
+        {"model_name": "base_rate"},
+        {"model_name": "logistic_spark"},
+        {"model_name": "gbt_lightgbm"},
+        {"model_name": "gbt_spark"},
+    ]
+    found = lib["spark_models_of"](models)
+    assert [m["model_name"] for m in found] == ["logistic_spark", "gbt_spark"]
+
+
+# --- the bundle and the model folder ----------------------------------------------
+
+
+def test_the_model_folder_names_the_ecosystem_the_task_and_the_run(lib):
+    ctx = _context("train_arrival_delay.delay")
+    path = lib["spark_model_path"](ctx, "gbt_spark")
+    assert path.endswith("/logistics/train_arrival_delay_delay/run1/gbt_spark")
+    assert path.startswith("/Volumes/")
+
+
+def _bundle(lib):
+    return lib["SparkTabularBundle"](
+        "gbt_spark", "classification", ["a", "b"], {"rows": 3}, "/Volumes/x/y/z"
+    )
+
+
+def test_a_frame_with_the_score_column_is_not_scored_again(lib):
+    bundle = _bundle(lib)
+    column = bundle.score_column()
+    assert column == "__score__gbt_spark"
+    frame = pd.DataFrame({column: np.array([0.25, 0.5], dtype="float32")})
+    got = bundle.predict(frame)
+    assert got.dtype == np.float64
+    assert list(got) == [0.25, 0.5]
+
+
+def test_the_loaded_model_is_not_pickled_with_the_bundle(lib):
+    bundle = _bundle(lib)
+    bundle._loaded = object()
+    state = bundle.__getstate__()
+    assert "_loaded" not in state
+    assert state["model_path"] == "/Volumes/x/y/z"
+
+
+# --- the structure of the Spark runner --------------------------------------------
+
+
+def test_the_encoded_rows_are_written_once_and_every_fit_reads_them():
+    text = _function_text("run_spark_tabular")
+    assert text.count("store_temporary(") == 1
+    assert "drop_temporary_tables()" in text
+    fit = _function_text("_spark_fit")
+    assert fit.count(".fit(train)") == 1
+    assert "store_temporary" not in fit
+    assert fit.count("toPandas()") == 1
+
+
+def test_the_statistics_come_from_one_aggregation_over_the_train_rows():
+    text = _function_text("spark_statistics")
+    assert len(re.findall(r"\.first\(\)", text)) == 2
+    assert text.count(".agg(") == 2
+    assert ".count()" in text
+
+
+def test_the_runners_take_the_spark_path_only_for_a_frame_that_does_not_fit():
+    for name, task in (
+        ("run_classification", "classification"),
+        ("run_regression", "regression"),
+    ):
+        text = _function_text(name)
+        assert "except TooManyRows" in text
+        assert f'run_spark_tabular(ctx, df, spec, "{task}")' in text
