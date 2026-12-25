@@ -123,21 +123,39 @@ rday = read_ml("features_station_day_radiation", ecosystem=ECO)
 
 # COMMAND ----------
 
-# DBTITLE 1,Wind units with a control zone, and the capacity as of each date
+# DBTITLE 1,Wind and solar units with a control zone, and the capacity as of each date
 _wind = wind_units(units_all).filter(
     F.col("lifecycle_state").isin(*OPERATING_STATES)
     & F.col("commissioning_date").isNotNull()
     & F.col("capacity_net_kw").isNotNull()
 )
-_zones = unit_zone_map(_wind, connection_points, zone_code_frame())
-_zoned = (
-    _wind.join(_zones, "unit_id")
-    .filter(F.col("zone_status") == "zoned")
-    .withColumn(
+_solar = units_all.filter(
+    (F.col("unit_type") == "solar")
+    & F.col("lifecycle_state").isin(*OPERATING_STATES)
+    & F.col("commissioning_date").isNotNull()
+    & F.col("capacity_net_kw").isNotNull()
+)
+_capacity_columns = [
+    "unit_id",
+    "location_id",
+    "carrier",
+    "capacity_net_kw",
+    "commissioning_date",
+    "final_decommissioning_date",
+]
+_capacity_units = (
+    _wind.withColumn(
         "carrier",
         F.when(F.col("is_offshore"), "wind_offshore").otherwise("wind_onshore"),
     )
+    .select(*_capacity_columns)
+    .unionByName(
+        _solar.withColumn("carrier", F.lit("solar")).select(*_capacity_columns)
+    )
 )
+_zones = unit_zone_map(_capacity_units, connection_points, zone_code_frame())
+_unit_zones = _capacity_units.drop("location_id").join(_zones, "unit_id")
+_zoned = _unit_zones.filter(F.col("zone_status") == "zoned")
 _changes = _zoned.select(
     "market_area_code",
     "carrier",
@@ -181,24 +199,31 @@ capacity_asof = (
     .filter(F.col("local_date") >= F.lit(DATE_FROM).cast("date"))
     .select(*_keys, "local_date", "capacity_net_mw", "unit_count")
 )
-_total_kw = _wind.agg(F.sum("capacity_net_kw")).first()[0] or 0.0
+_status_rows = (
+    _unit_zones.groupBy("carrier", "zone_status")
+    .agg(F.count("*").alias("n"), F.sum("capacity_net_kw").alias("kw"))
+    .orderBy("carrier", "zone_status")
+    .collect()
+)
+_total_kw = {}
+for r in _status_rows:
+    _total_kw[r["carrier"]] = _total_kw.get(r["carrier"], 0.0) + r["kw"]
 _exclusions = [
     (
+        r["carrier"],
         r["zone_status"],
         r["n"],
-        round((r["kw"] or 0.0) / 1000, 1),
-        round(100 * (r["kw"] or 0.0) / _total_kw, 2),
+        round(r["kw"] / 1000, 1),
+        round(100 * r["kw"] / _total_kw[r["carrier"]], 2),
     )
-    for r in _wind.join(_zones, "unit_id")
-    .groupBy("zone_status")
-    .agg(F.count("*").alias("n"), F.sum("capacity_net_kw").alias("kw"))
-    .collect()
+    for r in _status_rows
 ]
 BLOCKS["zone_generation"] = [
     (
         "zone_chain_exclusions",
         markdown_table(
-            ["zone_status", "units", "capacity_mw", "share_percent"], _exclusions
+            ["carrier", "zone_status", "units", "capacity_mw", "share_percent"],
+            _exclusions,
         ),
     )
 ]
@@ -406,19 +431,20 @@ _VARIABLE = {
     "offshore_wind": "offshore_wind_speed_cubed_adjusted_mean",
     "photovoltaic": "global_radiation_mean_w_per_m2",
 }
-_CAP_CARRIER = {"onshore_wind": "wind_onshore", "offshore_wind": "wind_offshore"}
+_CAP_CARRIER = {
+    "onshore_wind": "wind_onshore",
+    "offshore_wind": "wind_offshore",
+    "photovoltaic": "solar",
+}
 frames = {}
 for _carrier, _variable in _VARIABLE.items():
     g = generation.filter(F.col("carrier_code") == _carrier)
-    if _carrier in _CAP_CARRIER:
-        c = capacity_asof.filter(F.col("carrier") == _CAP_CARRIER[_carrier]).select(
-            "market_area_code", "local_date", "capacity_net_mw"
-        )
-        g = g.join(c, ["market_area_code", "local_date"]).withColumn(
-            "target", F.col("generation_mwh") / (F.col("capacity_net_mw") * 24.0)
-        )
-    else:
-        g = g.withColumn("target", F.col("generation_mwh"))
+    c = capacity_asof.filter(F.col("carrier") == _CAP_CARRIER[_carrier]).select(
+        "market_area_code", "local_date", "capacity_net_mw"
+    )
+    g = g.join(c, ["market_area_code", "local_date"]).withColumn(
+        "target", F.col("generation_mwh") / (F.col("capacity_net_mw") * 24.0)
+    )
     v = zone_weather.select(
         "market_area_code", "local_date", F.col(_variable).alias("proxy")
     ).filter(F.col("proxy").isNotNull())
@@ -543,9 +569,7 @@ _target_zone = (
     .filter(F.col("target_generation_mwh").isNotNull())
     .withColumn("provenance_tier", F.lit("sourced"))
 )
-_capacity_carrier = F.when(F.col("carrier") == "onshore_wind", "wind_onshore").when(
-    F.col("carrier") == "offshore_wind", "wind_offshore"
-)
+_capacity_carrier = lit_map(_CAP_CARRIER)[F.col("carrier")]
 zone_generation = (
     _target_zone.join(
         calendar.select(

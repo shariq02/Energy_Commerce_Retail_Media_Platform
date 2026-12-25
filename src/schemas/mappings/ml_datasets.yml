@@ -40,7 +40,9 @@ calendars:
       - ["2019-01-01", "2019-12-31"]
       - ["2020-01-01", "2020-12-31"]
       - ["2021-01-01", "2021-12-31"]
-  # one ClinVar snapshot a year; the date of a row is the snapshot it is uncertain at
+  # one ClinVar snapshot a year; the date of a row is the snapshot it is uncertain at.
+  # No dataset names it since `clinvar_snapshot_annual` (block `dataset_calendars`); it
+  # stays, because an edit or a removal here changes the fingerprint of every dataset
   clinvar_snapshot:
     train: ["2019-01-01", "2022-12-31"]
     validation: ["2023-01-01", "2023-12-31"]
@@ -202,6 +204,22 @@ calendars:
       - ["2018-01-01", "2019-12-31"]
       - ["2020-01-01", "2021-12-31"]
 
+# Calendars that one dataset owns. Only the dataset that names a calendar hashes it into
+# its build fingerprint; the block `calendars` above is hashed by every dataset.
+dataset_calendars:
+  # the date of a row is the January snapshot it is uncertain at. The rows of the
+  # snapshot of 2026-10-26 (21 days to the next one) fall after the test end and are
+  # excluded; the snapshot of 2026-01 looks 298 days ahead, the others one year
+  clinvar_snapshot_annual:
+    train: ["2019-01-01", "2023-12-31"]
+    validation: ["2024-01-01", "2024-12-31"]
+    test: ["2025-01-01", "2026-06-30"]
+    embargo_days: 1
+    blocks:
+      - ["2021-01-01", "2021-12-31"]
+      - ["2022-01-01", "2022-12-31"]
+      - ["2023-01-01", "2023-12-31"]
+
 cutoffs:
   user_split_percent: [70, 15, 15]
   user_hash_seed: ecrmap-ml-s1
@@ -231,7 +249,7 @@ feature_clocks:
   - state_at_step
   - static_annotation
 
-# Control zone key (MaStR) -> market area code and name. The zone chain of the wind
+# Control zone key (MaStR) -> market area code and name. The zone chain of the wind and solar
 # units reads it; every control zone value of the connection points must be here.
 zone_code_map:
   - ["1000001", fifty_hertz, 50Hertz]
@@ -285,7 +303,8 @@ families:
 # Keys that most datasets share; a dataset that names the key keeps its own value, and
 # `fit` merges one level. `dataset` holds the keys of every dataset, `built_dataset`
 # those of the datasets that are built (not `registered_only`). The library reads this
-# through `apply_defaults`.
+# through `apply_defaults`. `build_revision` (optional) is raised when a build notebook
+# changes the values of a dataset but not its columns, so that the next run builds it.
 defaults:
   dataset:
     dependency_group: 1
@@ -296,6 +315,7 @@ datasets:
   # ---------------------------------------------------------------- energy
   price_daily:
     ecosystem: energy
+    build_revision: 2
     family: market_daily
     grain: [market_area_code, local_date]
     time_col: local_date
@@ -323,6 +343,7 @@ datasets:
     fit: {group_cols: [market_area_code], fold_mode: rolling, calendar_key: quarter_hour, date_col: local_date, impute: true}
   bias:
     ecosystem: energy
+    build_revision: 2
     family: market_daily
     grain: [market_area_code, local_date, forecast_scope]
     time_col: local_date
@@ -338,6 +359,7 @@ datasets:
     fit: {group_cols: [market_area_code, forecast_scope], fold_mode: rolling, calendar_key: energy_daily, date_col: local_date, impute: true}
   load:
     ecosystem: energy
+    build_revision: 2
     family: market_daily
     grain: [market_area_code, local_date, load_kind]
     time_col: local_date
@@ -359,6 +381,7 @@ datasets:
       - {id: load__zone_held_out, keys: [market_area_code, local_date, load_kind], where: "market_area_code != 'de_lu'", group_col: market_area_code}
   zone_generation:
     ecosystem: energy
+    build_revision: 2
     family: unit
     grain: [market_area_code, local_date, carrier]
     time_col: local_date
@@ -1171,15 +1194,15 @@ datasets:
     target_name: target_pathogenic_at_next_snapshot
     label_derived_like: [clinical_significance, clinvar, review, condition]
     provenance_tier: constructed
-    notes: one row per variant and snapshot at which its term is uncertain or conflicting; 1 if the next snapshot calls it pathogenic; the variant features are today's annotation, not as of the snapshot; few snapshots, disclosed
+    notes: one row per variant and snapshot at which its term is uncertain or conflicting; 1 if the next snapshot calls it pathogenic; the variant features are today's annotation, not as of the snapshot; few snapshots, disclosed; train holds the snapshots 2019 to 2023, validation 2024, test 2025 and 2026-01 (its label looks 298 days ahead); the snapshot of 2026-10-26 (21 days to the next) is excluded; the label rate falls from validation to test
     contract:
       overrides:
         variant_key: [key, null, null]
         gene_key: [group, null, null]
         snapshot_ordinal: [flag, null, null]
     label_derived: *variant_label_derived
-    split: {rule: calendar, rule_id: "calendar:clinvar_snapshot", calendar: clinvar_snapshot, date_col: snapshot_date, group_col: variant_key}
-    fit: {group_cols: [], fold_mode: rolling, calendar_key: clinvar_snapshot, date_col: snapshot_date, impute: true}
+    split: {rule: calendar, rule_id: "calendar:clinvar_snapshot_annual", calendar: clinvar_snapshot_annual, date_col: snapshot_date, group_col: variant_key}
+    fit: {group_cols: [], fold_mode: rolling, calendar_key: clinvar_snapshot_annual, date_col: snapshot_date, impute: true}
   trial_termination:
     ecosystem: genomics
     family: trial
@@ -1379,6 +1402,7 @@ datasets:
     fit: {group_cols: [market_area_code], fold_mode: rolling, calendar_key: cross_border, date_col: local_date, impute: true}
   price_volatility:
     ecosystem: energy
+    build_revision: 2
     family: market_daily
     grain: [market_area_code, local_date]
     time_col: local_date
@@ -1394,6 +1418,7 @@ datasets:
     fit: {group_cols: [market_area_code], fold_mode: rolling, calendar_key: energy_daily_week, date_col: local_date, impute: true}
   price_spike:
     ecosystem: energy
+    build_revision: 2
     family: market_daily
     grain: [market_area_code, local_date]
     time_col: local_date

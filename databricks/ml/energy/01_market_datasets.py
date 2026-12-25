@@ -61,6 +61,8 @@ SCOPE_CARRIERS = {
 FORECAST_SCOPES = ["onshore_wind", "offshore_wind", "other", "total"]
 FORECAST_SCOPES = [*FORECAST_SCOPES, "wind_and_photovoltaic"]
 GENERATION_QH = ["onshore_wind", "offshore_wind", "photovoltaic"]
+# the last German nuclear plants stopped on this day; the source stops the series later
+NUCLEAR_LAST_DAY = "2023-04-15"
 PRICE_LAGS, GENERATION_LAGS, LOAD_LAGS = [2, 7, 14, 28], [2, 7], [2, 7, 14]
 PV_LAGS, QH_LAG_DAYS, EVENT_LAGS = [2, 7], [2, 7], [2, 3, 7, 14]
 CALENDAR_FROM, CALENDAR_TO = "2013-01-01", "2027-12-31"
@@ -230,13 +232,31 @@ _daily_price = _daily_price.unionByName(
     .crossJoin(spark.createDataFrame([(t,) for t in TSOS], "market_area_code string"))
     .select("market_area_code", "local_date", "price_eur_per_mwh")
 )
-_generation = (
-    balance.filter(
-        (F.col("component_kind") == "generation") & (F.col("interval_reference") == DAY)
+_generation_rows = balance.filter(
+    (F.col("component_kind") == "generation") & (F.col("interval_reference") == DAY)
+).select("market_area_code", "local_date", "carrier_code", "energy_mwh")
+# after the last day the nuclear generation is 0, not unknown: each day with a reported
+# generation gets a row of 0 MWh (a sum with a reported value does not change)
+_nuclear_zero = (
+    _generation_rows.filter(
+        (F.col("market_area_code") == MARKET_AREA)
+        & (F.col("local_date") > F.lit(NUCLEAR_LAST_DAY).cast("date"))
+        & F.col("energy_mwh").isNotNull()
     )
-    .groupBy("market_area_code", "local_date")
+    .select("market_area_code", "local_date")
+    .distinct()
+    .withColumn("carrier_code", F.lit("nuclear"))
+    .withColumn("energy_mwh", F.lit(0.0))
+)
+daily_generation = (
+    _generation_rows.unionByName(_nuclear_zero)
+    .groupBy("market_area_code", "local_date", "carrier_code")
+    .agg(F.sum("energy_mwh").alias("mwh"))
+)
+_generation = (
+    daily_generation.groupBy("market_area_code", "local_date")
     .pivot("carrier_code", CARRIERS)
-    .agg(F.sum("energy_mwh"))
+    .agg(F.sum("mwh"))
 )
 for _c in CARRIERS:
     _generation = _generation.withColumnRenamed(_c, f"generation_{_c}_mwh")
@@ -679,17 +699,10 @@ BLOCKS["redispatch"] = [
 # COMMAND ----------
 
 # DBTITLE 1,Targets -- forecast bias per scope and day
-_realised_carrier = (
-    balance.filter(
-        (F.col("component_kind") == "generation") & (F.col("interval_reference") == DAY)
-    )
-    .groupBy("market_area_code", "local_date", "carrier_code")
-    .agg(F.sum("energy_mwh").alias("mwh"))
-)
 _parts = []
 for _scope, (_carriers, _status) in SCOPE_CARRIERS.items():
     _parts.append(
-        _realised_carrier.filter(F.col("carrier_code").isin(*_carriers))
+        daily_generation.filter(F.col("carrier_code").isin(*_carriers))
         .groupBy("market_area_code", "local_date")
         .agg(
             F.sum("mwh").alias("realised_mwh"),

@@ -435,9 +435,6 @@ for eco in ECOSYSTEMS:
             orphan == 0,
             f"rows_without_partition={orphan}",
         )
-        time_cols = [
-            r["column_name"] for r in contract_rows(eco, ds) if r["role"] == "time"
-        ]
         split_rule = dataset_spec(ds)["split"]
         if split_rule["rule"] == "calendar":
             # a row without a date has no place on the calendar; it is excluded, never
@@ -453,17 +450,18 @@ for eco in ECOSYSTEMS:
                 f"undated_rows={undated}",
             )
         need = int(d["embargo_days"] or 0)
-        if not time_cols or not need:
+        if not need:
             audit(
                 LEAKAGE,
                 eco,
                 ds,
                 "embargo_respected",
                 True,
-                "no time axis or no embargo required",
+                "no embargo required",
             )
             continue
-        t = F.col(time_cols[0]).cast("date")
+        # the date column of the split: in the contract it can have the role `key`
+        t = F.col(split_rule["date_col"]).cast("date")
         data = read_dataset(ds)
         # a dataset that unions series families splits each family on its own calendar
         families = ["series_family"] if "series_family" in data.columns else []

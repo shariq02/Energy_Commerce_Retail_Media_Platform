@@ -163,17 +163,21 @@ NEVER_FILLED = (
 )
 
 # Split calendars: (start, end) per partition; end None means open. All values come
-# from the spec file.
+# from the spec file. `dataset_calendars` holds calendars that one dataset owns: only
+# that dataset hashes them into its build fingerprint (`build_fingerprint`), so a
+# change there rebuilds no other dataset. The block `calendars` is hashed by all.
+_DATASET_CALENDARS = ML_SPEC.get("dataset_calendars", {})
+_ALL_CALENDARS = {**ML_SPEC["calendars"], **_DATASET_CALENDARS}
 SPLIT_CALENDARS = {
     key: {part: tuple(cal[part]) for part in ("train", "validation", "test")}
-    for key, cal in ML_SPEC["calendars"].items()
+    for key, cal in _ALL_CALENDARS.items()
 }
 # Embargo in days between partitions: label horizon plus the realised lag.
-EMBARGO_DAYS = {key: cal["embargo_days"] for key, cal in ML_SPEC["calendars"].items()}
+EMBARGO_DAYS = {key: cal["embargo_days"] for key, cal in _ALL_CALENDARS.items()}
 # Rolling-origin validation blocks inside the training partition.
 ROLLING_BLOCKS = {
     key: [tuple(block) for block in cal["blocks"]]
-    for key, cal in ML_SPEC["calendars"].items()
+    for key, cal in _ALL_CALENDARS.items()
 }
 _CUTOFFS = ML_SPEC["cutoffs"]
 USER_SPLIT_PERCENT = tuple(_CUTOFFS["user_split_percent"])
@@ -818,24 +822,30 @@ def build_fingerprint(dataset_id: str, frame: DataFrame | None = None) -> str:
     notes are text only), the calendars and cutoffs, the constants of the fit and
     `BUILD_LOGIC_VERSION`. With the assembled frame, a hash of its column names and
     types follows after a dot: a feature added in a notebook changes the fingerprint
-    although the spec file does not change."""
+    although the spec file does not change. A notebook change that alters only values
+    is not seen: raise `build_revision` of the dataset in the spec file. A calendar of
+    `dataset_calendars` is hashed with the dataset that names it, and with no other."""
     spec = {k: v for k, v in dataset_spec(dataset_id).items() if k != "notes"}
-    specification = _short_hash(
-        {
-            "spec": spec,
-            "calendars": ML_SPEC["calendars"],
-            "cutoffs": ML_SPEC["cutoffs"],
-            "constants": [
-                DATASET_VERSION,
-                SPLIT_VERSION,
-                NULL_DROP_THRESHOLD,
-                CATEGORY_MIN_COUNT,
-                CATEGORY_MAX_LEVELS,
-                MIN_REALISED_LAG_DAYS,
-                BUILD_LOGIC_VERSION,
-            ],
-        }
-    )
+    named = {(spec.get("split") or {}).get("calendar")}
+    named.add((spec.get("fit") or {}).get("calendar_key"))
+    hashed = {
+        "spec": spec,
+        "calendars": ML_SPEC["calendars"],
+        "cutoffs": ML_SPEC["cutoffs"],
+        "constants": [
+            DATASET_VERSION,
+            SPLIT_VERSION,
+            NULL_DROP_THRESHOLD,
+            CATEGORY_MIN_COUNT,
+            CATEGORY_MAX_LEVELS,
+            MIN_REALISED_LAG_DAYS,
+            BUILD_LOGIC_VERSION,
+        ],
+    }
+    own = {k: _DATASET_CALENDARS[k] for k in sorted(named & set(_DATASET_CALENDARS))}
+    if own:
+        hashed["dataset_calendars"] = own
+    specification = _short_hash(hashed)
     if frame is None:
         return specification
     return f"{specification}.{_short_hash(sorted(frame.dtypes))}"

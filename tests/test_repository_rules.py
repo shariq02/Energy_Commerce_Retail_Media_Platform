@@ -86,6 +86,7 @@ CALENDARS = [
     "redispatch",
     "honda",
     "clinvar_snapshot",
+    "clinvar_snapshot_annual",
     "trial_start",
     "faers_quarter",
     "cross_border",
@@ -1007,6 +1008,36 @@ def test_the_new_calendars_close_each_partition_on_their_own_dates(ml):
     assert f("2025-09-01", "cross_border") == "validation"
     assert f("2024-12-01", "buildout_month") == "embargo"
     assert f("2025-01-01", "buildout_month") == "validation"
+
+
+def test_the_annual_clinvar_calendar_ends_the_test_before_the_short_snapshot(ml):
+    f = ml["partition_for_date_py"]
+    assert f("2023-01-01", "clinvar_snapshot_annual") == "train"
+    assert f("2024-01-01", "clinvar_snapshot_annual") == "validation"
+    assert f("2025-01-01", "clinvar_snapshot_annual") == "test"
+    assert f("2026-01-01", "clinvar_snapshot_annual") == "test"
+    assert f("2026-10-26", "clinvar_snapshot_annual") == "excluded"
+    spec = ml["ML_SPEC"]["datasets"]["variant_reclassification"]
+    assert spec["split"]["calendar"] == "clinvar_snapshot_annual"
+    assert spec["fit"]["calendar_key"] == "clinvar_snapshot_annual"
+
+
+def test_no_calendar_is_defined_in_both_calendar_blocks(ml):
+    shared = set(ml["ML_SPEC"]["calendars"])
+    assert not shared & set(ml["ML_SPEC"]["dataset_calendars"])
+
+
+def test_a_dataset_calendar_changes_the_fingerprint_of_its_dataset_only(
+    ml, monkeypatch
+):
+    fingerprint = ml["build_fingerprint"]
+    owner = "variant_reclassification"
+    others = ("price_daily", "next_item_rees46", "benchmark_maps", "citation_class")
+    before = {name: fingerprint(name) for name in (owner, *others)}
+    calendar = ml["_DATASET_CALENDARS"]["clinvar_snapshot_annual"]
+    monkeypatch.setitem(calendar, "embargo_days", calendar["embargo_days"] + 1)
+    assert fingerprint(owner) != before[owner]
+    assert all(fingerprint(name) == before[name] for name in others)
 
 
 def test_a_source_split_carves_its_validation_by_gene_or_protein_group(ml):
@@ -3114,6 +3145,23 @@ def test_the_build_fingerprint_follows_the_spec_the_constants_and_the_frame(
     assert framed != fingerprint("benchmark_maps", retyped)
 
 
+def test_the_build_revision_of_a_dataset_changes_its_fingerprint(ml, monkeypatch):
+    """A notebook change that alters only values is seen through this key."""
+    spec = ml["ML_SPEC"]["datasets"]["price_daily"]
+    before = ml["build_fingerprint"]("price_daily")
+    monkeypatch.setitem(spec, "build_revision", spec["build_revision"] + 1)
+    assert ml["build_fingerprint"]("price_daily") != before
+
+
+def test_a_split_with_an_embargo_names_its_date_column(ml):
+    """The gate measures the embargo on this column."""
+    for ecosystem in ml["ML_SCHEMAS"]:
+        for name in ml["built_datasets"](ecosystem):
+            embargo = ml["split_columns"](name)[9]
+            split = ml["ML_SPEC"]["datasets"][name]["split"]
+            assert not embargo or split.get("date_col"), name
+
+
 def test_a_dataset_is_stale_with_another_or_no_stored_fingerprint(ml, monkeypatch):
     class _Rows:
         def __init__(self, rows):
@@ -3393,6 +3441,22 @@ _MARKERS = [
         "gate/01_ml_gates.py",
         ['dataset_spec(ds).get("min_labelled_rows", MIN_LABELLED_ROWS)'],
         ["< MIN_LABELLED_ROWS"],
+    ),
+    (
+        # a date column in the grain has the role `key`, so the split names the column
+        "gate/01_ml_gates.py",
+        ['F.col(split_rule["date_col"]).cast("date")', "if not need:"],
+        ["no time axis or no embargo required", 'r["role"] == "time"'],
+    ),
+    (
+        "energy/01_market_datasets.py",
+        ["_generation_rows.unionByName(_nuclear_zero)", "daily_generation.filter("],
+        ["_realised_carrier"],
+    ),
+    (
+        "energy/03_zone_and_weather_datasets.py",
+        ['"photovoltaic": "solar"', "lit_map(_CAP_CARRIER)"],
+        [],
     ),
     (
         "gate/01_ml_gates.py",
