@@ -47,6 +47,7 @@ REQUEST_ID = ""  # empty gives a new request id
 # COMMAND ----------
 
 # DBTITLE 1,Run identity
+require_spark_session("the first read")
 rid = model_run_id()
 
 # COMMAND ----------

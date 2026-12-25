@@ -75,6 +75,7 @@ MARKER = os.path.join(FOLDER, "libraries_ok.json")
 # COMMAND ----------
 
 # DBTITLE 1,Create the volume
+require_spark_session("the first read")
 spark.sql(f"CREATE SCHEMA IF NOT EXISTS {CATALOG}.{VOLUME_SCHEMA}")
 spark.sql(f"CREATE VOLUME IF NOT EXISTS {CATALOG}.{VOLUME_SCHEMA}.{LIBRARY_VOLUME}")
 os.makedirs(FOLDER, exist_ok=True)

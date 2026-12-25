@@ -44,6 +44,7 @@ RETRAIN = False
 
 # DBTITLE 1,Run identity
 COMPONENT = "models/train/01_train"
+require_spark_session("the first read")
 rid = model_run_id()
 failed = []
 skipped = []
@@ -52,9 +53,11 @@ start_log_batch()  # the check rows of the tasks are appended once, before the g
 
 def run_tasks(tasks):
     """Run each task; a failure is recorded and the next task still runs. A task
-    that finished earlier with the same data and settings is skipped."""
+    that finished earlier with the same data and settings is skipped. A lost Spark
+    session stops the notebook."""
     for t in tasks:
         task_id = t["task_id"]
+        require_spark_session(task_id)
         try:
             if not RETRAIN and train_is_current(task_id, rid, SMOKE):
                 skipped.append(task_id)

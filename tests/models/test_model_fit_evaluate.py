@@ -98,6 +98,37 @@ def test_the_stack_of_a_waiting_candidate_is_printed(lib, capsys):
     assert "sleep" in out
 
 
+# --- the Spark session check --------------------------------------------------------
+
+
+def _closed_session(query):
+    raise ConnectionError("closed")
+
+
+def test_an_open_session_passes_the_check(lib, monkeypatch):
+    queries = []
+
+    def sql(query):
+        queries.append(query)
+        return SimpleNamespace(collect=list)
+
+    monkeypatch.setitem(lib, "spark", SimpleNamespace(sql=sql))
+    lib["require_spark_session"]("task.one")
+    assert queries == ["SELECT 1"]
+
+
+def test_a_closed_session_stops_the_task_loop_before_the_first_task(lib, monkeypatch):
+    started = []
+    monkeypatch.setitem(lib, "spark", SimpleNamespace(sql=_closed_session))
+    monkeypatch.setitem(lib, "default_task_ids", lambda: ["task.one", "task.two"])
+    monkeypatch.setitem(
+        lib, "score_default_request", lambda task_id, rid: started.append(task_id)
+    )
+    with pytest.raises(RuntimeError, match=r"before task\.one \(ConnectionError\)"):
+        lib["score_default_requests"]("run-1")
+    assert started == []
+
+
 # --- stage times ------------------------------------------------------------------
 
 

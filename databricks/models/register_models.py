@@ -55,6 +55,7 @@ print(f"OK  repository root: {REPO_ROOT}")
 # COMMAND ----------
 
 # DBTITLE 1,Run identity
+require_spark_session("the first read")
 rid = model_run_id()
 start_log_batch()  # the check rows are appended once, before the findings read them
 

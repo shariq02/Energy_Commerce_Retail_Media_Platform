@@ -31,6 +31,7 @@ OWNER_DECISIONS = {}
 # COMMAND ----------
 
 # DBTITLE 1,Run identity
+require_spark_session("the first read")
 rid = model_run_id()
 
 # COMMAND ----------

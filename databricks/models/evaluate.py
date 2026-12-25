@@ -44,6 +44,7 @@ REEVALUATE = False
 
 # DBTITLE 1,Run identity
 COMPONENT = "models/evaluate/01_evaluate"
+require_spark_session("the first read")
 rid = model_run_id()
 failed = []
 skipped = []
@@ -52,9 +53,11 @@ start_log_batch()  # the check rows of the tasks are appended once, before the g
 
 def evaluate_tasks(tasks):
     """Evaluate each task; a failure is recorded and the next task still runs. A task
-    that was evaluated earlier with the same inputs is skipped."""
+    that was evaluated earlier with the same inputs is skipped. A lost Spark session
+    stops the notebook."""
     for t in tasks:
         task_id = t["task_id"]
+        require_spark_session(task_id)
         try:
             if not REEVALUATE and evaluation_is_current(task_id, rid, SMOKE):
                 skipped.append(task_id)
@@ -75,6 +78,7 @@ evaluate_tasks(tasks_of(("regression", "classification", "multiclass")))
 
 # DBTITLE 1,Check-only datasets, scored by the model of another task
 for _name, _entry in CHECK_ONLY.items():
+    require_spark_session(_entry["task_id"])
     try:
         if not REEVALUATE and check_only_is_current(_name, rid, SMOKE):
             skipped.append(_entry["task_id"])

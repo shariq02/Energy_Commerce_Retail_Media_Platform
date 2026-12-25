@@ -3602,6 +3602,15 @@ def test_training_and_evaluation_run_every_task_through_the_task_file():
         assert re.search(r"^(RETRAIN|REEVALUATE) = False$", text, re.MULTILINE), name
 
 
+@pytest.mark.parametrize("path", _MODEL_NOTEBOOKS, ids=_mrel)
+def test_every_model_notebook_checks_the_spark_session_first(path):
+    text = _read(path)
+    check = text.find('require_spark_session("the first read")')
+    assert check >= 0, _mrel(path)
+    first_use = re.search(r"^(rid = model_run_id\(|spark\.)", text, re.MULTILINE)
+    assert first_use and check < first_use.start(), _mrel(path)
+
+
 @pytest.mark.parametrize("path", _MODEL_FILES, ids=_mrel)
 def test_no_model_file_reads_a_widget(path):
     assert "dbutils.widgets" not in _read(path), _mrel(path)

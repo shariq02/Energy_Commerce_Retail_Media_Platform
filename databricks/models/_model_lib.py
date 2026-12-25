@@ -2052,6 +2052,18 @@ def _keep_session_open() -> None:
         print(f"WARN Spark session not reached: {type(exc).__name__}")
 
 
+def require_spark_session(where: str) -> None:
+    """Stop the notebook when the Spark session does not answer. Called outside the
+    `try` of a task loop, so a lost session is not recorded as a failed task."""
+    try:
+        spark.sql("SELECT 1").collect()
+    except Exception as exc:
+        raise RuntimeError(
+            f"the Spark session does not answer before {where} "
+            f"({type(exc).__name__}); start a new session and run the notebook again"
+        ) from exc
+
+
 def with_progress(items, total: int, label: str):
     """The items of a long loop, with one line every STACK_PRINT_SECONDS."""
     last = _time.time()
@@ -10610,6 +10622,7 @@ def reproduce_ecosystem(ecosystem: str, rid: str) -> list:
         tid = task["task_id"]
         if tid not in by_task:
             continue
+        require_spark_session(tid)
         try:
             got = reproduce_task(tid, by_task[tid], rid)
         # a failed task gets failed check rows; the other tasks still run
@@ -10928,6 +10941,7 @@ def score_default_requests(rid: str):
     at most DEFAULT_ROW_LIMIT rows. A task that fails is listed; the others run."""
     results, failed = [], []
     for task_id in default_task_ids():
+        require_spark_session(task_id)
         started = _time_request.monotonic()
         try:
             out = score_default_request(task_id, rid)
@@ -12216,6 +12230,7 @@ def operate_ecosystem(ecosystem: str, rid: str, step: str, redo: bool = False) -
     run = profile_entry if step == "profile" else monitor_entry
     failed = []
     for entry in sorted(operate_entries(ecosystem), key=lambda e: e["task_id"]):
+        require_spark_session(entry["task_id"])
         try:
             out = run(entry, rid, spec, redo)
             label = "SKIP" if "skipped" in out else "OK  "
