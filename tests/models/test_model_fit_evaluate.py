@@ -8,9 +8,10 @@ Loaded through `tests/_notebook_loader.py`. The shared library (tasks, tables, f
 findings text and flags, skip rule), the known-answer metrics, the baselines and the
 other fit helpers, the candidate guard (time limit, stack print and the recorded
 outcome of a slow candidate, with fake record functions), the evaluation (resampling,
-scoring per paradigm, flag rules, findings text, partition integrity) and the all-rows
+scoring per paradigm, flag rules, findings text, partition integrity), the all-rows
 path (the size rule, the Spark settings, the encoder figures, the structure of the Spark
-runner). No Spark session and no stored model is used.
+runner) and the long notebooks (a lost session, a continued task, the override lists, the
+run times; the session is a small fake). No Spark session and no stored model is used.
 """
 
 from __future__ import annotations
@@ -43,9 +44,27 @@ def c():
     return load_model_common()
 
 
+class _FakeSession:
+    """A Spark session that answers until it is closed."""
+
+    def __init__(self):
+        self.open = True
+        self.settings = {}
+        self.conf = SimpleNamespace(set=self.settings.__setitem__)
+
+    def sql(self, _query):
+        if not self.open:
+            raise ConnectionError("closed")
+        return SimpleNamespace(collect=list)
+
+    def stop(self):
+        self.open = False
+
+
 @pytest.fixture
 def recorded(lib, monkeypatch):
     rows = []
+    monkeypatch.setitem(lib, "spark", _FakeSession())
     monkeypatch.setitem(lib, "missing_libraries", lambda requires: [])
     monkeypatch.setitem(lib, "record_result", lambda *args: rows.append(args))
     monkeypatch.setitem(lib, "log_candidate_to_mlflow", lambda *args: ("run-1", "ok"))
@@ -53,7 +72,7 @@ def recorded(lib, monkeypatch):
 
 
 def _candidate_context():
-    return SimpleNamespace(task_id="task.one")
+    return SimpleNamespace(task_id="task.one", fingerprint=lambda: "fp")
 
 
 # --- limit by family --------------------------------------------------------------
@@ -180,6 +199,412 @@ def test_a_candidate_inside_the_limit_is_recorded_as_ok(lib, recorded):
     )
     assert metrics == {"pr_auc": 0.5}
     assert [row[4] for row in recorded] == ["ok"]
+    assert "fingerprint=fp" in recorded[0][7]
+
+
+# --- the long notebooks: a lost session and a continued task --------------------------
+
+
+@pytest.fixture
+def long_run(lib, monkeypatch):
+    """The result rows, the fits and the new sessions of a notebook run on fakes."""
+    run = SimpleNamespace(rows=[], fits=[], opened=[], flushed=[], replaceable=True)
+
+    def new_session():
+        session = _FakeSession()
+        session.open = run.replaceable
+        run.opened.append(session)
+        return session
+
+    def record(ctx, name, family, stage, status, metrics, n_rows, detail, *rest):
+        run.rows.append(
+            {
+                "model_name": name,
+                "stage": stage,
+                "status": status,
+                "artifact_status": rest[1],
+                "frozen_delta_version": ctx.frozen_version,
+                "detail": detail,
+                "metric": "mae",
+                "value": metrics.get("mae"),
+            }
+        )
+        ctx.summary.append((name, stage, status, metrics.get("mae")))
+
+    def interrupted(ctx, table):
+        names = lib["_SESSION"]["saved"] if ctx.redo else None
+        kept = lib["reusable_models"](
+            run.rows, ctx.frozen_version, ctx.fingerprint(), names
+        )
+        run.rows[:] = [r for r in run.rows if r["model_name"] in kept]
+        return kept
+
+    counts = {"replaced": 0, "at_task": 0, "at_attempt": 0, "finished": 0}
+    monkeypatch.setitem(lib, "_SESSION", {**counts, "saved": set()})
+    monkeypatch.setitem(lib, "RUN_TIMES", [])
+    monkeypatch.setitem(lib, "KEPT_MODELS", [])
+    monkeypatch.setitem(lib, "spark", _FakeSession())
+    monkeypatch.setitem(lib, "_new_spark_session", new_session)
+    monkeypatch.setitem(lib, "flush_log_batch", lambda: run.flushed.append(True))
+    monkeypatch.setitem(lib, "record_result", record)
+    monkeypatch.setitem(lib, "interrupted_models", interrupted)
+    monkeypatch.setitem(lib, "record_task_context", lambda *args, **kw: None)
+    monkeypatch.setitem(lib, "check", lambda *args, **kw: None)
+    monkeypatch.setitem(lib, "log_candidate_to_mlflow", lambda *args: ("run-1", "ok"))
+    return run
+
+
+def _training(lib, run, models, lost=(), outlived=(), fingerprint="fp", redo=False):
+    """A task with a baseline and these models. The session ends in the fit of a model
+    of `lost`, once per entry; a model of `outlived` is fitted all the same."""
+    lost = list(lost)
+
+    def one():
+        ctx = SimpleNamespace(
+            task_id="task.one",
+            ecosystem="energy",
+            smoke=False,
+            frozen_version=1,
+            primary_metric="mae",
+            summary=[],
+            redo=redo,
+            component="c",
+            rid="r",
+            fingerprint=lambda: fingerprint,
+        )
+
+        def fit(name):
+            run.fits.append(name)
+            if name in outlived:
+                lib["spark"].open = False
+            if name in lost:
+                lost.remove(name)
+                lib["spark"].open = False
+                raise ConnectionError("cluster terminated")
+            return object(), {"mae": 1.0}, 5
+
+        lib["start_task"](ctx)
+        for name in ("base", *models):
+            stage = "baseline" if name == "base" else "candidate"
+            lib["run_candidate"](
+                ctx, name, "tabular", lambda name=name: fit(name), stage=stage
+            )
+        lib["finish_task"](ctx)
+        return "trained"
+
+    return one
+
+
+def _stored(run):
+    return sorted((r["model_name"], r["status"]) for r in run.rows)
+
+
+def test_a_task_continues_with_its_missing_models_in_a_new_session(lib, long_run):
+    one = _training(lib, long_run, ("a", "b", "c"), lost=("b",))
+    assert lib["run_saved"]("task.one", one) is None
+    assert long_run.fits == ["base", "a", "b", "base", "b", "c"]
+    assert _stored(long_run) == [(n, "ok") for n in ("a", "b", "base", "c")]
+    assert len(long_run.opened) == 1
+    assert lib["spark"] is long_run.opened[0]
+    assert lib["spark"].settings == {"spark.sql.session.timeZone": "UTC"}
+    assert lib["KEPT_MODELS"] == ["task.one (a)"]
+    assert long_run.flushed == [True]
+
+
+def test_a_fit_that_outlives_the_session_is_stored_without_a_new_fit(lib, long_run):
+    one = _training(lib, long_run, ("a", "b"), outlived=("a",))
+    assert lib["run_saved"]("task.one", one) is None
+    assert long_run.fits == ["base", "a", "b"]
+    assert _stored(long_run) == [(n, "ok") for n in ("a", "b", "base")]
+    assert len(long_run.opened) == 1
+
+
+def test_an_open_session_is_not_replaced(lib, long_run):
+    assert lib["run_saved"]("task.one", _training(lib, long_run, ("a",))) is None
+    assert long_run.opened == []
+
+
+def test_the_second_loss_in_one_task_fails_it_and_the_next_task_runs(lib, long_run):
+    one = _training(lib, long_run, ("a",), lost=("a", "a"))
+    error = lib["run_saved"]("task.one", one)
+    assert "ended twice" in error and "cluster terminated" in error
+    assert ("a", "failed") not in _stored(long_run)
+    assert lib["run_saved"]("task.two", lambda: "trained") is None
+    assert len(long_run.opened) == 2
+
+
+def test_without_a_new_session_the_notebook_stops_and_a_later_run_continues(
+    lib, long_run
+):
+    assert lib["run_saved"]("task.zero", lambda: "trained") is None
+    long_run.replaceable = False
+    one = _training(lib, long_run, ("a", "b"), lost=("b",))
+    with pytest.raises(lib["SparkSessionStop"], match=r"1 task\(s\).*with task\.one"):
+        lib["run_saved"]("task.one", one)
+    assert len(long_run.opened) == 2
+    assert _stored(long_run) == [("a", "ok"), ("base", "ok")]
+    lib["spark"] = _FakeSession()
+    long_run.fits.clear()
+    assert lib["run_saved"]("task.one", one) is None
+    assert long_run.fits == ["base", "b"]
+
+
+def test_an_ended_session_that_the_builder_returns_is_closed_first(
+    lib, long_run, monkeypatch
+):
+    ended = lib["spark"]
+    ended.open = False
+    ended.stopped = False
+
+    def stop():
+        ended.stopped = True
+
+    ended.stop = stop
+    monkeypatch.setitem(
+        lib,
+        "_new_spark_session",
+        lambda: _FakeSession() if ended.stopped else ended,
+    )
+    lib["ensure_spark_session"]("task.one")
+    assert lib["spark"] is not ended
+    assert lib["_SESSION"]["replaced"] == 1
+
+
+def test_changed_settings_train_every_model_again(lib, long_run):
+    lib["run_saved"]("task.one", _training(lib, long_run, ("a", "b")))
+    long_run.fits.clear()
+    changed = _training(lib, long_run, ("a", "b"), fingerprint="new")
+    assert lib["run_saved"]("task.one", changed) is None
+    assert long_run.fits == ["base", "a", "b"]
+
+
+def test_a_named_task_trains_from_the_beginning_and_keeps_its_own_models(lib, long_run):
+    lib["run_saved"]("task.one", _training(lib, long_run, ("a", "b")))
+    long_run.fits.clear()
+    one = _training(lib, long_run, ("a", "b"), lost=("b",), redo=True)
+    assert lib["run_saved"]("task.one", one) is None
+    assert long_run.fits == ["base", "a", "b", "base", "b"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"stage": "baseline"},
+        {"status": "failed"},
+        {"artifact_status": "none"},
+        {"frozen_delta_version": 2},
+        {"detail": "seconds=1.0"},
+        {"detail": None},
+    ],
+)
+def test_only_a_complete_model_with_the_same_inputs_is_kept(c, change):
+    row = {
+        "model_name": "a",
+        "stage": "candidate",
+        "status": "ok",
+        "artifact_status": "ok",
+        "frozen_delta_version": 1,
+        "detail": "seconds=1.0; fingerprint=fp",
+        "metric": "mae",
+        "value": 1.0,
+    }
+    assert c["reusable_models"]([row], 1, "fp") == {"a": {"mae": 1.0}}
+    assert c["reusable_models"]([row], 1, "fp", names=set()) == {}
+    assert c["reusable_models"]([{**row, **change}], 1, "fp") == {}
+
+
+def _registered(task_id, version=1):
+    return {
+        "task_id": task_id,
+        "model_name": "m",
+        "role": "selected",
+        "version": version,
+        "lifecycle_status": "registered",
+        "validation_value": 1.0,
+    }
+
+
+def _checked(entry, processor="cpu", status="passed"):
+    return {
+        "task_id": entry["task_id"],
+        "model_name": entry["model_name"],
+        "role": entry["role"],
+        "registry_version": entry["version"],
+        "processor_type": processor,
+        "reload_status": "ok",
+        "rescore_status": "matched",
+        "gap_relative": 0.0,
+        "status": status,
+    }
+
+
+@pytest.fixture
+def registry(lib, long_run, monkeypatch):
+    """Two registered models, their stored checks and the checks that ran."""
+    ids = [t["task_id"] for t in lib["TASKS"] if t["ecosystem"] == "energy"][:2]
+    reg = SimpleNamespace(
+        ids=ids,
+        entries=[_registered(i) for i in ids],
+        checks=[],
+        calls=[],
+        lost=[],
+        deleted=[],
+    )
+
+    def reproduce(task_id, entries, rid):
+        reg.calls.append(task_id)
+        if task_id in reg.lost:
+            reg.lost.remove(task_id)
+            lib["spark"].open = False
+            raise ConnectionError("cluster terminated")
+        return [_checked(e) for e in entries]
+
+    env = {"processor_type": "cpu", "python_version": "3", "library_versions": "{}"}
+    monkeypatch.setitem(lib, "registry_rows", lambda eco: reg.entries)
+    monkeypatch.setitem(lib, "check_rows", lambda eco: list(reg.checks))
+    monkeypatch.setitem(lib, "environment_record", lambda: env)
+    monkeypatch.setitem(lib, "reproduce_task", reproduce)
+    monkeypatch.setitem(lib, "record_checks", lambda eco, rows: reg.checks.extend(rows))
+    monkeypatch.setitem(
+        lib, "delete_model_rows", lambda table, eco, where: reg.deleted.append(where)
+    )
+    return reg
+
+
+def test_the_checks_of_a_task_are_stored_before_the_next_task(lib, registry, long_run):
+    first, second = registry.ids
+    registry.lost = [second]
+    long_run.replaceable = False
+    with pytest.raises(lib["SparkSessionStop"]):
+        lib["reproduce_ecosystem"]("energy", "r1")
+    assert [c["task_id"] for c in registry.checks] == [first]
+    lib["spark"] = _FakeSession()
+    registry.calls.clear()
+    rows = lib["reproduce_ecosystem"]("energy", "r2")
+    assert registry.calls == [second]
+    assert [r["task_id"] for r in rows] == [first, second]
+
+
+def test_a_check_continues_after_a_lost_session(lib, registry):
+    first, second = registry.ids
+    registry.lost = [second]
+    rows = lib["reproduce_ecosystem"]("energy", "r1")
+    assert registry.calls == [first, second, second]
+    assert {r["status"] for r in rows} == {"passed"}
+
+
+def test_a_passed_check_runs_again_when_it_is_named_or_its_version_changed(
+    lib, registry
+):
+    first, second = registry.ids
+    registry.checks = [_checked(e) for e in registry.entries]
+    assert len(lib["reproduce_ecosystem"]("energy", "r1")) == 2
+    assert registry.calls == []
+    lib["reproduce_ecosystem"]("energy", "r2", (first,))
+    assert registry.calls == [first]
+    registry.calls.clear()
+    registry.entries = [_registered(first), _registered(second, version=2)]
+    lib["reproduce_ecosystem"]("energy", "r3")
+    assert registry.calls == [second]
+
+
+def test_a_failed_or_other_processor_check_is_not_kept(lib, registry):
+    one, two = registry.entries
+    registry.checks = [_checked(one, status="failed"), _checked(two, processor="arm")]
+    lib["reproduce_ecosystem"]("energy", "r1")
+    assert registry.calls == registry.ids
+    assert registry.deleted == []
+
+
+def test_the_checks_of_an_entry_that_is_not_registered_are_removed(lib, registry):
+    registry.checks = [_checked(_registered("gone.task"))]
+    lib["reproduce_ecosystem"]("energy", "r1")
+    entry = "(task_id = 'gone.task' AND model_name = 'm' AND role = 'selected')"
+    assert registry.deleted == [f"processor_type = 'cpu' AND ({entry})"]
+
+
+def test_the_operate_step_continues_and_reads_the_override_list(
+    lib, long_run, monkeypatch
+):
+    ids = [t["task_id"] for t in lib["TASKS"] if t["ecosystem"] == "energy"][:3]
+    lost, calls = [ids[1]], []
+
+    def profile(entry, rid, spec, redo):
+        calls.append((entry["task_id"], redo))
+        if entry["task_id"] in lost:
+            lost.remove(entry["task_id"])
+            lib["spark"].open = False
+            raise ConnectionError("cluster terminated")
+        if entry["task_id"] == ids[2]:
+            raise ValueError("bad frame")
+        return {"rows": 1}
+
+    empty = SimpleNamespace(collect=list)
+    entries = [{"task_id": i, "model_name": "m"} for i in ids]
+    monkeypatch.setitem(lib, "read_model", lambda table, ecosystem: empty)
+    monkeypatch.setitem(lib, "operate_spec_from_rows", lambda rows: {})
+    monkeypatch.setitem(lib, "operate_entries", lambda eco: entries)
+    monkeypatch.setitem(lib, "profile_entry", profile)
+    failed = lib["operate_ecosystem"]("energy", "r1", "profile", (ids[0],))
+    assert failed == [(ids[2], "ValueError: bad frame")]
+    assert sorted(calls) == sorted(
+        [(ids[0], True), (ids[1], False), (ids[1], False), (ids[2], False)]
+    )
+
+
+# --- the long notebooks: override lists and run times ----------------------------------
+
+
+def test_an_override_list_names_a_dataset_a_task_or_everything(c):
+    task = "train_arrival_delay.minutes"
+    other = "train_arrival_delay.delay"
+    assert not c["redo_task"](task, ())
+    assert c["redo_task"](task, ("train_arrival_delay",))
+    assert c["redo_task"](other, ("train_arrival_delay",))
+    assert c["redo_task"](task, (task,)) and not c["redo_task"](other, (task,))
+    assert c["redo_task"](task, ("all",))
+    for names in ((), ("train_arrival_delay",), (task,), ("all",)):
+        c["check_redo_names"]("RETRAIN", names, c["TASKS"])
+
+
+def test_a_wrong_override_list_stops_the_notebook_and_shows_the_name(c):
+    with pytest.raises(RuntimeError, match=r"RETRAIN names no known .*'train_arival'"):
+        c["check_redo_names"]("RETRAIN", ("train_arival",), c["TASKS"])
+    with pytest.raises(TypeError, match="RETRAIN must be a tuple"):
+        c["check_redo_names"]("RETRAIN", "train_arrival_delay", c["TASKS"])
+
+
+def test_the_run_times_name_the_cells_their_tasks_and_the_total(lib, long_run, capsys):
+    assert lib["run_time_text"](3725) == "1:02:05"
+    with lib["timed_cell"]("Survival tasks"):
+        lib["run_saved"]("task.one", lambda: "trained")
+        lib["run_saved"]("task.two", lambda: "skipped")
+    assert "RUN TIME" not in capsys.readouterr().out
+    with lib["timed_cell"]("Merge", last=True):
+        pass
+    out = capsys.readouterr().out.splitlines()
+    first = out.index("RUN TIME (h:mm:ss)") + 1
+    shown = [line.split("  ")[-1] for line in out[first:]]
+    assert shown == [
+        "Survival tasks (done)",
+        "task.one (trained)",
+        "task.two (skipped)",
+        "Merge (done)",
+        "TOTAL since the start of the model library",
+    ]
+
+
+def test_a_failed_cell_prints_the_run_times(lib, long_run, capsys):
+    with pytest.raises(ValueError, match="boom"), lib["timed_cell"]("Guards"):
+        raise ValueError("boom")
+    out = capsys.readouterr().out
+    assert "Guards (failed)" in out
+    assert "TOTAL since the start" in out
+
+
+def test_combined_notes_keep_the_lines_of_every_note(c):
+    notes = c["combined_notes"]({"energy": ["a"]}, {"energy": ["b"], "commerce": ["c"]})
+    assert notes == {"energy": ["a", "b"], "commerce": ["c"]}
 
 
 # --- the shared library -----------------------------------------------------------

@@ -3599,7 +3599,31 @@ def test_training_and_evaluation_run_every_task_through_the_task_file():
         tasks_part = text.split(_GATE_MARK)[0]
         assert "spark.table(" not in tasks_part and "spark.read" not in tasks_part, name
         assert "SMOKE = False" in text, name
-        assert re.search(r"^(RETRAIN|REEVALUATE) = False$", text, re.MULTILINE), name
+
+
+_LONG_NOTEBOOKS = {
+    "train.py": "RETRAIN",
+    "evaluate.py": "REEVALUATE",
+    "register_models.py": "RECHECK",
+    "operate/01_reference_and_monitor.py": "RERUN",
+}
+
+
+@pytest.mark.parametrize(("name", "setting"), _LONG_NOTEBOOKS.items())
+def test_a_long_notebook_has_an_empty_override_list_and_shows_its_run_times(
+    name, setting
+):
+    """The committed list is empty, its names are checked before the first read, and
+    every cell with a loop, a read, a write or a check is timed."""
+    text = _read(_MODELS / name)
+    assert re.search(rf"^{setting} = \(\)$", text, re.MULTILINE)
+    names_checked = text.index(f'check_redo_names("{setting}", {setting}, ')
+    assert names_checked < text.index("require_spark_session(")
+    assert text.count("last=True") == 1
+    untimed = re.findall(
+        r"^(?:for |guard\(|write_model_findings\(|\w+ = \[$)", text, re.MULTILINE
+    )
+    assert not untimed, f"{name}: work outside a timed cell: {untimed}"
 
 
 @pytest.mark.parametrize("path", _MODEL_NOTEBOOKS, ids=_mrel)
@@ -3678,9 +3702,10 @@ def _model_parts() -> dict:
 def test_register_notebook_uses_the_check_functions_and_scores_no_test_data():
     text = _read(_REPRODUCIBILITY)
     assert "%run ./_model_lib" in text
-    assert "reproduce_ecosystem(" in text and "record_checks(" in text
+    assert "reproduce_ecosystem(" in text
     assert "evaluate_by_id(" not in text and "load_bundle(" not in text
     parts = _model_parts()
+    assert "record_checks(ecosystem, found)" in parts["govern"]
     assert "class ReproContext(EvalContext)" in parts["evaluate"]
     assert (
         "ALLOWED_PARTITIONS" in parts["evaluate"]
@@ -3808,7 +3833,8 @@ def test_the_gates_are_cell_groups_of_the_notebooks_they_audit():
     assert not list(_MODELS.rglob("*_gate.py"))
     for name in ("train.py", "evaluate.py"):
         text = _read(_MODELS / name)
-        assert "if SMOKE:\n    dbutils.notebook.exit(" in text, name
+        end = "if SMOKE:\n    print_run_times()\n    dbutils.notebook.exit("
+        assert end in text, name
         assert text.index(_GATE_MARK) < text.index("merge_notebook_findings()"), name
     for p in _MODEL_NOTEBOOKS:
         assert len(_read(p).split("# COMMAND ----------")) <= 45, _mrel(p)

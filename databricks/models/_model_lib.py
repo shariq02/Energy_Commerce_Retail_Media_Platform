@@ -29,6 +29,13 @@
 
 # COMMAND ----------
 
+# DBTITLE 1,Start of the run time
+import time as _time
+
+RUN_STARTED = _time.time()
+
+# COMMAND ----------
+
 # DBTITLE 1,ML shared library (read_ml, ml_fqn, check, user_hash_bucket, ...)
 # MAGIC %run ../ml/_ml_lib
 
@@ -589,6 +596,8 @@ class TaskContext:
         self.smoke = bool(smoke)
         self.frozen_version = frozen_version(self.dataset_id, self.ecosystem)
         self.summary: list = []  # (model, stage, status, primary value) per result
+        self.redo = False  # True: the models of an earlier run are not kept
+        self.kept: dict = {}  # model name -> metrics, stored by an interrupted run
         self.component = f"models/train/{task_id}"
         if record:
             record_task_context(self, "started")
@@ -1905,6 +1914,90 @@ def skip_notes(skipped, what: str) -> dict:
     }
 
 
+def combined_notes(*notes: dict) -> dict:
+    """Several findings notes per ecosystem as one."""
+    out: dict = {}
+    for note in notes:
+        for eco, lines in note.items():
+            out.setdefault(eco, []).extend(lines)
+    return out
+
+
+# COMMAND ----------
+
+# DBTITLE 1,Override lists (RETRAIN, REEVALUATE, RECHECK, RERUN)
+
+
+def redo_task(task_id: str, redo: tuple) -> bool:
+    """True when an override list names the task, its dataset or `REBUILD_ALL`."""
+    if not redo:
+        return False
+    datasets = {t["task_id"]: t["dataset_id"] for t in (*TASKS, *CHECK_TASKS)}
+    return any(selected_by_rebuild(n, redo) for n in (task_id, datasets[task_id]))
+
+
+def check_redo_names(setting: str, redo, tasks) -> None:
+    """Stop the notebook at its start when an override list is not a tuple, or names
+    something that is not a task or a dataset of `tasks`."""
+    if not isinstance(redo, tuple):
+        raise TypeError(f'{setting} must be a tuple such as ("name",), not {redo!r}')
+    known = {REBUILD_ALL, *(t["task_id"] for t in tasks)}
+    known |= {t["dataset_id"] for t in tasks}
+    unknown = [name for name in redo if name not in known]
+    if unknown:
+        raise RuntimeError(f"{setting} names no known dataset or task: {unknown}")
+
+
+# COMMAND ----------
+
+# DBTITLE 1,Models that an interrupted run stored
+KEPT_MODELS: list = []
+
+
+def reusable_models(rows, frozen_version: int, fingerprint: str, names=None) -> dict:
+    """model name -> metrics of the stored models that need no new fit: a result with
+    its artifact, at this frozen version and with these settings. A baseline is always
+    fitted again. `names` limits the answer to these models."""
+    by_name: dict = {}
+    for r in rows:
+        by_name.setdefault(r["model_name"], []).append(r)
+    return {
+        name: {r["metric"]: r["value"] for r in mine if r["metric"]}
+        for name, mine in by_name.items()
+        if (names is None or name in names)
+        and all(
+            r["stage"] != "baseline"
+            and r["status"] == "ok"
+            and r["artifact_status"] == "ok"
+            and int(r["frozen_delta_version"]) == int(frozen_version)
+            and f"fingerprint={fingerprint}" in (r["detail"] or "")
+            for r in mine
+        )
+    }
+
+
+def interrupted_models(ctx: TaskContext, table: str) -> dict:
+    """The reusable models of the task. A task of an override list keeps only the
+    models it stored since its own start."""
+    rows = (
+        read_model(table, ecosystem=ctx.ecosystem)
+        .filter((F.col("task_id") == ctx.task_id) & (F.col("smoke") == ctx.smoke))
+        .select(
+            "model_name",
+            "stage",
+            "status",
+            "artifact_status",
+            "frozen_delta_version",
+            "detail",
+            "metric",
+            "value",
+        )
+        .collect()
+    )
+    names = _SESSION["saved"] if ctx.redo else None
+    return reusable_models(rows, ctx.frozen_version, ctx.fingerprint(), names)
+
+
 # COMMAND ----------
 
 # DBTITLE 1,Result recording
@@ -1963,12 +2056,15 @@ def record_result(
 
 
 def start_task(ctx: TaskContext) -> None:
-    """Drop this task's earlier rows of the same kind (smoke or full)."""
+    """Drop this task's earlier rows of the same kind (smoke or full). The models that
+    an interrupted run stored with the same data and settings stay."""
     table = getattr(ctx, "results_table", "candidate_results")
-    where = ecosystem_predicate(
-        ctx.ecosystem,
-        f"task_id = '{ctx.task_id}' AND smoke = {str(ctx.smoke).lower()}",
-    )
+    ctx.kept = interrupted_models(ctx, table)
+    rule = f"task_id = '{ctx.task_id}' AND smoke = {str(ctx.smoke).lower()}"
+    if ctx.kept:
+        names = ", ".join(f"'{name}'" for name in sorted(ctx.kept))
+        rule = f"{rule} AND model_name NOT IN ({names})"
+    where = ecosystem_predicate(ctx.ecosystem, rule)
     spark.sql(f"DELETE FROM {model_fqn(table, ctx.ecosystem)} WHERE {where}")
     print(
         f"task {ctx.task_id} (smoke={ctx.smoke}) at frozen version {ctx.frozen_version}"
@@ -2043,25 +2139,97 @@ def _print_main_stack(label: str, waited: float, main_id: int) -> None:
             print(f"  | {line}")
 
 
-def _keep_session_open() -> None:
-    """A small query, so that a long fit outside Spark does not end the session."""
+def session_error() -> Exception | None:
+    """The error of a small query, or None when the Spark session answers."""
     try:
         spark.sql("SELECT 1").collect()
-    # the fit does not need Spark; the next real query shows a lost session
     except Exception as exc:
-        print(f"WARN Spark session not reached: {type(exc).__name__}")
+        return exc
+    return None
+
+
+def _keep_session_open() -> None:
+    """A small query, so that a long fit outside Spark does not end the session."""
+    error = session_error()
+    # the fit does not need Spark; the check after the fit replaces a lost session
+    if error is not None:
+        print(f"WARN Spark session not reached: {type(error).__name__}")
 
 
 def require_spark_session(where: str) -> None:
     """Stop the notebook when the Spark session does not answer. Called outside the
     `try` of a task loop, so a lost session is not recorded as a failed task."""
-    try:
-        spark.sql("SELECT 1").collect()
-    except Exception as exc:
+    error = session_error()
+    if error is not None:
         raise RuntimeError(
             f"the Spark session does not answer before {where} "
-            f"({type(exc).__name__}); start a new session and run the notebook again"
-        ) from exc
+            f"({type(error).__name__}); start a new session and run the notebook again"
+        ) from error
+
+
+# replaced: new sessions so far; at_task, at_attempt: that count when the task and its
+# current try began; saved: models the task stored; finished: tasks done in this run
+_SESSION = {
+    "replaced": 0,
+    "at_task": 0,
+    "at_attempt": 0,
+    "saved": set(),
+    "finished": 0,
+}
+
+
+class SparkSessionStop(RuntimeError):
+    """The Spark session ended and no new session answers; the notebook stops."""
+
+
+def session_losses() -> int:
+    """How often the session was replaced since the current task began."""
+    return _SESSION["replaced"] - _SESSION["at_task"]
+
+
+def session_was_lost() -> bool:
+    """True when the session ended during the current try of a task. Its frames then
+    belong to the ended session, also when a new session already answers."""
+    return _SESSION["replaced"] != _SESSION["at_attempt"] or session_error() is not None
+
+
+def _new_spark_session():
+    from databricks.connect import DatabricksSession
+
+    return DatabricksSession.builder.serverless().getOrCreate()
+
+
+def ensure_spark_session(where: str) -> None:
+    """Replace the Spark session when it does not answer; an open session stays. The
+    notebook stops when no new session answers either."""
+    error = session_error()
+    if error is None:
+        return
+    print(f"WARN the Spark session ended at {where} ({type(error).__name__})")
+    started = _time.time()
+    for close_first in (False, True):
+        try:
+            if close_first:
+                # the builder can return the ended session while it counts as open
+                with _contextlib.suppress(Exception):
+                    spark.stop()
+            globals()["spark"] = _new_spark_session()
+            error = session_error()
+            if error is None:
+                set_utc_session()
+        except Exception as exc:
+            error = exc
+        if error is None:
+            _SESSION["replaced"] += 1
+            note_item_time("new Spark session", _time.time() - started, "started")
+            return
+    note_item_time("new Spark session", _time.time() - started, "failed")
+    raise SparkSessionStop(
+        f"the Spark session ended at {where} and no new session answers "
+        f"({type(error).__name__}: {str(error)[:200]}). {_SESSION['finished']} task(s) "
+        "of this run are saved. Detach and attach the notebook, then run it again: it "
+        f"continues with {where}"
+    ) from error
 
 
 def with_progress(items, total: int, label: str):
@@ -2156,6 +2324,114 @@ def timed_stage(label: str):
 
 # COMMAND ----------
 
+# DBTITLE 1,Run times of the cells and of the notebook
+# one entry per timed cell; `items` holds (label, seconds, state) of its tasks
+RUN_TIMES: list = []
+
+
+def run_time_text(seconds: float) -> str:
+    """Seconds as h:mm:ss."""
+    minutes, rest = divmod(round(seconds), 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours}:{minutes:02d}:{rest:02d}"
+
+
+def note_item_time(label: str, seconds: float, state: str) -> None:
+    """Print the time of one task and keep it under the cell that runs."""
+    print(f"TIME {label}: {run_time_text(seconds)} ({state})")
+    if RUN_TIMES and RUN_TIMES[-1]["state"] == "running":
+        RUN_TIMES[-1]["items"].append((label, seconds, state))
+
+
+def run_time_lines() -> list:
+    """The cells with their tasks, and the total since the library began to load."""
+    lines = ["RUN TIME (h:mm:ss)"]
+    for cell in RUN_TIMES:
+        text = run_time_text(cell["seconds"])
+        lines.append(f"{text:>9}  {cell['label']} ({cell['state']})")
+        lines += [
+            f"    {run_time_text(seconds):>9}  {label} ({state})"
+            for label, seconds, state in cell["items"]
+        ]
+    total = run_time_text(_time.time() - RUN_STARTED)
+    return [*lines, f"{total:>9}  TOTAL since the start of the model library"]
+
+
+def print_run_times() -> None:
+    print("\n".join(run_time_lines()))
+
+
+@_contextlib.contextmanager
+def timed_cell(label: str, last: bool = False):
+    """Print and keep the time of one notebook cell. The summary of all cells follows
+    the last cell and a cell that fails."""
+    cell = {"label": label, "seconds": 0.0, "state": "running", "items": []}
+    RUN_TIMES.append(cell)
+    started = _time.time()
+    state = "failed"
+    try:
+        yield
+        state = "done"
+    finally:
+        cell["seconds"], cell["state"] = _time.time() - started, state
+        print(f"TIME cell {label}: {run_time_text(cell['seconds'])} ({state})")
+        if last or state == "failed":
+            print_run_times()
+
+
+# COMMAND ----------
+
+# DBTITLE 1,Run one task of a long notebook
+
+
+def _try_task(run) -> tuple:
+    """(state, error text, session lost) of one try. The exception ends here, because
+    its frames hold the data of the task in memory."""
+    _SESSION["at_attempt"] = _SESSION["replaced"]
+    _take_notes()
+    try:
+        return run(), None, False
+    except SparkSessionStop:
+        raise
+    # the caller records the failure and runs the next task
+    except Exception as exc:
+        error = f"{type(exc).__name__}: {str(exc)[:300]}"
+        lost = session_was_lost()
+    return ("interrupted" if lost else "failed"), error, lost
+
+
+def run_saved(label: str, run) -> str | None:
+    """Run one task, store its check rows and keep its time. `run` returns the state to
+    show. A session that ended is replaced and the task runs once more; the second
+    loss in one task is a failure. Returns the error text of a failure, else None."""
+    ensure_spark_session(label)
+    _SESSION.update(at_task=_SESSION["replaced"], saved=set())
+    started = _time.time()
+    state = "interrupted"
+    try:
+        while True:
+            state, error, lost = _try_task(run)
+            if not lost:
+                break
+            _gc.collect()
+            ensure_spark_session(label)
+            if session_losses() > 1:
+                state, error = "failed", f"the Spark session ended twice; {error}"
+                break
+            print(f"CONTINUE {label} in a new Spark session")
+        ensure_spark_session(label)
+        flush_log_batch()
+    finally:
+        note_item_time(label, _time.time() - started, state)
+    if error is None:
+        _SESSION["finished"] += 1
+    else:
+        print(f"FAIL {label}: {error}")
+    return error
+
+
+# COMMAND ----------
+
 # DBTITLE 1,Stored model bundles
 
 
@@ -2194,7 +2470,17 @@ def run_candidate(
     fit_fn() returns (bundle, metrics dict, n_rows). A missing library, a timeout
     (`limit_seconds`, default by family) or an exception becomes a recorded row and
     the notebook goes on; a failing baseline is re-raised because it means the
-    plumbing is wrong."""
+    plumbing is wrong. The rows are stored at once. A model that an interrupted run
+    stored is kept, and a lost Spark session is raised, never recorded."""
+    kept = getattr(ctx, "kept", {})
+    if name in kept:
+        metrics = kept.pop(name)
+        ctx.summary.append((name, stage, "ok", metrics.get(ctx.primary_metric)))
+        note = f"{ctx.task_id} ({name})"
+        if note not in KEPT_MODELS:
+            KEPT_MODELS.append(note)
+        print(f"KEEP {name}: stored earlier, same data and settings")
+        return metrics
     if params is None:
         params = {}
     missing = missing_libraries(requires)
@@ -2222,6 +2508,8 @@ def run_candidate(
             bundle, metrics, n_rows = fit_fn()
     # one failed candidate is recorded and the next one runs
     except Exception as exc:
+        if session_was_lost():
+            raise
         detail = f"{type(exc).__name__}: {str(exc)[:600]}"
         record_result(
             ctx, name, family, stage, "failed", {}, None, detail, None, "none", params
@@ -2231,9 +2519,12 @@ def run_candidate(
             raise
         _gc.collect()
         return None
+    # a fit outside Spark can outlive the session; its result is stored all the same
+    ensure_spark_session(f"{ctx.task_id} ({name})")
     run_id, artifact = log_candidate_to_mlflow(
         ctx, name, family, params, metrics, bundle
     )
+    ensure_spark_session(f"{ctx.task_id} ({name})")
     record_result(
         ctx,
         name,
@@ -2242,20 +2533,33 @@ def run_candidate(
         "ok",
         metrics,
         n_rows,
-        f"seconds={_time.time() - started:.1f}",
+        f"seconds={_time.time() - started:.1f}; fingerprint={ctx.fingerprint()}",
         run_id,
         artifact,
         params,
     )
+    _SESSION["saved"].add(name)
     shown = {k: round(v, 4) for k, v in metrics.items() if _finite(v) is not None}
     print(f"OK   {name} [{artifact}]: {shown}")
     del bundle
     _gc.collect()
+    if session_losses() > 1:
+        raise RuntimeError(f"stopped after {name}, which is stored")
     return metrics
 
 
 def finish_task(ctx: TaskContext) -> None:
     """Hard-fail unless the baseline ran; print the per-status summary."""
+    unused = getattr(ctx, "kept", {})
+    if unused:
+        # models of the other path (driver or Spark) that this run did not ask for
+        names = ", ".join(f"'{name}'" for name in sorted(unused))
+        delete_model_rows(
+            "candidate_results",
+            ctx.ecosystem,
+            f"task_id = '{ctx.task_id}' AND smoke = {str(ctx.smoke).lower()} "
+            f"AND model_name IN ({names})",
+        )
     for name, stage, status, value in ctx.summary[:50]:
         print(f"  {name:32s} {stage:10s} {status:12s} {ctx.primary_metric}={value}")
     baseline_ok = any(s[1] == "baseline" and s[2] == "ok" for s in ctx.summary)
@@ -6697,20 +7001,20 @@ def prepare_frame(task: dict, df: DataFrame, ctx) -> DataFrame:
     return df
 
 
-def run_task(task_id: str, rid: str, smoke: bool) -> None:
-    """Read the frozen dataset of one task and run its candidates. The rows of the
-    task are appended once at its end."""
+def run_task(task_id: str, rid: str, smoke: bool, redo: bool = False) -> None:
+    """Read the frozen dataset of one task and run its candidates. The rows of each
+    model are stored when the model ends. `redo` ignores the models of earlier runs."""
     task = TASK_BY_ID[task_id]
     ctx = TaskContext(task_id, rid, smoke)
-    with buffered_model_rows():
-        df = read_frozen(ctx)
-        df = prepare_frame(task, df, ctx)
-        try:
-            globals()[RUNNERS[task["runner"]]](ctx, df, task["fit"])
-        except TooManyRows as exc:
-            raise RuntimeError(
-                f"{task_id}: {exc}; the {task['runner']} runner has no all-rows path"
-            ) from exc
+    ctx.redo = redo
+    df = read_frozen(ctx)
+    df = prepare_frame(task, df, ctx)
+    try:
+        globals()[RUNNERS[task["runner"]]](ctx, df, task["fit"])
+    except TooManyRows as exc:
+        raise RuntimeError(
+            f"{task_id}: {exc}; the {task['runner']} runner has no all-rows path"
+        ) from exc
 
 
 # COMMAND ----------
@@ -7396,6 +7700,8 @@ def evaluate_task(ctx: EvalContext, evaluator: Evaluator) -> None:
             bundles[model["model_name"]] = load_bundle(model)
         # the load failure is kept per model and recorded as a failed evaluation
         except Exception as exc:
+            if session_was_lost():
+                raise
             detail = f"{type(exc).__name__}: {str(exc)[:300]}"
             errors[model["model_name"]] = detail
 
@@ -7444,6 +7750,8 @@ def evaluate_task(ctx: EvalContext, evaluator: Evaluator) -> None:
                 print(f"OK   {name}: {shown}")
             # a failed model is recorded; only the baseline failure stops the task
             except Exception as exc:
+                if session_was_lost():
+                    raise
                 detail = f"{type(exc).__name__}: {str(exc)[:600]}"
                 record_evaluation(ctx, m, "failed", {}, None, detail)
                 print(f"FAIL {name}: {detail}")
@@ -10527,6 +10835,8 @@ def _score_entry(evaluator, ctx, bundles, entry, make) -> dict:
         sc.release()
     # the failure is recorded as score_failed in the check row
     except Exception as exc:
+        if session_was_lost():
+            raise
         return make(
             entry,
             reload_status="ok",
@@ -10577,6 +10887,8 @@ def reproduce_task(task_id: str, entries: list, rid: str) -> list:
                 bundles[name] = load_bundle(by_name[name])
             # the load failure is kept per model and written to its check row
             except Exception as exc:
+                if session_was_lost():
+                    raise
                 errors[name] = _fail_text(exc)
         if evaluator.can_reproduce and base_name in bundles:
             evaluator.attach(bundles, base_name)
@@ -10609,24 +10921,55 @@ def reproduce_task(task_id: str, entries: list, rid: str) -> list:
 # DBTITLE 1,Check every registered entry of one ecosystem
 
 
-def reproduce_ecosystem(ecosystem: str, rid: str) -> list:
-    """Check rows for the latest version of every entry that is not retired. A task
-    that fails as a whole gets a failed row for each of its entries."""
+def passed_checks(stored: list, entries: list) -> list:
+    """The stored check rows that passed at the registered version of an entry."""
+    current = {_entry_key(e): int(e["version"]) for e in entries}
+    return [
+        c
+        for c in stored
+        if c["status"] == CHECK_PASSED
+        and current.get(_entry_key(c)) == int(c["registry_version"])
+    ]
+
+
+def reproduce_ecosystem(ecosystem: str, rid: str, redo: tuple = ()) -> list:
+    """Check rows for the latest version of every entry that is not retired. The rows
+    of a task are stored when the task ends. An entry that passed at the same version
+    on this processor type keeps its row, unless `redo` names its task or dataset. A
+    task that fails as a whole gets a failed row for each of its entries."""
     latest = latest_versions(registry_rows(ecosystem))
     by_task: dict = {}
     for entry in latest.values():
         if entry["lifecycle_status"] != "retired":
             by_task.setdefault(entry["task_id"], []).append(entry)
     env, rows = environment_record(), []
+    processor = env["processor_type"]
+    stored = [c for c in check_rows(ecosystem) if c["processor_type"] == processor]
+    live = {_entry_key(e) for entries in by_task.values() for e in entries}
+    gone = {_entry_key(c) for c in stored} - live
+    if gone:
+        where = check_predicate(processor, gone)
+        delete_model_rows("registry_check", ecosystem, where)
     for task in (t for t in TASKS if t["ecosystem"] == ecosystem):
         tid = task["task_id"]
         if tid not in by_task:
             continue
-        require_spark_session(tid)
-        try:
-            got = reproduce_task(tid, by_task[tid], rid)
+        kept = [] if redo_task(tid, redo) else passed_checks(stored, by_task[tid])
+        have = {_entry_key(c) for c in kept}
+        todo = [e for e in by_task[tid] if _entry_key(e) not in have]
+        got: list = []
+
+        def one(tid=tid, todo=todo, got=got):
+            if not todo:
+                return "skipped"
+            found = reproduce_task(tid, todo, rid)
+            record_checks(ecosystem, found)
+            got.extend(found)
+            return "checked"
+
+        error = run_saved(tid, one)
         # a failed task gets failed check rows; the other tasks still run
-        except Exception as exc:
+        if error is not None:
             got = [
                 check_row(
                     e,
@@ -10634,12 +10977,16 @@ def reproduce_ecosystem(ecosystem: str, rid: str) -> list:
                     rid,
                     now_utc(),
                     reload_status="failed",
-                    reload_detail=_fail_text(exc),
+                    reload_detail=error,
                     rescore_status="not_scored",
                     detail="the task could not be checked",
                 )
-                for e in by_task[tid]
+                for e in todo
             ]
+            record_checks(ecosystem, got)
+        for c in kept:
+            print(f"KEEP {tid} {c['model_name']} ({c['role']}): passed earlier")
+        rows += kept
         for r in got:
             mark = "OK  " if r["status"] == CHECK_PASSED else "FAIL"
             print(
@@ -10651,9 +10998,18 @@ def reproduce_ecosystem(ecosystem: str, rid: str) -> list:
     return rows
 
 
+def check_predicate(processor: str, keys) -> str:
+    """The check rows of these entries (task, model, role) on one processor type."""
+    entries = " OR ".join(
+        f"(task_id = '{t}' AND model_name = '{m}' AND role = '{r}')"
+        for t, m, r in sorted(keys)
+    )
+    return f"processor_type = '{processor}' AND ({entries})"
+
+
 def record_checks(ecosystem: str, rows: list) -> None:
-    """Replace the check rows of this processor type; rows of other processor types
-    stay."""
+    """Replace the check rows of these entries on this processor type; the rows of
+    other entries and of other processor types stay."""
     if not rows:
         return
     cols = row_columns("registry_check", ecosystem=ecosystem)
@@ -10662,7 +11018,9 @@ def record_checks(ecosystem: str, rows: list) -> None:
         spark.createDataFrame(tuples, MODEL_DDL["registry_check"]),
         "registry_check",
         ecosystem=ecosystem,
-        predicate=f"processor_type = '{rows[0]['processor_type']}'",
+        predicate=check_predicate(
+            rows[0]["processor_type"], {_entry_key(r) for r in rows}
+        ),
     )
 
 
@@ -12189,7 +12547,10 @@ def monitor_entry(entry: dict, rid: str, spec: dict, redo: bool = False) -> dict
     todo = []
     for window_id in MONITOR_WINDOWS:
         if not redo and window_is_current(entry, window_id):
-            OPERATE_SKIPPED.append(f"{entry['task_id']} ({window_id})")
+            note = f"{entry['task_id']} ({window_id})"
+            # a second try after a lost session notes the window once
+            if note not in OPERATE_SKIPPED:
+                OPERATE_SKIPPED.append(note)
         else:
             todo.append(window_id)
     if not todo:
@@ -12221,23 +12582,28 @@ def monitor_entry(entry: dict, rid: str, spec: dict, redo: bool = False) -> dict
 # DBTITLE 1,One ecosystem
 
 
-def operate_ecosystem(ecosystem: str, rid: str, step: str, redo: bool = False) -> list:
+def operate_ecosystem(ecosystem: str, rid: str, step: str, redo: tuple = ()) -> list:
     """Run `profile_entry` or `monitor_entry` for every registered selected model of
     the ecosystem. A model that fails is listed; the others still run. Work stored
-    at the same registered and frozen version is kept unless `redo` is True."""
+    at the same registered and frozen version is kept unless `redo` names the task or
+    its dataset."""
     rows = read_model("monitoring_spec", ecosystem=ecosystem).collect()
     spec = operate_spec_from_rows([r.asDict() for r in rows])
     run = profile_entry if step == "profile" else monitor_entry
     failed = []
     for entry in sorted(operate_entries(ecosystem), key=lambda e: e["task_id"]):
-        require_spark_session(entry["task_id"])
-        try:
-            out = run(entry, rid, spec, redo)
+        task_id = entry["task_id"]
+
+        def one(entry=entry):
+            again = redo_task(entry["task_id"], redo)
+            out = run(entry, rid, spec, again)
             label = "SKIP" if "skipped" in out else "OK  "
             print(f"{label} {entry['task_id']} {entry['model_name']}: {out}")
+            return "skipped" if "skipped" in out else "done"
+
+        error = run_saved(f"{task_id} ({step})", one)
         # a failed entry is listed and the others run
-        except Exception as exc:
-            failed.append((entry["task_id"], f"{type(exc).__name__}: {str(exc)[:300]}"))
-            print(f"FAIL {entry['task_id']} {entry['model_name']}: {failed[-1][1]}")
+        if error is not None:
+            failed.append((task_id, error))
         _gc.collect()
     return failed
