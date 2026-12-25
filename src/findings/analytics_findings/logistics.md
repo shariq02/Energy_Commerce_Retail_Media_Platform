@@ -274,3 +274,237 @@ _Generated: 2026-12-23T20:29Z_
 | row_count | rows | 2131982.0 |  | INFO | INFO |  |
 
 <!-- END logistics:01_transport_and_literature_marts__transport_delay_daily -->
+
+<!-- BEGIN logistics:02_cross_ecosystem_marts__germany_state_daily -->
+## germany_state_daily
+
+_Generated: 2026-12-24T14:56Z_
+
+### cardinality
+
+| check | metric | observed | expected | status | severity | details |
+|---|---|---|---|---|---|---|
+| distinct:local_date | approx_distinct | 879.0 |  | INFO | INFO |  |
+| distinct:state_name | approx_distinct | 16.0 |  | INFO | INFO |  |
+| distinct:station_count | approx_distinct | 22.0 |  | INFO | INFO |  |
+| distinct:train_stop_count | approx_distinct | 5969.0 |  | INFO | INFO |  |
+| distinct:measured_train_stop_count | approx_distinct | 5922.0 |  | INFO | INFO |  |
+| distinct:late_train_stop_count | approx_distinct | 2593.0 |  | INFO | INFO |  |
+| distinct:canceled_train_stop_count | approx_distinct | 1293.0 |  | INFO | INFO |  |
+| distinct:mean_air_temperature_degc | approx_distinct | 12851.0 |  | INFO | INFO |  |
+| distinct:min_air_temperature_degc | approx_distinct | 6890.0 |  | INFO | INFO |  |
+| distinct:max_air_temperature_degc | approx_distinct | 7129.0 |  | INFO | INFO |  |
+| distinct:precipitation_mm | approx_distinct | 3191.0 |  | INFO | INFO |  |
+| distinct:max_wind_gust_m_per_s | approx_distinct | 5799.0 |  | INFO | INFO |  |
+| distinct:rooftop_solar_units_added | approx_distinct | 547.0 |  | INFO | INFO |  |
+| distinct:plug_in_solar_units_added | approx_distinct | 497.0 |  | INFO | INFO |  |
+| distinct:battery_storage_units_added | approx_distinct | 602.0 |  | INFO | INFO |  |
+| distinct:national_consumption_mwh | approx_distinct | 826.0 |  | INFO | INFO |  |
+| distinct:national_solar_generation_mwh | approx_distinct | 821.0 |  | INFO | INFO |  |
+| distinct:national_wind_generation_mwh | approx_distinct | 873.0 |  | INFO | INFO |  |
+| distinct:national_sunshine_duration_minutes | approx_distinct | 857.0 |  | INFO | INFO |  |
+| distinct:national_power_price_eur_per_mwh | approx_distinct | 852.0 |  | INFO | INFO |  |
+| distinct:late_share | approx_distinct | 12639.0 |  | INFO | INFO |  |
+| distinct:canceled_share | approx_distinct | 12498.0 |  | INFO | INFO |  |
+| distinct:country_code | approx_distinct | 1.0 |  | INFO | INFO |  |
+| distinct:source_system | approx_distinct | 1.0 |  | INFO | INFO |  |
+| distinct:ecosystem | approx_distinct | 1.0 |  | INFO | INFO |  |
+| distinct:_analytics_loaded_at | approx_distinct | 1.0 |  | INFO | INFO |  |
+| distinct:_analytics_run_id | approx_distinct | 1.0 |  | INFO | INFO |  |
+
+### completeness
+
+| check | metric | observed | expected | status | severity | details |
+|---|---|---|---|---|---|---|
+| null_rate:local_date | null_rate | 0.0 |  | INFO | INFO |  |
+| null_rate:state_name | null_rate | 0.0 |  | INFO | INFO |  |
+| null_rate:station_count | null_rate | 0.0 |  | INFO | INFO |  |
+| null_rate:train_stop_count | null_rate | 0.0 |  | INFO | INFO |  |
+| null_rate:measured_train_stop_count | null_rate | 0.0 |  | INFO | INFO |  |
+| null_rate:late_train_stop_count | null_rate | 0.0 |  | INFO | INFO |  |
+| null_rate:canceled_train_stop_count | null_rate | 0.0 |  | INFO | INFO |  |
+| null_rate:mean_air_temperature_degc | null_rate | 0.008210645526613816 |  | INFO | INFO |  |
+| null_rate:min_air_temperature_degc | null_rate | 0.008210645526613816 |  | INFO | INFO |  |
+| null_rate:max_air_temperature_degc | null_rate | 0.008210645526613816 |  | INFO | INFO |  |
+| null_rate:precipitation_mm | null_rate | 0.011183465458663647 |  | INFO | INFO |  |
+| null_rate:max_wind_gust_m_per_s | null_rate | 0.008564552661381654 |  | INFO | INFO |  |
+| null_rate:rooftop_solar_units_added | null_rate | 0.17327293318233294 |  | INFO | INFO |  |
+| null_rate:plug_in_solar_units_added | null_rate | 0.17327293318233294 |  | INFO | INFO |  |
+| null_rate:battery_storage_units_added | null_rate | 0.17327293318233294 |  | INFO | INFO |  |
+| null_rate:national_consumption_mwh | null_rate | 0.021517553793884484 |  | INFO | INFO |  |
+| null_rate:national_solar_generation_mwh | null_rate | 0.022650056625141562 |  | INFO | INFO |  |
+| null_rate:national_wind_generation_mwh | null_rate | 0.021517553793884484 |  | INFO | INFO |  |
+| null_rate:national_sunshine_duration_minutes | null_rate | 0.009060022650056626 |  | INFO | INFO |  |
+| null_rate:national_power_price_eur_per_mwh | null_rate | 0.020385050962627407 |  | INFO | INFO |  |
+| null_rate:late_share | null_rate | 0.0 |  | INFO | INFO |  |
+| null_rate:canceled_share | null_rate | 0.0 |  | INFO | INFO |  |
+| null_rate:country_code | null_rate | 0.0 |  | INFO | INFO |  |
+| null_rate:source_system | null_rate | 0.0 |  | INFO | INFO |  |
+| null_rate:ecosystem | null_rate | 0.0 |  | INFO | INFO |  |
+| null_rate:_analytics_loaded_at | null_rate | 0.0 |  | INFO | INFO |  |
+| null_rate:_analytics_run_id | null_rate | 0.0 |  | INFO | INFO |  |
+
+### numeric
+
+| check | metric | observed | expected | status | severity | details |
+|---|---|---|---|---|---|---|
+| zero_count:station_count | count | 0.0 |  | INFO | INFO |  |
+| negative_count:station_count | count | 0.0 |  | INFO | INFO |  |
+| zero_count:train_stop_count | count | 0.0 |  | INFO | INFO |  |
+| negative_count:train_stop_count | count | 0.0 |  | INFO | INFO |  |
+| zero_count:measured_train_stop_count | count | 0.0 |  | INFO | INFO |  |
+| negative_count:measured_train_stop_count | count | 0.0 |  | INFO | INFO |  |
+| zero_count:late_train_stop_count | count | 2.0 |  | INFO | INFO |  |
+| negative_count:late_train_stop_count | count | 0.0 |  | INFO | INFO |  |
+| zero_count:canceled_train_stop_count | count | 182.0 |  | INFO | INFO |  |
+| negative_count:canceled_train_stop_count | count | 0.0 |  | INFO | INFO |  |
+| zero_count:mean_air_temperature_degc | count | 1.0 |  | INFO | INFO |  |
+| negative_count:mean_air_temperature_degc | count | 894.0 |  | INFO | INFO |  |
+| zero_count:min_air_temperature_degc | count | 21.0 |  | INFO | INFO |  |
+| negative_count:min_air_temperature_degc | count | 1971.0 |  | INFO | INFO |  |
+| zero_count:max_air_temperature_degc | count | 8.0 |  | INFO | INFO |  |
+| negative_count:max_air_temperature_degc | count | 349.0 |  | INFO | INFO |  |
+| zero_count:precipitation_mm | count | 6881.0 |  | INFO | INFO |  |
+| negative_count:precipitation_mm | count | 0.0 |  | INFO | INFO |  |
+| zero_count:max_wind_gust_m_per_s | count | 0.0 |  | INFO | INFO |  |
+| negative_count:max_wind_gust_m_per_s | count | 0.0 |  | INFO | INFO |  |
+| zero_count:rooftop_solar_units_added | count | 368.0 |  | INFO | INFO |  |
+| negative_count:rooftop_solar_units_added | count | 0.0 |  | INFO | INFO |  |
+| zero_count:plug_in_solar_units_added | count | 36.0 |  | INFO | INFO |  |
+| negative_count:plug_in_solar_units_added | count | 0.0 |  | INFO | INFO |  |
+| zero_count:battery_storage_units_added | count | 43.0 |  | INFO | INFO |  |
+| negative_count:battery_storage_units_added | count | 0.0 |  | INFO | INFO |  |
+| zero_count:national_consumption_mwh | count | 0.0 |  | INFO | INFO |  |
+| negative_count:national_consumption_mwh | count | 0.0 |  | INFO | INFO |  |
+| zero_count:national_solar_generation_mwh | count | 0.0 |  | INFO | INFO |  |
+| negative_count:national_solar_generation_mwh | count | 0.0 |  | INFO | INFO |  |
+| zero_count:national_wind_generation_mwh | count | 0.0 |  | INFO | INFO |  |
+| negative_count:national_wind_generation_mwh | count | 0.0 |  | INFO | INFO |  |
+| zero_count:national_sunshine_duration_minutes | count | 0.0 |  | INFO | INFO |  |
+| negative_count:national_sunshine_duration_minutes | count | 0.0 |  | INFO | INFO |  |
+| zero_count:national_power_price_eur_per_mwh | count | 0.0 |  | INFO | INFO |  |
+| negative_count:national_power_price_eur_per_mwh | count | 48.0 |  | INFO | INFO |  |
+| zero_count:late_share | count | 2.0 |  | INFO | INFO |  |
+| negative_count:late_share | count | 0.0 |  | INFO | INFO |  |
+| zero_count:canceled_share | count | 182.0 |  | INFO | INFO |  |
+| negative_count:canceled_share | count | 0.0 |  | INFO | INFO |  |
+
+### schema
+
+| check | metric | observed | expected | status | severity | details |
+|---|---|---|---|---|---|---|
+| table_exists | exists | 1.0 | 1.0 | PASS | INFO |  |
+| column_count | count | 27.0 |  | INFO | INFO |  |
+
+### transformation_specific
+
+| check | metric | observed | expected | status | severity | details |
+|---|---|---|---|---|---|---|
+| duplicate_key_groups_at_gate | value | 0.0 |  | INFO | INFO | 0 |
+
+### volume
+
+| check | metric | observed | expected | status | severity | details |
+|---|---|---|---|---|---|---|
+| row_count | rows | 14128.0 |  | INFO | INFO |  |
+
+<!-- END logistics:02_cross_ecosystem_marts__germany_state_daily -->
+
+<!-- BEGIN logistics:02_cross_ecosystem_marts__us_goods_flow_weekly_signals -->
+## us_goods_flow_weekly_signals
+
+_Generated: 2026-12-24T14:56Z_
+
+### cardinality
+
+| check | metric | observed | expected | status | severity | details |
+|---|---|---|---|---|---|---|
+| distinct:week_start | approx_distinct | 1057.0 |  | INFO | INFO |  |
+| distinct:flow_type | approx_distinct | 2.0 |  | INFO | INFO |  |
+| distinct:flow_name | approx_distinct | 49.0 |  | INFO | INFO |  |
+| distinct:flow_value | approx_distinct | 21695.0 |  | INFO | INFO |  |
+| distinct:flow_unit | approx_distinct | 2.0 |  | INFO | INFO |  |
+| distinct:diesel_price_usd_per_gallon | approx_distinct | 1026.0 |  | INFO | INFO |  |
+| distinct:accident_air_temperature_fahrenheit | approx_distinct | 1152.0 |  | INFO | INFO |  |
+| distinct:accident_temperature_count | approx_distinct | 110.0 |  | INFO | INFO |  |
+| distinct:container_imports_teu | approx_distinct | 91.0 |  | INFO | INFO |  |
+| distinct:goods_imports_million_usd | approx_distinct | 88.0 |  | INFO | INFO |  |
+| distinct:durable_goods_spending_billion_usd | approx_distinct | 89.0 |  | INFO | INFO |  |
+| distinct:truck_rate_dry_van_usd_per_mile | approx_distinct | 91.0 |  | INFO | INFO |  |
+| distinct:truck_rate_refrigerated_usd_per_mile | approx_distinct | 92.0 |  | INFO | INFO |  |
+| distinct:truck_rate_flatbed_usd_per_mile | approx_distinct | 91.0 |  | INFO | INFO |  |
+| distinct:country_code | approx_distinct | 1.0 |  | INFO | INFO |  |
+| distinct:source_system | approx_distinct | 1.0 |  | INFO | INFO |  |
+| distinct:ecosystem | approx_distinct | 1.0 |  | INFO | INFO |  |
+| distinct:_analytics_loaded_at | approx_distinct | 1.0 |  | INFO | INFO |  |
+| distinct:_analytics_run_id | approx_distinct | 1.0 |  | INFO | INFO |  |
+
+### completeness
+
+| check | metric | observed | expected | status | severity | details |
+|---|---|---|---|---|---|---|
+| null_rate:week_start | null_rate | 0.0 |  | INFO | INFO |  |
+| null_rate:flow_type | null_rate | 0.0 |  | INFO | INFO |  |
+| null_rate:flow_name | null_rate | 0.0 |  | INFO | INFO |  |
+| null_rate:flow_value | null_rate | 0.0 |  | INFO | INFO |  |
+| null_rate:flow_unit | null_rate | 0.0 |  | INFO | INFO |  |
+| null_rate:diesel_price_usd_per_gallon | null_rate | 0.0 |  | INFO | INFO |  |
+| null_rate:accident_air_temperature_fahrenheit | null_rate | 0.011423658027269377 |  | INFO | INFO |  |
+| null_rate:accident_temperature_count | null_rate | 0.011423658027269377 |  | INFO | INFO |  |
+| null_rate:container_imports_teu | null_rate | 0.5632968922736764 |  | INFO | INFO |  |
+| null_rate:goods_imports_million_usd | null_rate | 0.547647709126643 |  | INFO | INFO |  |
+| null_rate:durable_goods_spending_billion_usd | null_rate | 0.547647709126643 |  | INFO | INFO |  |
+| null_rate:truck_rate_dry_van_usd_per_mile | null_rate | 0.5549686770666994 |  | INFO | INFO |  |
+| null_rate:truck_rate_refrigerated_usd_per_mile | null_rate | 0.5549686770666994 |  | INFO | INFO |  |
+| null_rate:truck_rate_flatbed_usd_per_mile | null_rate | 0.5549686770666994 |  | INFO | INFO |  |
+| null_rate:country_code | null_rate | 0.0 |  | INFO | INFO |  |
+| null_rate:source_system | null_rate | 0.0 |  | INFO | INFO |  |
+| null_rate:ecosystem | null_rate | 0.0 |  | INFO | INFO |  |
+| null_rate:_analytics_loaded_at | null_rate | 0.0 |  | INFO | INFO |  |
+| null_rate:_analytics_run_id | null_rate | 0.0 |  | INFO | INFO |  |
+
+### numeric
+
+| check | metric | observed | expected | status | severity | details |
+|---|---|---|---|---|---|---|
+| zero_count:flow_value | count | 1.0 |  | INFO | INFO |  |
+| negative_count:flow_value | count | 0.0 |  | INFO | INFO |  |
+| zero_count:diesel_price_usd_per_gallon | count | 0.0 |  | INFO | INFO |  |
+| negative_count:diesel_price_usd_per_gallon | count | 0.0 |  | INFO | INFO |  |
+| zero_count:accident_air_temperature_fahrenheit | count | 0.0 |  | INFO | INFO |  |
+| negative_count:accident_air_temperature_fahrenheit | count | 0.0 |  | INFO | INFO |  |
+| zero_count:accident_temperature_count | count | 0.0 |  | INFO | INFO |  |
+| negative_count:accident_temperature_count | count | 0.0 |  | INFO | INFO |  |
+| zero_count:container_imports_teu | count | 0.0 |  | INFO | INFO |  |
+| negative_count:container_imports_teu | count | 0.0 |  | INFO | INFO |  |
+| zero_count:goods_imports_million_usd | count | 0.0 |  | INFO | INFO |  |
+| negative_count:goods_imports_million_usd | count | 0.0 |  | INFO | INFO |  |
+| zero_count:durable_goods_spending_billion_usd | count | 0.0 |  | INFO | INFO |  |
+| negative_count:durable_goods_spending_billion_usd | count | 0.0 |  | INFO | INFO |  |
+| zero_count:truck_rate_dry_van_usd_per_mile | count | 0.0 |  | INFO | INFO |  |
+| negative_count:truck_rate_dry_van_usd_per_mile | count | 0.0 |  | INFO | INFO |  |
+| zero_count:truck_rate_refrigerated_usd_per_mile | count | 0.0 |  | INFO | INFO |  |
+| negative_count:truck_rate_refrigerated_usd_per_mile | count | 0.0 |  | INFO | INFO |  |
+| zero_count:truck_rate_flatbed_usd_per_mile | count | 0.0 |  | INFO | INFO |  |
+| negative_count:truck_rate_flatbed_usd_per_mile | count | 0.0 |  | INFO | INFO |  |
+
+### schema
+
+| check | metric | observed | expected | status | severity | details |
+|---|---|---|---|---|---|---|
+| table_exists | exists | 1.0 | 1.0 | PASS | INFO |  |
+| column_count | count | 19.0 |  | INFO | INFO |  |
+
+### transformation_specific
+
+| check | metric | observed | expected | status | severity | details |
+|---|---|---|---|---|---|---|
+| duplicate_key_groups_at_gate | value | 0.0 |  | INFO | INFO | 0 |
+
+### volume
+
+| check | metric | observed | expected | status | severity | details |
+|---|---|---|---|---|---|---|
+| row_count | rows | 40705.0 |  | INFO | INFO |  |
+
+<!-- END logistics:02_cross_ecosystem_marts__us_goods_flow_weekly_signals -->
