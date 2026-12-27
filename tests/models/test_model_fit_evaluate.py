@@ -2263,6 +2263,80 @@ def test_the_manifest_of_an_ecosystem_is_read_once(lib, monkeypatch):
     assert len(reads) == 1
 
 
+def _registry_reads(lib, monkeypatch, rows_by_table):
+    """Replace the registry reader with one that returns the given column names."""
+
+    class Column:
+        def __eq__(self, _other):
+            return self
+
+        def __and__(self, _other):
+            return self
+
+    class Registry:
+        def __init__(self, names):
+            self.names = names
+
+        def filter(self, _condition):
+            return self
+
+        def select(self, *_columns):
+            return self
+
+        def collect(self):
+            return [{"column_name": n} for n in self.names]
+
+    monkeypatch.setitem(lib, "F", SimpleNamespace(col=lambda _name: Column()))
+    monkeypatch.setitem(
+        lib, "read_ml", lambda table, ecosystem: Registry(rows_by_table.get(table, []))
+    )
+
+
+def test_a_replacement_column_stays_only_for_a_column_the_imputer_fitted(
+    lib, monkeypatch
+):
+    _registry_reads(
+        lib,
+        monkeypatch,
+        {
+            "feature_contract": ["capacity_net_mw", "wind"],
+            "imputer_parameters": ["wind"],
+        },
+    )
+    family = [
+        "dataset_id",
+        "partition",
+        "capacity_net_mw",
+        "capacity_net_mw_imputed",
+        "capacity_net_mw_is_missing",
+        "wind",
+        "wind_imputed",
+        "wind_is_missing",
+        "other_dataset_column",
+    ]
+    ctx = SimpleNamespace(dataset_id="zone_generation", ecosystem="energy")
+    assert lib["own_columns"](ctx, family) == [
+        "partition",
+        "capacity_net_mw",
+        "wind",
+        "wind_imputed",
+        "wind_is_missing",
+    ]
+
+
+def test_a_column_named_by_the_task_file_keeps_its_replacement_when_fitted(
+    lib, monkeypatch
+):
+    _registry_reads(lib, monkeypatch, {"imputer_parameters": ["lag7"]})
+    ctx = SimpleNamespace(dataset_id="d", ecosystem="energy")
+    columns = ["lag7", "lag7_imputed", "lag7_is_missing", "lag14_imputed"]
+    assert lib["own_columns"](ctx, columns, {"baseline": {"column": "lag7"}}) == [
+        "lag7",
+        "lag7_imputed",
+        "lag7_is_missing",
+    ]
+
+
 def _finishing_context(summary):
     return SimpleNamespace(
         summary=summary,

@@ -636,7 +636,10 @@ def own_columns(ctx: TaskContext, columns, spec=None) -> list[str]:
     """The columns of the dataset of a task inside its family table: the declared
     contract and null-class columns, the partition columns, the columns the
     specification names and their fitted replacements. The other datasets of the
-    family add columns that hold no value for this dataset."""
+    family add columns that hold no value for this dataset. A replacement
+    (`x_imputed`, `x_is_missing`) stays only for a column the imputer of this
+    dataset fitted: a family column of another dataset is empty here, and a model
+    that reads it loses the real column."""
     declared = {
         r["column_name"]
         for table in ("feature_contract", "null_class_registry")
@@ -645,8 +648,19 @@ def own_columns(ctx: TaskContext, columns, spec=None) -> list[str]:
         .select("column_name")
         .collect()
     }
+    fitted = {
+        r["column_name"]
+        for r in read_ml("imputer_parameters", ecosystem=ctx.ecosystem)
+        .filter(
+            (F.col("dataset_id") == ctx.dataset_id)
+            & (F.col("fold_id") == -1)
+            & (F.col("method") == "group_median")
+        )
+        .select("column_name")
+        .collect()
+    }
     wanted = declared | set(PARTITION_COLUMNS) | _spec_strings(spec or {})
-    wanted |= {f"{c}{s}" for c in wanted for s in ("_imputed", "_is_missing")}
+    wanted |= {f"{c}{s}" for c in wanted & fitted for s in ("_imputed", "_is_missing")}
     return [c for c in columns if c in wanted]
 
 
