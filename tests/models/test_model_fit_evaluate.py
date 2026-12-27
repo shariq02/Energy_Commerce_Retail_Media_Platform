@@ -2672,11 +2672,24 @@ def test_the_encoded_rows_are_written_once_and_every_fit_reads_them():
     assert fit.count("toPandas()") == 1
 
 
-def test_the_statistics_come_from_one_aggregation_over_the_train_rows():
+def test_the_statistics_come_from_aggregations_over_every_train_row(lib):
     text = _function_text("spark_statistics")
-    assert len(re.findall(r"\.first\(\)", text)) == 2
-    assert text.count(".agg(") == 2
+    # the text share, the row count and the label, and one pass for each column group
+    assert len(re.findall(r"\.first\(\)", text)) == 3
+    assert text.count(".agg(") == 3
     assert ".count()" in text
+    assert "batches(list(enumerate(feats)), SPARK_STATISTICS_COLUMNS)" in text
+    assert "sample" not in text
+
+
+def test_one_statistics_statement_holds_at_most_two_hundred_expressions(lib):
+    # four expressions for each column: the median sketch, the count and two sums
+    assert 4 * lib["SPARK_STATISTICS_COLUMNS"] <= 200
+
+
+def test_a_frame_without_train_rows_returns_before_any_column_pass():
+    text = _function_text("spark_statistics")
+    assert text.index('if not stats["rows"]:') < text.index("SPARK_STATISTICS_COLUMNS)")
 
 
 def test_the_runners_take_the_spark_path_only_for_a_frame_that_does_not_fit():

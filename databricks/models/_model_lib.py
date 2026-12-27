@@ -3985,7 +3985,8 @@ SPARK_TASK_MODELS = {
 }
 SPARK_BASELINES = ("train_mean", "base_rate", "zero", "column")
 SPARK_LEVELS = 50
-SPARK_MEDIAN_ACCURACY = 100_000
+SPARK_MEDIAN_ACCURACY = 10_000
+SPARK_STATISTICS_COLUMNS = 50
 SCORE_PREFIX = "__score__"
 SPARK_FEATURE = "xf"
 
@@ -4098,8 +4099,9 @@ def spark_finite(name: str):
 def spark_statistics(train, feats: list[str], target: str) -> dict:
     """The encoder figures of the train rows: the kind of each column, the levels of a
     text column, and the median, mean and spread of every column after the missing
-    values take the median. One aggregation over the rows, and one query for each text
-    column's levels."""
+    values take the median. One aggregation over all train rows for each group of
+    `SPARK_STATISTICS_COLUMNS` columns, so that no statement carries thousands of
+    median sketches, and one query for each text column's levels."""
     schema = {f.name: f.dataType for f in train.schema.fields}
     kinds = {c: spark_kind(schema[c]) for c in feats}
     texts = [c for c in feats if kinds[c] == "text"]
@@ -4130,33 +4132,35 @@ def spark_statistics(train, feats: list[str], target: str) -> dict:
             )
             levels[c] = {r["level"]: i for i, r in enumerate(top)}
     draft = {"kinds": kinds, "levels": levels}
-    figures = []
-    for i, c in enumerate(feats):
-        x = spark_value(c, draft)
-        figures += [
-            F.percentile_approx(x, 0.5, SPARK_MEDIAN_ACCURACY).alias(f"m{i}"),
-            F.count(x).alias(f"n{i}"),
-            F.sum(x).alias(f"s{i}"),
-            F.sum(x * x).alias(f"q{i}"),
-        ]
-    row = train.agg(
+    head = train.agg(
         F.count(F.lit(1)).alias("rows"),
         F.avg(F.col(target).cast("double")).alias("label_mean"),
         F.percentile_approx(
             F.col(target).cast("double"), 0.5, SPARK_MEDIAN_ACCURACY
         ).alias("label_median"),
-        *figures,
     ).first()
     stats = {"kinds": kinds, "levels": levels, "medians": {}, "means": {}, "stds": {}}
-    for i, c in enumerate(feats):
-        med, mean, std = filled_moments(
-            row["rows"], row[f"n{i}"], row[f"s{i}"], row[f"q{i}"], row[f"m{i}"]
-        )
-        stats["medians"][c], stats["means"][c], stats["stds"][c] = med, mean, std
-    stats["rows"] = int(row["rows"])
-    if stats["rows"]:
-        stats["label_mean"] = float(row["label_mean"])
-        stats["label_median"] = float(row["label_median"])
+    stats["rows"] = int(head["rows"])
+    if not stats["rows"]:
+        return stats
+    stats["label_mean"] = float(head["label_mean"])
+    stats["label_median"] = float(head["label_median"])
+    for group in batches(list(enumerate(feats)), SPARK_STATISTICS_COLUMNS):
+        figures = []
+        for i, c in group:
+            x = spark_value(c, draft)
+            figures += [
+                F.percentile_approx(x, 0.5, SPARK_MEDIAN_ACCURACY).alias(f"m{i}"),
+                F.count(x).alias(f"n{i}"),
+                F.sum(x).alias(f"s{i}"),
+                F.sum(x * x).alias(f"q{i}"),
+            ]
+        row = train.agg(*figures).first()
+        for i, c in group:
+            med, mean, std = filled_moments(
+                stats["rows"], row[f"n{i}"], row[f"s{i}"], row[f"q{i}"], row[f"m{i}"]
+            )
+            stats["medians"][c], stats["means"][c], stats["stds"][c] = med, mean, std
     return stats
 
 
