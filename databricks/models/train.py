@@ -60,7 +60,10 @@ def run_tasks(tasks):
     for t in tasks:
 
         def one(task_id=t["task_id"]):
-            redo = redo_task(task_id, RETRAIN)
+            # a stored model that reads a dropped replacement column is fitted again
+            redo = redo_task(task_id, RETRAIN) or models_read_dropped_columns(
+                task_id, SMOKE
+            )
             if not redo and train_is_current(task_id, rid, SMOKE):
                 skipped.append(task_id)
                 return "skipped"

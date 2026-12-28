@@ -632,6 +632,9 @@ def _spec_strings(value) -> set:
     return set()
 
 
+REPLACEMENT_SUFFIXES = ("_imputed", "_is_missing")
+
+
 def own_columns(ctx: TaskContext, columns, spec=None) -> list[str]:
     """The columns of the dataset of a task inside its family table: the declared
     contract and null-class columns, the partition columns, the columns the
@@ -660,8 +663,70 @@ def own_columns(ctx: TaskContext, columns, spec=None) -> list[str]:
         .collect()
     }
     wanted = declared | set(PARTITION_COLUMNS) | _spec_strings(spec or {})
-    wanted |= {f"{c}{s}" for c in wanted & fitted for s in ("_imputed", "_is_missing")}
+    wanted |= {f"{c}{s}" for c in wanted & fitted for s in REPLACEMENT_SUFFIXES}
     return [c for c in columns if c in wanted]
+
+
+def dropped_replacements(have, kept) -> set:
+    """The replacement columns (`x_imputed`, `x_is_missing`) of a family table that
+    `own_columns` left out while the column `x` itself stays."""
+    kept = set(kept)
+    return {
+        c
+        for c in have
+        if c not in kept
+        and any(c.endswith(s) and c[: -len(s)] in kept for s in REPLACEMENT_SUFFIXES)
+    }
+
+
+def bundle_features(bundle) -> set:
+    """The column names that a stored model reads (empty for a kind without a list)."""
+    encoder = getattr(bundle, "encoder", None)
+    return set(getattr(encoder, "features", None) or getattr(bundle, "features", ()))
+
+
+def models_read_dropped_columns(task_id: str, smoke: bool) -> bool:
+    """True when a stored model of the task reads a replacement column that the dataset
+    no longer gives: it was fitted before `own_columns` kept only the fitted
+    replacements, so it cannot score today's frame. The task then trains again."""
+    ctx = TaskContext(task_id, "check", smoke, record=False)
+
+    def read() -> set:
+        full = ml_fqn(dataset_table(ctx.dataset_id), ctx.ecosystem)
+        have = spark.sql(
+            f"SELECT * FROM {full} VERSION AS OF {ctx.frozen_version} LIMIT 0"
+        ).columns
+        kept = own_columns(ctx, have, TASK_BY_ID[task_id]["fit"])
+        return dropped_replacements(have, kept)
+
+    dropped = _skip_read(("dropped", ctx.ecosystem, task_id), read)
+    if not dropped:
+        return False
+    models = (
+        read_model("candidate_results", ecosystem=ctx.ecosystem)
+        .filter(
+            (F.col("task_id") == task_id)
+            & (F.col("smoke") == smoke)
+            & (F.col("stage") != "baseline")
+            & (F.col("artifact_status") == "ok")
+        )
+        .select("model_name", "mlflow_run_id")
+        .distinct()
+        .collect()
+    )
+    for model in models:
+        try:
+            read_columns = bundle_features(load_bundle(model))
+        # a model that cannot be read is named; the other models are still checked
+        except Exception as exc:
+            name = model["model_name"]
+            print(f"WARN {task_id} {name}: not read ({type(exc).__name__})")
+            continue
+        found = sorted(read_columns & dropped)
+        if found:
+            print(f"STALE {task_id} {model['model_name']} reads {found[:3]}")
+            return True
+    return False
 
 
 def dataset_at_version(ctx: TaskContext, spec=None) -> DataFrame:
@@ -2449,18 +2514,96 @@ def run_saved(label: str, run) -> str | None:
 # DBTITLE 1,Stored model bundles
 
 
-def load_bundle(model: dict):
-    """The stored fitted model of one candidate; the artifacts are our own runs."""
+def bundle_file(model: dict) -> str:
+    """The local path of the stored pickle of one candidate."""
     if not model["mlflow_run_id"]:
         raise RuntimeError("no stored artifact for this model")
-    import cloudpickle
     import mlflow
 
-    path = mlflow.artifacts.download_artifacts(
+    return mlflow.artifacts.download_artifacts(
         artifact_uri=f"runs:/{model['mlflow_run_id']}/candidate/candidate.pkl"
     )
-    with open(path, "rb") as fh:
-        return cloudpickle.load(fh)
+
+
+def load_bundle(model: dict):
+    """The stored fitted model of one candidate; the artifacts are our own runs."""
+    import cloudpickle
+
+    with open(bundle_file(model), "rb") as fh:
+        return bundle_from_pickle(cloudpickle.load(fh))
+
+
+def bundle_from_pickle(loaded):
+    """The bundle of a stored pickle. A Spark bundle is stored as plain data and built
+    here with the class of the running notebook, so it uses the current session."""
+    if isinstance(loaded, dict) and loaded.get(SPARK_BUNDLE_MARK):
+        state = {k: v for k, v in loaded.items() if k != SPARK_BUNDLE_MARK}
+        return SparkTabularBundle(**state)
+    return loaded
+
+
+_SESSION_WORDS = (
+    b"SparkSession",
+    b"session_id",
+    b"SparkConnectClient",
+    b"createDataFrame",
+)
+_UUID_BYTES = _re.compile(rb"[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}")
+
+
+def pickle_report(blob: bytes) -> dict:
+    """What a stored pickle holds, read with pickletools; it is never loaded."""
+    import pickletools
+
+    modules: set = set()
+    try:
+        for op, arg, _position in pickletools.genops(blob):
+            if isinstance(arg, str) and arg.split(".")[0] in ("pyspark", "databricks"):
+                modules.add(arg)
+            if op.name == "STOP":
+                break
+        read = "complete"
+    # a damaged or unknown pickle is reported, the notebook goes on
+    except Exception as exc:
+        read = f"stopped: {type(exc).__name__}"
+    return {
+        "bytes": len(blob),
+        "read": read,
+        "plain_bundle": SPARK_BUNDLE_MARK.encode() in blob,
+        "uuids": sorted({u.decode() for u in _UUID_BYTES.findall(blob)}),
+        "words": {w.decode(): blob.count(w) for w in _SESSION_WORDS if w in blob},
+        "spark_modules": sorted(modules)[:8],
+    }
+
+
+def inspect_spark_bundles(ecosystems) -> None:
+    """Print what one stored pickle of each training run holds, so that a session id
+    inside it shows. One Spark model per run and ecosystem; a failure is printed."""
+    for eco in ecosystems:
+        rows = (
+            read_model("candidate_results", ecosystem=eco)
+            .filter(
+                F.col("model_name").endswith("_spark")
+                & (F.col("artifact_status") == "ok")
+                & ~F.col("smoke")
+            )
+            .select("task_id", "model_name", "run_id", "mlflow_run_id")
+            .distinct()
+            .collect()
+        )
+        first = {}
+        for r in sorted(
+            rows, key=lambda r: (r["run_id"], r["task_id"], r["model_name"])
+        ):
+            first.setdefault(r["run_id"], r)
+        for run_id, r in first.items():
+            label = f"{eco} {run_id} {r['task_id']} {r['model_name']}"
+            try:
+                with open(bundle_file(r), "rb") as fh:
+                    print(f"PICKLE {label}: {pickle_report(fh.read())}")
+            # a failed read of one file does not stop the others
+            except Exception as exc:
+                print(f"PICKLE {label}: {type(exc).__name__}: {str(exc)[:200]}")
 
 
 # COMMAND ----------
@@ -4279,6 +4422,9 @@ def spark_model_path(ctx, name: str) -> str:
     return f"{root}/{ctx.ecosystem}/{task}/{ctx.rid}/{name}"
 
 
+SPARK_BUNDLE_MARK = "spark_tabular_bundle"
+
+
 class SparkTabularBundle:
     """A model fitted on Spark: the statistics of its encoder and the folder of the
     saved model. Picklable. predict() takes a pandas frame: a frame that the evaluator
@@ -4295,6 +4441,10 @@ class SparkTabularBundle:
         state = dict(self.__dict__)
         state.pop("_loaded", None)
         return state
+
+    def __reduce__(self):
+        # plain data only: a pickle of the class would carry the notebook's session
+        return dict, ({**self.__getstate__(), SPARK_BUNDLE_MARK: True},)
 
     def score_column(self) -> str:
         return SCORE_PREFIX + self.name

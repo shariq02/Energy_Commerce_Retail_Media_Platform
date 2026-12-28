@@ -81,6 +81,12 @@ def evaluate_tasks(tasks):
 
 # COMMAND ----------
 
+# DBTITLE 1,Stored Spark pickles (what one pickle of each training run holds)
+with timed_cell("Stored Spark pickles"):
+    inspect_spark_bundles(ECOSYSTEMS)
+
+# COMMAND ----------
+
 # DBTITLE 1,Tabular tasks (regression, classification, multi-class)
 with timed_cell("Tabular tasks"):
     evaluate_tasks(tasks_of(("regression", "classification", "multiclass")))

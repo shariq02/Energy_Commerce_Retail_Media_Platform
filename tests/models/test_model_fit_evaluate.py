@@ -2337,6 +2337,130 @@ def test_a_column_named_by_the_task_file_keeps_its_replacement_when_fitted(
     ]
 
 
+def test_only_the_replacement_of_a_kept_column_counts_as_dropped(lib):
+    have = ["a", "a_imputed", "a_is_missing", "b_imputed", "hub_was_imputed", "hub"]
+    kept = ["a", "hub", "hub_was_imputed"]
+    assert lib["dropped_replacements"](have, kept) == {"a_imputed", "a_is_missing"}
+
+
+def test_a_bundle_names_the_columns_it_reads_by_its_encoder_or_its_own_list(lib):
+    tabular = SimpleNamespace(encoder=SimpleNamespace(features=["a", "b_imputed"]))
+    spark_kind = SimpleNamespace(features=["c"])
+    assert lib["bundle_features"](tabular) == {"a", "b_imputed"}
+    assert lib["bundle_features"](spark_kind) == {"c"}
+    assert lib["bundle_features"](object()) == set()
+
+
+class _Cond:
+    def __and__(self, _other):
+        return self
+
+
+class _Col:
+    def __eq__(self, _other):
+        return _Cond()
+
+    def __ne__(self, _other):
+        return _Cond()
+
+
+class _Models:
+    def __init__(self, names):
+        self.names = names
+
+    def filter(self, _condition):
+        return self
+
+    def select(self, *_columns):
+        return self
+
+    def distinct(self):
+        return self
+
+    def collect(self):
+        return [{"model_name": n, "mlflow_run_id": f"run_{n}"} for n in self.names]
+
+
+def _stale_check(lib, monkeypatch, family, kept, bundles):
+    """Run the check with fake reads; `bundles` maps model name to a bundle or error."""
+    loads = []
+
+    def load(model):
+        loads.append(model["model_name"])
+        found = bundles[model["model_name"]]
+        if isinstance(found, Exception):
+            raise found
+        return found
+
+    task = SimpleNamespace(
+        dataset_id="d", ecosystem="energy", frozen_version=3, task_id="d.t"
+    )
+    monkeypatch.setitem(lib, "_SKIP_READS", {})
+    monkeypatch.setitem(lib, "TaskContext", lambda *_a, **_k: task)
+    monkeypatch.setitem(lib, "TASK_BY_ID", {"d.t": {"fit": {}}})
+    monkeypatch.setitem(lib, "ml_fqn", lambda *_a: "cat.schema.d")
+    monkeypatch.setitem(lib, "dataset_table", lambda _d: "d")
+    monkeypatch.setitem(
+        lib,
+        "spark",
+        SimpleNamespace(sql=lambda _q: SimpleNamespace(columns=family)),
+    )
+    monkeypatch.setitem(lib, "own_columns", lambda _ctx, _cols, _spec: kept)
+    monkeypatch.setitem(lib, "F", SimpleNamespace(col=lambda _n: _Col()))
+    monkeypatch.setitem(lib, "read_model", lambda _t, ecosystem: _Models(list(bundles)))
+    monkeypatch.setitem(lib, "load_bundle", load)
+    return lib["models_read_dropped_columns"]("d.t", False), loads
+
+
+def test_a_task_without_dropped_columns_loads_no_model(lib, monkeypatch):
+    got, loads = _stale_check(
+        lib, monkeypatch, ["a", "a_imputed"], ["a", "a_imputed"], {}
+    )
+    assert got is False
+    assert loads == []
+
+
+def test_a_model_that_reads_a_dropped_column_makes_the_task_train_again(
+    lib, monkeypatch
+):
+    old = SimpleNamespace(encoder=SimpleNamespace(features=["a_imputed"]))
+    new = SimpleNamespace(encoder=SimpleNamespace(features=["a"]))
+    got, _loads = _stale_check(
+        lib, monkeypatch, ["a", "a_imputed"], ["a"], {"ridge": new, "gbt": old}
+    )
+    assert got is True
+
+
+def test_models_of_the_current_column_rule_leave_the_task_as_it_is(lib, monkeypatch):
+    new = SimpleNamespace(encoder=SimpleNamespace(features=["a"]))
+    got, loads = _stale_check(
+        lib, monkeypatch, ["a", "a_imputed"], ["a"], {"ridge": new, "gbt": new}
+    )
+    assert got is False
+    assert sorted(loads) == ["gbt", "ridge"]
+
+
+def test_a_model_that_cannot_be_read_does_not_stop_the_check(lib, monkeypatch, capsys):
+    old = SimpleNamespace(encoder=SimpleNamespace(features=["a_imputed"]))
+    got, _loads = _stale_check(
+        lib,
+        monkeypatch,
+        ["a", "a_imputed"],
+        ["a"],
+        {"broken": RuntimeError("no file"), "gbt": old},
+    )
+    assert got is True
+    assert "broken: not read (RuntimeError)" in capsys.readouterr().out
+
+
+def test_the_training_notebook_checks_the_stored_models_before_it_skips_a_task():
+    text = (Path(__file__).parents[2] / "databricks/models/train.py").read_text(
+        encoding="utf-8"
+    )
+    assert "models_read_dropped_columns(" in text
+    assert text.index("models_read_dropped_columns(") < text.index("train_is_current(")
+
+
 def _finishing_context(summary):
     return SimpleNamespace(
         summary=summary,
@@ -2731,6 +2855,58 @@ def test_the_loaded_model_is_not_pickled_with_the_bundle(lib):
     state = bundle.__getstate__()
     assert "_loaded" not in state
     assert state["model_path"] == "/Volumes/x/y/z"
+
+
+def test_a_stored_spark_bundle_holds_plain_data_and_no_code(lib):
+    import pickle
+
+    bundle = _bundle(lib)
+    bundle._loaded = object()
+    stored = pickle.loads(pickle.dumps(bundle))
+    assert type(stored) is dict
+    assert stored[lib["SPARK_BUNDLE_MARK"]] is True
+    assert stored["model_path"] == "/Volumes/x/y/z"
+    assert b"createDataFrame" not in pickle.dumps(bundle)
+
+
+def test_a_stored_spark_bundle_is_built_again_with_the_running_class(lib):
+    bundle = _bundle(lib)
+    import pickle
+
+    rebuilt = lib["bundle_from_pickle"](pickle.loads(pickle.dumps(bundle)))
+    assert type(rebuilt) is lib["SparkTabularBundle"]
+    assert rebuilt.__dict__ == bundle.__dict__
+    other = {"kind": "sklearn"}
+    assert lib["bundle_from_pickle"](other) is other
+
+
+def test_the_pickle_report_shows_a_session_id_and_a_plain_bundle(lib):
+    import pickle
+
+    session = "045b9cf3-ef15-4f1a-8ddb-1b522d6c80b9"
+    old = pickle.dumps({"client": {"session_id": session}, "call": "createDataFrame"})
+    report = lib["pickle_report"](old)
+    assert report["uuids"] == [session]
+    assert set(report["words"]) == {"session_id", "createDataFrame"}
+    assert report["read"] == "complete"
+    assert report["plain_bundle"] is False
+    new = lib["pickle_report"](pickle.dumps(_bundle(lib)))
+    assert new["plain_bundle"] is True
+    assert new["uuids"] == [] and new["words"] == {}
+
+
+def test_the_pickle_report_names_a_damaged_pickle_and_goes_on(lib):
+    report = lib["pickle_report"](b"\x80\x05not a pickle")
+    assert report["read"].startswith("stopped: ")
+
+
+def test_the_pickle_cell_is_timed_and_reads_through_the_library():
+    text = (Path(__file__).parents[2] / "databricks/models/evaluate.py").read_text(
+        encoding="utf-8"
+    )
+    assert 'with timed_cell("Stored Spark pickles"):' in text
+    assert "inspect_spark_bundles(ECOSYSTEMS)" in text
+    assert text.index("inspect_spark_bundles(") < text.index("evaluate_tasks(tasks_of(")
 
 
 # --- the structure of the Spark runner --------------------------------------------
