@@ -61,6 +61,7 @@ import math as _math_operate
 import math as _math_registry
 import math as _math_request
 import os as _os
+import pickle as _pickle
 import platform as _platform
 import re as _re
 import signal as _signal
@@ -2529,8 +2530,21 @@ def load_bundle(model: dict):
     """The stored fitted model of one candidate; the artifacts are our own runs."""
     import cloudpickle
 
-    with open(bundle_file(model), "rb") as fh:
-        return bundle_from_pickle(cloudpickle.load(fh))
+    path = bundle_file(model)
+    try:
+        with open(path, "rb") as fh:
+            loaded = cloudpickle.load(fh)
+    # a Spark pickle of the old form holds the session of its training run: its state
+    # is read as plain data; any other pickle that fails to load stops here
+    except Exception as exc:
+        plain = old_spark_bundle(path)
+        if plain is None:
+            raise
+        name = model.get("model_name", "")
+        print(f"NOTE {name}: old Spark pickle read as plain data")
+        print(f"NOTE {type(exc).__name__}: {str(exc)[:120]}")
+        return plain
+    return bundle_from_pickle(loaded)
 
 
 def bundle_from_pickle(loaded):
@@ -2539,7 +2553,125 @@ def bundle_from_pickle(loaded):
     if isinstance(loaded, dict) and loaded.get(SPARK_BUNDLE_MARK):
         state = {k: v for k, v in loaded.items() if k != SPARK_BUNDLE_MARK}
         return SparkTabularBundle(**state)
+    if type(loaded).__name__ == "SparkTabularBundle" and not isinstance(
+        loaded, SparkTabularBundle
+    ):
+        # old form: its class and globals come from the training notebook
+        return spark_bundle_from_state(vars(loaded)) or loaded
     return loaded
+
+
+PLAIN_PICKLE_BUILTINS = frozenset(
+    {
+        "dict",
+        "list",
+        "set",
+        "tuple",
+        "frozenset",
+        "int",
+        "float",
+        "complex",
+        "str",
+        "bytes",
+        "bytearray",
+        "bool",
+        "slice",
+        "range",
+        "object",
+    }
+)
+PLAIN_PICKLE_MODULES = ("collections", "copyreg", "datetime", "decimal", "_codecs")
+PLAIN_PICKLE_PACKAGES = ("numpy", "pandas")
+SPARK_BUNDLE_STATE = ("name", "task", "features", "stats", "model_path")
+
+
+class OldPickleStub:
+    """Stands in for each class, function or object of an old pickle that is not plain
+    data. It takes any arguments and holds nothing."""
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def __call__(self, *args, **kwargs):
+        return OldPickleStub()
+
+    def __setstate__(self, state):
+        pass
+
+    def __setitem__(self, key, value):
+        pass
+
+    def append(self, item):
+        pass
+
+    def extend(self, items):
+        pass
+
+
+def _bare_class(_constructor, name, *_rest):
+    """A class with a name and no methods, for a class that the pickle holds by value."""
+    return type(name, (), {})
+
+
+def _keep_first(obj, _state, *_rest):
+    return obj
+
+
+PICKLE_REBUILDERS = {
+    "_make_skeleton_class": _bare_class,
+    "_class_setstate": _keep_first,
+}
+
+
+class PlainUnpickler(_pickle.Unpickler):
+    """Reads the plain data of a pickle and never runs its code: a class held by value
+    becomes an empty class, and anything that is not plain data becomes a stub."""
+
+    def find_class(self, module, name):
+        if module.endswith("cloudpickle"):
+            return PICKLE_REBUILDERS.get(name, OldPickleStub)
+        top = module.split(".")[0]
+        if module == "builtins":
+            plain = name in PLAIN_PICKLE_BUILTINS
+        else:
+            plain = module in PLAIN_PICKLE_MODULES or top in PLAIN_PICKLE_PACKAGES
+        return super().find_class(module, name) if plain else OldPickleStub
+
+
+def holds_stub(value) -> bool:
+    """True when a value, or an item inside it, is a stub of an old pickle."""
+    if isinstance(value, OldPickleStub):
+        return True
+    if isinstance(value, dict):
+        return any(holds_stub(k) or holds_stub(v) for k, v in value.items())
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return any(holds_stub(v) for v in value)
+    return False
+
+
+def spark_bundle_from_state(state: dict):
+    """A Spark bundle of the running class from the state of a stored one; None when
+    a field is missing or a value is not plain data."""
+    if not all(k in state for k in SPARK_BUNDLE_STATE):
+        return None
+    values = [state[k] for k in SPARK_BUNDLE_STATE]
+    if holds_stub(values):
+        return None
+    return SparkTabularBundle(*values)
+
+
+def old_spark_bundle(path: str):
+    """The Spark bundle in a stored pickle of the old form, read as plain data; None
+    for any other pickle."""
+    try:
+        with open(path, "rb") as fh:
+            held = PlainUnpickler(fh).load()
+    # a pickle that cannot be read as plain data is not an old Spark bundle
+    except Exception:
+        return None
+    if type(held).__name__ != "SparkTabularBundle" or not hasattr(held, "__dict__"):
+        return None
+    return spark_bundle_from_state(vars(held))
 
 
 _SESSION_WORDS = (

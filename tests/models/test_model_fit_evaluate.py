@@ -2461,6 +2461,151 @@ def test_the_training_notebook_checks_the_stored_models_before_it_skips_a_task()
     assert text.index("models_read_dropped_columns(") < text.index("train_is_current(")
 
 
+_OLD_FORM_SOURCE = """
+class Session:
+    def __reduce__(self):
+        return (_expired, ("Expected session ID does not match active session ID",))
+
+
+def _expired(message):
+    raise AssertionError(message)
+
+
+spark = STALE
+
+
+class SparkTabularBundle:
+    def __init__(self, name, task, features, stats, model_path):
+        self.name = name
+        self.task = task
+        self.features = list(features)
+        self.stats = stats
+        self.model_path = model_path
+
+    def __getstate__(self):
+        return dict(self.__dict__)
+
+    def predict(self, pdf):
+        return spark
+
+
+class Other:
+    def use(self):
+        return spark
+"""
+
+
+def _old_form_pickle(tmp_path, monkeypatch, name, stale, build):
+    """Store an object of a class that is held by value, as the training notebook did.
+    `stale` is the text of the global that the methods name."""
+    import importlib
+    import sys
+
+    import cloudpickle
+
+    source = _OLD_FORM_SOURCE.replace("STALE", stale)
+    (tmp_path / f"{name}.py").write_text(source, encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    importlib.invalidate_caches()
+    module = importlib.import_module(name)
+    cloudpickle.register_pickle_by_value(module)
+    try:
+        blob = cloudpickle.dumps(build(module))
+    finally:
+        cloudpickle.unregister_pickle_by_value(module)
+        sys.modules.pop(name, None)
+    path = tmp_path / f"{name}.pkl"
+    path.write_bytes(blob)
+    return path
+
+
+def _old_bundle(module, stats=None):
+    stats = {"a": [1.0, 2.0]} if stats is None else stats
+    return module.SparkTabularBundle("ridge_spark", "regression", ["a"], stats, "/v/m")
+
+
+def test_an_old_spark_pickle_that_fails_to_load_is_read_as_plain_data(
+    lib, monkeypatch, tmp_path, capsys
+):
+    import cloudpickle
+
+    path = _old_form_pickle(
+        tmp_path, monkeypatch, "old_form_a", "Session()", _old_bundle
+    )
+    with pytest.raises(AssertionError, match="session ID"):
+        cloudpickle.loads(path.read_bytes())
+    monkeypatch.setitem(lib, "bundle_file", lambda _model: str(path))
+    bundle = lib["load_bundle"]({"mlflow_run_id": "run", "model_name": "ridge_spark"})
+    assert type(bundle) is lib["SparkTabularBundle"]
+    assert (bundle.name, bundle.task, bundle.features) == (
+        "ridge_spark",
+        "regression",
+        ["a"],
+    )
+    assert (bundle.stats, bundle.model_path) == ({"a": [1.0, 2.0]}, "/v/m")
+    assert "old Spark pickle read as plain data" in capsys.readouterr().out
+
+
+def test_an_old_spark_pickle_that_loads_is_built_again_with_the_running_class(
+    lib, monkeypatch, tmp_path
+):
+    import cloudpickle
+
+    path = _old_form_pickle(tmp_path, monkeypatch, "old_form_b", '"old"', _old_bundle)
+    loaded = cloudpickle.loads(path.read_bytes())
+    assert type(loaded) is not lib["SparkTabularBundle"]
+    monkeypatch.setitem(lib, "bundle_file", lambda _model: str(path))
+    bundle = lib["load_bundle"]({"mlflow_run_id": "run"})
+    assert type(bundle) is lib["SparkTabularBundle"]
+    assert (bundle.features, bundle.model_path) == (["a"], "/v/m")
+
+
+def test_a_pickle_that_is_not_a_spark_bundle_keeps_its_load_error(
+    lib, monkeypatch, tmp_path
+):
+    path = _old_form_pickle(
+        tmp_path, monkeypatch, "old_form_c", "Session()", lambda module: module.Other()
+    )
+    monkeypatch.setitem(lib, "bundle_file", lambda _model: str(path))
+    with pytest.raises(AssertionError, match="session ID"):
+        lib["load_bundle"]({"mlflow_run_id": "run"})
+
+
+def test_an_old_spark_state_with_a_value_that_is_not_plain_data_is_refused(
+    lib, monkeypatch, tmp_path
+):
+    path = _old_form_pickle(
+        tmp_path,
+        monkeypatch,
+        "old_form_d",
+        '"old"',
+        lambda module: _old_bundle(module, stats={"a": module.Session()}),
+    )
+    monkeypatch.setitem(lib, "bundle_file", lambda _model: str(path))
+    with pytest.raises(AssertionError, match="session ID"):
+        lib["load_bundle"]({"mlflow_run_id": "run"})
+    assert lib["old_spark_bundle"](str(path)) is None
+
+
+def test_a_stub_is_found_inside_nested_values_and_a_missing_field_is_refused(lib):
+    stub = lib["OldPickleStub"]()
+    assert lib["holds_stub"]({"a": [1, (2, stub)]}) is True
+    assert lib["holds_stub"]({"a": [1, (2, {3})]}) is False
+    state = {
+        "name": "n",
+        "task": "t",
+        "features": ["a"],
+        "stats": {},
+        "model_path": "p",
+    }
+    assert lib["spark_bundle_from_state"]({**state, "stats": stub}) is None
+    assert (
+        lib["spark_bundle_from_state"]({k: v for k, v in state.items() if k != "task"})
+        is None
+    )
+    assert lib["spark_bundle_from_state"](state).model_path == "p"
+
+
 def _finishing_context(summary):
     return SimpleNamespace(
         summary=summary,
