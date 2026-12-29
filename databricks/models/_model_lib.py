@@ -703,8 +703,10 @@ def models_read_dropped_columns(task_id: str, smoke: bool) -> bool:
     dropped = _skip_read(("dropped", ctx.ecosystem, task_id), read)
     if not dropped:
         return False
-    models = (
-        read_model("candidate_results", ecosystem=ctx.ecosystem)
+    # plain dicts, as `forwarded_models` gives: `load_bundle` calls `model.get`
+    models = [
+        row.asDict()
+        for row in read_model("candidate_results", ecosystem=ctx.ecosystem)
         .filter(
             (F.col("task_id") == task_id)
             & (F.col("smoke") == smoke)
@@ -714,7 +716,7 @@ def models_read_dropped_columns(task_id: str, smoke: bool) -> bool:
         .select("model_name", "mlflow_run_id")
         .distinct()
         .collect()
-    )
+    ]
     for model in models:
         try:
             read_columns = bundle_features(load_bundle(model))
@@ -2558,6 +2560,12 @@ def bundle_from_pickle(loaded):
     ):
         # old form: its class and globals come from the training notebook
         return spark_bundle_from_state(vars(loaded)) or loaded
+    if type(loaded).__name__ == "BaselineModel" and not isinstance(
+        loaded, BaselineModel
+    ):
+        # a baseline stored by value has the class of its training notebook, so the
+        # type test of `_spark_expr` fails for it
+        return BaselineModel(loaded.kind, **loaded.state)
     return loaded
 
 

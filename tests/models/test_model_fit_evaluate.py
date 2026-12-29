@@ -2364,6 +2364,21 @@ class _Col:
         return _Cond()
 
 
+class _Row(tuple):
+    """A Spark `Row`: read by name, `asDict()`, and no `.get`."""
+
+    def __new__(cls, **fields):
+        row = super().__new__(cls, fields.values())
+        row.fields = dict(fields)
+        return row
+
+    def __getitem__(self, key):
+        return self.fields[key] if isinstance(key, str) else super().__getitem__(key)
+
+    def asDict(self):
+        return dict(self.fields)
+
+
 class _Models:
     def __init__(self, names):
         self.names = names
@@ -2378,7 +2393,7 @@ class _Models:
         return self
 
     def collect(self):
-        return [{"model_name": n, "mlflow_run_id": f"run_{n}"} for n in self.names]
+        return [_Row(model_name=n, mlflow_run_id=f"run_{n}") for n in self.names]
 
 
 def _stale_check(lib, monkeypatch, family, kept, bundles):
@@ -2386,6 +2401,7 @@ def _stale_check(lib, monkeypatch, family, kept, bundles):
     loads = []
 
     def load(model):
+        assert isinstance(model, dict)  # `load_bundle` calls `model.get`
         loads.append(model["model_name"])
         found = bundles[model["model_name"]]
         if isinstance(found, Exception):
@@ -2492,6 +2508,12 @@ class SparkTabularBundle:
 class Other:
     def use(self):
         return spark
+
+
+class BaselineModel:
+    def __init__(self, kind, **state):
+        self.kind = kind
+        self.state = state
 """
 
 
@@ -2558,6 +2580,31 @@ def test_an_old_spark_pickle_that_loads_is_built_again_with_the_running_class(
     bundle = lib["load_bundle"]({"mlflow_run_id": "run"})
     assert type(bundle) is lib["SparkTabularBundle"]
     assert (bundle.features, bundle.model_path) == (["a"], "/v/m")
+
+
+def test_a_baseline_stored_by_value_is_built_again_with_the_running_class(
+    lib, monkeypatch, tmp_path
+):
+    import cloudpickle
+
+    path = _old_form_pickle(
+        tmp_path,
+        monkeypatch,
+        "old_form_e",
+        '"old"',
+        lambda module: module.BaselineModel("column", column="c", fallback=2.0),
+    )
+    loaded = cloudpickle.loads(path.read_bytes())
+    assert not isinstance(loaded, lib["BaselineModel"])
+    monkeypatch.setitem(lib, "bundle_file", lambda _model: str(path))
+    bundle = lib["load_bundle"]({"mlflow_run_id": "run"})
+    assert isinstance(bundle, lib["BaselineModel"])
+    assert (bundle.kind, bundle.state) == ("column", {"column": "c", "fallback": 2.0})
+
+
+def test_a_baseline_of_the_running_class_is_returned_as_it_is(lib):
+    baseline = lib["BaselineModel"]("constant", value=0.5)
+    assert lib["bundle_from_pickle"](baseline) is baseline
 
 
 def test_a_pickle_that_is_not_a_spark_bundle_keeps_its_load_error(
