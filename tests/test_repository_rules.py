@@ -183,6 +183,33 @@ def _code_lines(cell: str) -> str:
     return "\n".join(x for x in cell.splitlines() if not x.lstrip().startswith("#"))
 
 
+_VARIANT_DATASETS = (
+    "variant_pathogenicity",
+    "variant_high_impact",
+    "variant_carrier_screening",
+    "variant_actionable_rare",
+)
+
+
+def test_a_variant_without_a_gene_is_its_own_split_group(ml):
+    datasets = ml["ML_SPEC"]["datasets"]
+    path = _ML / "genomics" / "01_genomics_datasets.py"
+    cells = _read(path).split("# COMMAND ----------")
+    cell = _code_lines(next(x for x in cells if 'FRAMES["variant_pathogenicity"]' in x))
+    assert 'F.coalesce(F.col("gene_key"), F.col("variant_key"))' in cell
+    for name in _VARIANT_DATASETS:
+        spec = datasets[name]
+        assert spec["split"]["rule"] == "hash_group", name
+        assert spec["split"]["rule_id"] == "hash:gene_key_else_variant_key", name
+        assert spec["split"]["group_cols"] == ["split_group"], name
+        assert spec["group_col"] == "split_group", name
+        # the gene stays out of the features; the split group is the group column
+        assert spec["contract"]["overrides"]["gene_key"][0] == "flag", name
+        assert spec["contract"]["overrides"]["split_group"][0] == "group", name
+        frame = cell.split(f'FRAMES["{name}"]')[1].split("FRAMES[")[0]
+        assert '.withColumn("split_group", _split_group)' in frame, name
+
+
 def test_the_accident_features_hold_nothing_that_follows_from_the_accident(ml):
     spec = ml["ML_SPEC"]["datasets"]["rail_accident_severity"]
     cell = _code_lines(

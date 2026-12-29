@@ -231,23 +231,35 @@ FRAMES["structural_variant_disruption"] = features_only(
 ).withColumn(
     "target_has_critical_gene_disruption", flag("has_critical_gene_disruption")
 )
-FRAMES["variant_pathogenicity"] = features_only(
-    variants.filter(_labelled), keep=("gene_key",)
-).withColumn("target_is_pathogenic", _pathogenic)
-FRAMES["variant_high_impact"] = features_only(
-    variants.filter(F.col("pathogenicity_score").isNotNull()), keep=("gene_key",)
-).withColumn("target_is_high_impact", flag("is_high_impact"))
-_with_frequency = variants.filter(F.col("max_population_frequency").isNotNull())
-FRAMES["variant_carrier_screening"] = features_only(
-    _with_frequency, keep=("gene_key",)
-).withColumn(
-    "target_is_carrier_screening_candidate", flag("is_carrier_screening_candidate")
+# split by the gene of the variant; a variant without a gene is its own group
+_split_group = F.coalesce(F.col("gene_key"), F.col("variant_key"))
+FRAMES["variant_pathogenicity"] = (
+    features_only(variants.filter(_labelled), keep=("gene_key",))
+    .withColumn("split_group", _split_group)
+    .withColumn("target_is_pathogenic", _pathogenic)
 )
-FRAMES["variant_actionable_rare"] = features_only(
-    _with_frequency, keep=("gene_key",)
-).withColumn(
-    "target_is_clinically_actionable_rare_variant",
-    flag("is_clinically_actionable_rare_variant"),
+FRAMES["variant_high_impact"] = (
+    features_only(
+        variants.filter(F.col("pathogenicity_score").isNotNull()), keep=("gene_key",)
+    )
+    .withColumn("split_group", _split_group)
+    .withColumn("target_is_high_impact", flag("is_high_impact"))
+)
+_with_frequency = variants.filter(F.col("max_population_frequency").isNotNull())
+FRAMES["variant_carrier_screening"] = (
+    features_only(_with_frequency, keep=("gene_key",))
+    .withColumn("split_group", _split_group)
+    .withColumn(
+        "target_is_carrier_screening_candidate", flag("is_carrier_screening_candidate")
+    )
+)
+FRAMES["variant_actionable_rare"] = (
+    features_only(_with_frequency, keep=("gene_key",))
+    .withColumn("split_group", _split_group)
+    .withColumn(
+        "target_is_clinically_actionable_rare_variant",
+        flag("is_clinically_actionable_rare_variant"),
+    )
 )
 
 # COMMAND ----------

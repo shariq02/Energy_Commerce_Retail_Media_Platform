@@ -782,12 +782,13 @@ datasets:
     # families of columns the label is read from (a part of the column name)
     label_derived_like: [clinical_significance, clinvar, review_stars, cancer_variant_priority, polygenic_risk_contribution, splice_impact_severity]
     provenance_tier: sourced
-    notes: rows with a pathogenic or benign class; the clinical significance text and class flags are the label
+    notes: rows with a pathogenic or benign class; the clinical significance text and class flags are the label; split by gene, a variant without a gene is its own group
     contract:
       overrides:
         key_source: [flag, null, null]
-        gene_key: [group, null, null]
-    group_col: gene_key
+        gene_key: [flag, null, null]
+        split_group: [group, null, null]
+    group_col: split_group
     label_derived: &variant_label_derived
       - is_pathogenic
       - is_benign
@@ -819,7 +820,7 @@ datasets:
       - clinvar_snapshot_count
       - condition_count
       - days_since_evaluation
-    split: {rule: hash_group, rule_id: "hash:gene_key", group_cols: [gene_key]}
+    split: {rule: hash_group, rule_id: "hash:gene_key_else_variant_key", group_cols: [split_group]}
   variant_high_impact:
     ecosystem: genomics
     family: variant
@@ -830,12 +831,13 @@ datasets:
     # the label is a band of severity plus conservation; the raw conservation scores feed it
     label_derived_like: [severity, conservation, phylop, cadd, disease_specific_priority, expression_impact_context, functional_impact_score]
     provenance_tier: rule_derived
-    notes: the label is the impact rule of Silver (pathogenicity score at or above a band); its inputs are label-derived here
+    notes: the label is the impact rule of Silver (pathogenicity score at or above a band); its inputs are label-derived here; split by gene, a variant without a gene is its own group
     contract:
       overrides:
         key_source: [flag, null, null]
-        gene_key: [group, null, null]
-    group_col: gene_key
+        gene_key: [flag, null, null]
+        split_group: [group, null, null]
+    group_col: split_group
     label_derived:
       - is_high_impact
       - is_very_high_impact
@@ -855,7 +857,7 @@ datasets:
       - is_vus
       - is_highly_conserved_region
       - drug_response_priority_score
-    split: {rule: hash_group, rule_id: "hash:gene_key", group_cols: [gene_key]}
+    split: {rule: hash_group, rule_id: "hash:gene_key_else_variant_key", group_cols: [split_group]}
   variant_carrier_screening:
     ecosystem: genomics
     family: variant
@@ -866,12 +868,13 @@ datasets:
     # the label is the rare tier of the population frequency and a germline origin
     label_derived_like: [allele_frequency, population_frequency, allele_count, allele_number, homozygote_count, is_rare, is_common, is_ultra_rare, is_very_rare, is_low_frequency, origin, germline, pathogenicity_likelihood]
     provenance_tier: rule_derived
-    notes: rows with a population frequency; the label is a rare tier and a germline origin
+    notes: rows with a population frequency; the label is a rare tier and a germline origin; split by gene, a variant without a gene is its own group
     contract:
       overrides:
         key_source: [flag, null, null]
-        gene_key: [group, null, null]
-    group_col: gene_key
+        gene_key: [flag, null, null]
+        split_group: [group, null, null]
+    group_col: split_group
     label_derived:
       - is_carrier_screening_candidate
       - frequency_tier
@@ -889,7 +892,7 @@ datasets:
       - is_vus
       - clinical_significance_label
       - clinical_significance_frequency_score
-    split: {rule: hash_group, rule_id: "hash:gene_key", group_cols: [gene_key]}
+    split: {rule: hash_group, rule_id: "hash:gene_key_else_variant_key", group_cols: [split_group]}
   variant_actionable_rare:
     ecosystem: genomics
     family: variant
@@ -900,12 +903,13 @@ datasets:
     # the label is the rare tier of the population frequency and a pathogenic class
     label_derived_like: [allele_frequency, population_frequency, allele_count, allele_number, homozygote_count, is_rare, is_common, is_ultra_rare, is_very_rare, is_low_frequency, pathogenicity_likelihood]
     provenance_tier: rule_derived
-    notes: rows with a population frequency; the label is a rare tier and a pathogenic class
+    notes: rows with a population frequency; the label is a rare tier and a pathogenic class; split by gene, a variant without a gene is its own group
     contract:
       overrides:
         key_source: [flag, null, null]
-        gene_key: [group, null, null]
-    group_col: gene_key
+        gene_key: [flag, null, null]
+        split_group: [group, null, null]
+    group_col: split_group
     label_derived:
       - is_clinically_actionable_rare_variant
       - rare_pathogenic_variant
@@ -928,7 +932,7 @@ datasets:
       - polygenic_risk_contribution
       - drug_response_significance_points
       - clinical_significance_label__matched_text
-    split: {rule: hash_group, rule_id: "hash:gene_key", group_cols: [gene_key]}
+    split: {rule: hash_group, rule_id: "hash:gene_key_else_variant_key", group_cols: [split_group]}
   gene_pharmacogene:
     ecosystem: genomics
     family: gene

@@ -1971,6 +1971,25 @@ def has_ok_baseline(table: str, ecosystem: str, task_id: str, smoke: bool) -> bo
     return task_id in _skip_read(("baseline", table, ecosystem, smoke), read)
 
 
+def has_failed_model(table: str, ecosystem: str, task_id: str, smoke: bool) -> bool:
+    """True when the result table holds a failed row of the task. The tasks with a
+    failed row are read once."""
+
+    def read() -> set:
+        if not spark.catalog.tableExists(model_fqn(table, ecosystem)):
+            return set()
+        rows = (
+            read_model(table, ecosystem=ecosystem)
+            .filter((F.col("smoke") == smoke) & (F.col("status") == "failed"))
+            .select("task_id")
+            .distinct()
+            .collect()
+        )
+        return {r["task_id"] for r in rows}
+
+    return task_id in _skip_read(("failed", table, ecosystem, smoke), read)
+
+
 def train_is_current(task_id: str, rid: str, smoke: bool) -> bool:
     """True when the training of the task finished earlier with the same frozen data
     and the same task file entry, and its baseline row is still stored."""
@@ -2517,15 +2536,20 @@ def run_saved(label: str, run) -> str | None:
 # DBTITLE 1,Stored model bundles
 
 
+def download_artifact(artifact_uri: str, **kwargs) -> str:
+    """The local path of a stored MLflow artifact, downloaded without a progress bar
+    (the bar fills the output of a loop over many models)."""
+    import mlflow
+
+    _os.environ.setdefault("MLFLOW_ENABLE_ARTIFACTS_PROGRESS_BAR", "false")
+    return mlflow.artifacts.download_artifacts(artifact_uri=artifact_uri, **kwargs)
+
+
 def bundle_file(model: dict) -> str:
     """The local path of the stored pickle of one candidate."""
     if not model["mlflow_run_id"]:
         raise RuntimeError("no stored artifact for this model")
-    import mlflow
-
-    return mlflow.artifacts.download_artifacts(
-        artifact_uri=f"runs:/{model['mlflow_run_id']}/candidate/candidate.pkl"
-    )
+    return download_artifact(f"runs:/{model['mlflow_run_id']}/candidate/candidate.pkl")
 
 
 def load_bundle(model: dict):
@@ -8619,20 +8643,22 @@ def spark_class_figures(table, value) -> dict:
 
 def spark_level_errors(table, values: dict, level: str) -> pd.DataFrame:
     """Rows of each level, and for each prediction column in `values` the rows where it
-    is finite and their summed absolute error (columns n_<name> and s_<name>)."""
+    is finite and their summed absolute error (columns n_<name> and s_<name>). A row
+    without a level forms the level nan."""
     aggs = [F.count(F.lit(1)).alias("rows")]
     for name, value in values.items():
         ok = spark_finite_of(value)
         aggs.append(F.sum(ok.cast("int")).alias(f"n_{name}"))
         aggs.append(F.sum(F.when(ok, F.abs(value - F.col(EV_Y)))).alias(f"s_{name}"))
-    out = table.groupBy(F.col(level).alias("lv")).agg(*aggs).toPandas()
+    out = table.groupBy(spark_text(level).alias("lv")).agg(*aggs).toPandas()
     return out.sort_values("lv").reset_index(drop=True).fillna(0.0)
 
 
 def spark_level_bins(table, value, edges: list, level: str) -> pd.DataFrame:
-    """Positive rows and rows of each level and score bin (columns lv, b, pos, cnt)."""
+    """Positive rows and rows of each level and score bin (columns lv, b, pos, cnt). A
+    row without a level forms the level nan."""
     rows = table.filter(spark_finite_of(value)).select(
-        F.col(level).alias("lv"),
+        spark_text(level).alias("lv"),
         value.cast("double").alias("s"),
         (F.col(EV_Y) > 0).cast("int").alias("h"),
     )
@@ -9628,16 +9654,20 @@ def evaluate_check_only(name: str, rid: str, smoke: bool) -> None:
 
 
 def _evaluation_is_current(ctx) -> bool:
-    return run_is_current(
-        context_rows(ctx.ecosystem, ctx.task_id, ctx.smoke, EVAL_CONTEXT_TABLE),
-        ctx.frozen_version,
-        ctx.fingerprint(),
-    ) and has_ok_baseline("evaluation_results", ctx.ecosystem, ctx.task_id, ctx.smoke)
+    rows = context_rows(ctx.ecosystem, ctx.task_id, ctx.smoke, EVAL_CONTEXT_TABLE)
+    return (
+        run_is_current(rows, ctx.frozen_version, ctx.fingerprint())
+        and has_ok_baseline("evaluation_results", ctx.ecosystem, ctx.task_id, ctx.smoke)
+        and not has_failed_model(
+            "evaluation_results", ctx.ecosystem, ctx.task_id, ctx.smoke
+        )
+    )
 
 
 def evaluation_is_current(task_id: str, rid: str, smoke: bool) -> bool:
     """True when the task was evaluated earlier on the same partition with the same
-    frozen data, forwarded models and settings, and its baseline row is still stored."""
+    frozen data, forwarded models and settings, its baseline row is still stored and
+    no model of it failed. A failed evaluation stores no metric, so it is run again."""
     return _evaluation_is_current(EvalContext(task_id, rid, smoke))
 
 
@@ -11228,12 +11258,8 @@ def artifact_digest(run_id: str) -> str:
     """SHA-256 of the stored model file of a run, read in blocks."""
     import tempfile
 
-    import mlflow
-
     with tempfile.TemporaryDirectory() as folder:
-        path = mlflow.artifacts.download_artifacts(
-            artifact_uri=artifact_uri(run_id), dst_path=folder
-        )
+        path = download_artifact(artifact_uri(run_id), dst_path=folder)
         digest = _hashlib_registry.sha256()
         with open(path, "rb") as handle:
             while block := handle.read(8 * 1024 * 1024):

@@ -17,8 +17,8 @@
 # MAGIC datasets (no train rows) with the model of the task that scores them. A task that
 # MAGIC fails does not stop the others; the cell after the evaluation fails the run when any
 # MAGIC task failed. A task evaluated earlier with the same frozen data, forwarded models
-# MAGIC and settings is skipped (REEVALUATE names what is scored again). A Spark session that
-# MAGIC ends is replaced. The evaluation
+# MAGIC and settings is skipped, unless a model of it failed (REEVALUATE names what else is
+# MAGIC scored again). A Spark session that ends is replaced. The evaluation
 # MAGIC gate then checks the record, raises the diagnostic flags and writes the evaluation
 # MAGIC record of each ecosystem to the repository as markdown. Hard failures of the gate: a
 # MAGIC forwarded model without an evaluation, a task without an evaluation, a result
@@ -37,8 +37,8 @@
 # DBTITLE 1,Run settings (SMOKE = short test on a small sample; REEVALUATE = what is scored again)
 SMOKE = False
 # (): a task evaluated earlier with the same frozen data, forwarded models and settings
-# is skipped. ("dataset",) or ("dataset.task",): these are evaluated again (the held-out
-# partition is read again). ("all",): everything.
+# is skipped, unless a model of it failed. ("dataset",) or ("dataset.task",): these are
+# evaluated again (the held-out partition is read again). ("all",): everything.
 REEVALUATE = ()
 
 # COMMAND ----------

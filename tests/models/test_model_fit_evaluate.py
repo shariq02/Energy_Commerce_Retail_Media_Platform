@@ -18,8 +18,10 @@ from __future__ import annotations
 
 import datetime as dt
 import math
+import os
 import re
 import signal
+import sys
 import threading
 import time
 from pathlib import Path
@@ -1117,6 +1119,27 @@ def test_a_later_unfinished_run_or_a_failed_baseline_trains_again(c):
     ]
     assert not c["run_is_current"](no_baseline, 7, "abc")
     assert not c["run_is_current"]([], 7, "abc")
+
+
+def _evaluation_current(c, monkeypatch, failed):
+    """`_evaluation_is_current` of a finished task with a working baseline."""
+    ctx = SimpleNamespace(
+        ecosystem="energy",
+        task_id="d.t",
+        smoke=False,
+        frozen_version=7,
+        fingerprint=lambda: "abc",
+    )
+    rows = [_context_row("finished", 5, detail=c["finished_detail"](True, "abc"))]
+    monkeypatch.setitem(c, "context_rows", lambda *_a: rows)
+    monkeypatch.setitem(c, "has_ok_baseline", lambda *_a: True)
+    monkeypatch.setitem(c, "has_failed_model", lambda *_a: failed)
+    return c["_evaluation_is_current"](ctx)
+
+
+def test_an_evaluated_task_is_skipped_only_when_no_model_of_it_failed(c, monkeypatch):
+    assert _evaluation_current(c, monkeypatch, failed=False)
+    assert not _evaluation_current(c, monkeypatch, failed=True)
 
 
 def test_skip_notes_group_the_skipped_tasks_by_ecosystem(c):
@@ -2475,6 +2498,43 @@ def test_the_training_notebook_checks_the_stored_models_before_it_skips_a_task()
     )
     assert "models_read_dropped_columns(" in text
     assert text.index("models_read_dropped_columns(") < text.index("train_is_current(")
+
+
+class _FailedRows(_Models):
+    def collect(self):
+        return [_Row(task_id=n) for n in self.names]
+
+
+def test_a_task_with_a_failed_result_row_is_found_in_the_result_table(c, monkeypatch):
+    spark = SimpleNamespace(catalog=SimpleNamespace(tableExists=lambda _t: True))
+    monkeypatch.setitem(c, "_SKIP_READS", {})
+    monkeypatch.setitem(c, "spark", spark)
+    monkeypatch.setitem(c, "model_fqn", lambda *_a: "cat.schema.evaluation_results")
+    monkeypatch.setitem(c, "F", SimpleNamespace(col=lambda _n: _Col()))
+    monkeypatch.setitem(c, "read_model", lambda _t, ecosystem: _FailedRows(["a.x"]))
+    assert c["has_failed_model"]("evaluation_results", "energy", "a.x", False)
+    assert not c["has_failed_model"]("evaluation_results", "energy", "b.y", False)
+
+
+def test_a_stored_model_downloads_without_a_progress_bar(lib, monkeypatch):
+    name = "MLFLOW_ENABLE_ARTIFACTS_PROGRESS_BAR"
+    monkeypatch.setenv(name, "true")
+    monkeypatch.delenv(name)
+    got = {}
+
+    def download(artifact_uri, **_kwargs):
+        got.update(uri=artifact_uri, bar=os.environ.get(name))
+        return "local"
+
+    fake = SimpleNamespace(artifacts=SimpleNamespace(download_artifacts=download))
+    monkeypatch.setitem(sys.modules, "mlflow", fake)
+    assert lib["bundle_file"]({"mlflow_run_id": "r1"}) == "local"
+    assert got == {"uri": "runs:/r1/candidate/candidate.pkl", "bar": "false"}
+
+
+@pytest.mark.parametrize("name", ["spark_level_errors", "spark_level_bins"])
+def test_a_row_without_a_level_forms_the_level_nan_on_spark(name):
+    assert 'spark_text(level).alias("lv")' in _function_text(name)
 
 
 _OLD_FORM_SOURCE = """
