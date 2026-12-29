@@ -2870,16 +2870,22 @@ def finish_task(ctx: TaskContext) -> None:
 # DBTITLE 1,Guard -- one check of a gate notebook
 
 
+GUARD_SHOWN_OFFENDERS = 50
+
+
 def guard(component, rid, name, offenders, detail) -> None:
-    """A gate check that passes when `offenders` is empty; the detail shows the first
-    ten and the metric value is their count."""
-    shown = list(offenders)[:10]
+    """A gate check that passes when `offenders` is empty; the detail shows every
+    offender up to `GUARD_SHOWN_OFFENDERS`, then the number left out, and the metric
+    value is their count."""
+    shown = list(offenders)[:GUARD_SHOWN_OFFENDERS]
+    left_out = len(offenders) - len(shown)
+    more = f" and {left_out} more" if left_out else ""
     check(
         component,
         MODEL_STAGE,
         name,
         not offenders,
-        detail=f"{detail}: {shown}",
+        detail=f"{detail}: {shown}{more}",
         metric_value=float(len(offenders)),
         rid=rid,
     )
@@ -4379,10 +4385,15 @@ def spark_value(name: str, stats: dict):
     return F.when(F.isnan(x), F.lit(None)).otherwise(x)
 
 
+def spark_finite_of(value):
+    """True where a column expression is a finite number."""
+    y = value.cast("double")
+    return y.isNotNull() & ~F.isnan(y) & (F.abs(y) != float("inf"))
+
+
 def spark_finite(name: str):
     """True where the target is a finite number."""
-    y = F.col(name).cast("double")
-    return y.isNotNull() & ~F.isnan(y) & (F.abs(y) != float("inf"))
+    return spark_finite_of(F.col(name))
 
 
 def spark_statistics(train, feats: list[str], target: str) -> dict:
@@ -7418,19 +7429,30 @@ def read_partitions(ctx: EvalContext, partitions) -> DataFrame:
     return df if partitions is None else df.filter(F.col("partition").isin(*partitions))
 
 
-def note_read(ctx: EvalContext, frame, time_col=None, group_col=None) -> None:
+def note_counts(ctx: EvalContext, rows, time_range=None, groups=None) -> None:
     """Remember what was read: partition, version, rows, time range, group count."""
     note = {
         "partition": ctx.partition,
         "frozen_delta_version": int(ctx.frozen_version),
-        "rows": len(frame),
+        "rows": int(rows),
     }
+    if time_range is not None:
+        note["time_min"], note["time_max"] = str(time_range[0]), str(time_range[1])
+    if groups is not None:
+        note["groups"] = int(groups)
+    _FRAME_NOTES.append({"read": note})
+
+
+def note_read(ctx: EvalContext, frame, time_col=None, group_col=None) -> None:
+    """The read note of a frame held in the driver."""
+    time_range = None
     if time_col and time_col in frame.columns:
         t = pd.to_datetime(frame[time_col], errors="coerce")
-        note["time_min"], note["time_max"] = str(t.min()), str(t.max())
+        time_range = (t.min(), t.max())
+    groups = None
     if group_col and group_col in frame.columns:
-        note["groups"] = int(frame[group_col].nunique())
-    _FRAME_NOTES.append({"read": note})
+        groups = frame[group_col].nunique()
+    note_counts(ctx, len(frame), time_range, groups)
 
 
 # COMMAND ----------
@@ -7800,6 +7822,10 @@ class Evaluator:
     def frame(self, part: str):
         return self.frames["eval" if part == "eval" else "validation"]
 
+    def integrity_frames(self) -> tuple:
+        """(evaluated frame, validation frame) that the partition checks read."""
+        return self.frames["eval"], self.frames["validation"]
+
     def extra_columns(self, df) -> list:
         """Columns the checks need beyond the model inputs."""
         wanted = [
@@ -7948,10 +7974,21 @@ def enrich(ctx, evaluator, model, bundle, sc, base_sc, bundles) -> dict:
     return metrics
 
 
+def group_column(held, earlier, rule: dict):
+    """The column that names the group of a row in both partitions: `group_key` when
+    it holds values, else the block column of the rule (for a calendar split, which
+    has no group key, the date). None when neither holds values."""
+    for col in dict.fromkeys(("group_key", rule.get("col"))):
+        both = col and col in held.columns and col in earlier.columns
+        if both and (held[col].notna().any() or earlier[col].notna().any()):
+            return col
+    return None
+
+
 def check_partition_integrity(ctx: EvalContext, evaluator: Evaluator) -> None:
     """The evaluated partition lies after validation in time and shares no group
     with it. Skipped in a smoke run, where both are the validation partition."""
-    held, earlier = evaluator.frames["eval"], evaluator.frames["validation"]
+    held, earlier = evaluator.integrity_frames()
     if ctx.smoke or held is None or earlier is None:
         return
     time_col = evaluator.cfg.get("time_col")
@@ -7966,20 +8003,18 @@ def check_partition_integrity(ctx: EvalContext, evaluator: Evaluator) -> None:
             detail=f"evaluated from {first}, validation until {last}",
             rid=ctx.rid,
         )
-    if (
-        evaluator.cfg["blocks"]["by"] == "group"
-        and "group_key" in held.columns
-        and "group_key" in earlier.columns
-    ):
-        shared = set(held["group_key"].drop_duplicates().astype(str)) & set(
-            earlier["group_key"].drop_duplicates().astype(str)
+    rule = evaluator.cfg["blocks"]
+    column = group_column(held, earlier, rule) if rule["by"] == "group" else None
+    if column:
+        shared = set(held[column].drop_duplicates().astype(str)) & set(
+            earlier[column].drop_duplicates().astype(str)
         )
         check(
             ctx.component,
             "models",
             "evaluated_partition_shares_no_group",
             not shared,
-            detail=f"groups in both partitions: {len(shared)}",
+            detail=f"groups in both partitions: {len(shared)} (by {column})",
             metric_value=float(len(shared)),
             rid=ctx.rid,
         )
@@ -8364,6 +8399,267 @@ def render_evaluation_findings(
 
 # COMMAND ----------
 
+# DBTITLE 1,Scoring on Spark: every row, only the figures reach the driver
+
+# score bins of equal size for the exact average precision and for the interval
+SPARK_SCORE_BINS = 2000
+SPARK_SCORE_ACCURACY = 10_000
+# the columns of the stored table of one scored partition
+EV_Y, EV_BASE, EV_TIME = "__y", "__base", "__time"
+EV_MONTH, EV_BLOCK, EV_GROUP = "__month", "__block", "__group"
+EV_SEGMENT = "__seg_"
+
+
+def _value(x) -> float:
+    """A figure from Spark as a float; a missing figure is nan."""
+    return float("nan") if x is None else float(x)
+
+
+def spark_month(column: str):
+    """The calendar month of a date column as text; a missing date is none."""
+    return F.coalesce(F.date_format(F.col(column), "yyyy-MM"), F.lit("none"))
+
+
+def spark_text(column: str):
+    """A column as text; a missing value is nan, as in a frame of the driver."""
+    return F.coalesce(F.col(column).cast("string"), F.lit("nan"))
+
+
+def ap_from_ordered_groups(pos, count) -> float:
+    """Average precision from groups of rows with the same score, listed from the
+    highest score down: each group is one step of the curve. `pos` and `count` hold
+    the positive rows and all rows of each group."""
+    pos = np.asarray(pos, dtype="float64")
+    count = np.asarray(count, dtype="float64")
+    n_pos = float(pos.sum())
+    if n_pos <= 0 or float(count.sum()) <= 0:
+        return float("nan")
+    seen = np.cumsum(count)
+    return float(np.sum(pos * np.cumsum(pos) / np.where(seen > 0, seen, 1.0)) / n_pos)
+
+
+def level_keys(counts: dict, limit: int) -> list:
+    """The levels a breakdown reports: the `limit` with most rows, in label order."""
+    return sorted(sorted(counts, key=lambda k: (-counts[k], k))[:limit])
+
+
+def bin_matrix(frame: pd.DataFrame, levels: list, n_bins: int):
+    """(positive rows, rows) of each level and score bin, the bins from the highest
+    score down. `frame` has the columns lv, b (bin of the score), pos and cnt."""
+    index = {lv: i for i, lv in enumerate(levels)}
+    pos, cnt = np.zeros((len(levels), n_bins)), np.zeros((len(levels), n_bins))
+    rows = frame["lv"].map(index).to_numpy(dtype="int64")
+    cols = n_bins - 1 - frame["b"].to_numpy(dtype="int64")
+    pos[rows, cols] = frame["pos"].to_numpy(dtype="float64")
+    cnt[rows, cols] = frame["cnt"].to_numpy(dtype="float64")
+    return pos, cnt
+
+
+def spark_score_edges(table, score, bins: int = SPARK_SCORE_BINS) -> list:
+    """Cut points that split the finite scores into `bins` groups of about equal size."""
+    probs = [i / bins for i in range(1, bins)]
+    cuts = F.percentile_approx(score, probs, SPARK_SCORE_ACCURACY).alias("cuts")
+    row = table.filter(spark_finite_of(score)).agg(cuts).first()
+    found = sorted({float(v) for v in (row["cuts"] or [])})
+    return found or [0.0]
+
+
+def spark_bucket(sdf: DataFrame, column: str, edges: list, name: str) -> DataFrame:
+    """The frame with the score bin of each row: 0 below the first cut point, up to
+    the number of cut points for the highest scores."""
+    from pyspark.ml.feature import Bucketizer
+
+    splits = [float("-inf"), *edges, float("inf")]
+    bucketizer = Bucketizer(
+        splits=splits, inputCol=column, outputCol=name, handleInvalid="keep"
+    )
+    return bucketizer.transform(sdf)
+
+
+def spark_average_precision(table, score) -> float:
+    """Average precision of one score over every row of the stored table, with no row
+    in the driver. The rows are split into score bins of equal size; each bin is put in
+    order on its own and starts at the counts of the bins above it. Rows with the same
+    score stand in an arbitrary order, as in the driver."""
+    from pyspark.sql import Window
+
+    rows = table.filter(spark_finite_of(score)).select(
+        score.cast("double").alias("s"), (F.col(EV_Y) > 0).cast("int").alias("h")
+    )
+    head = rows.agg(
+        F.count(F.lit(1)).alias("n"),
+        F.sum("h").alias("pos"),
+        F.min("s").alias("lo"),
+        F.max("s").alias("hi"),
+    ).first()
+    n, n_pos = int(head["n"] or 0), int(head["pos"] or 0)
+    if not n or not n_pos:
+        return float("nan")
+    if head["lo"] == head["hi"]:
+        return n_pos / n
+    binned = spark_bucket(rows, "s", spark_score_edges(rows, F.col("s")), "b")
+    sums = binned.groupBy("b").agg(
+        F.sum("h").alias("pos"), F.count(F.lit(1)).alias("cnt")
+    )
+    sums = sums.toPandas().sort_values("b", ascending=False)
+    above = sums[["pos", "cnt"]].cumsum() - sums[["pos", "cnt"]]
+    starts = pd.DataFrame(
+        {
+            "b": sums["b"].to_numpy(dtype="float64"),
+            "pos_above": above["pos"].to_numpy(dtype="float64"),
+            "cnt_above": above["cnt"].to_numpy(dtype="float64"),
+        }
+    )
+    order = (
+        Window.partitionBy("b")
+        .orderBy(F.col("s").desc())
+        .rowsBetween(Window.unboundedPreceding, Window.currentRow)
+    )
+    joined = binned.join(F.broadcast(spark.createDataFrame(starts)), "b")
+    step = joined.select(
+        "h",
+        (F.col("pos_above") + F.sum("h").over(order)).alias("tp"),
+        (F.col("cnt_above") + F.count(F.lit(1)).over(order)).alias("seen"),
+    )
+    total = step.agg(F.sum(F.col("h") * F.col("tp") / F.col("seen")).alias("t")).first()
+    return float(total["t"]) / n_pos
+
+
+def spark_regression_figures(table, value, y_range=None) -> dict:
+    """The figures of one prediction column over every row where it is finite:
+    `regression_metrics` and, with the range of the target, `prediction_sanity`."""
+    y, ok = F.col(EV_Y), spark_finite_of(value)
+    err = value - y
+    aggs = [
+        F.count(F.lit(1)).alias("rows"),
+        F.sum(ok.cast("int")).alias("ok"),
+        F.avg(F.when(ok, F.abs(err))).alias("mae"),
+        F.sqrt(F.avg(F.when(ok, err * err))).alias("rmse"),
+        F.avg(F.when(ok, err)).alias("mean_error"),
+        F.avg(F.when(ok, F.abs(y))).alias("scale"),
+        F.stddev_pop(F.when(ok, y)).alias("y_std"),
+        F.stddev_pop(F.when(ok, value)).alias("p_std"),
+    ]
+    if y_range is not None:
+        outside = ok & ((value < F.lit(y_range[0])) | (value > F.lit(y_range[1])))
+        aggs.append(F.sum(outside.cast("int")).alias("outside"))
+    row = table.agg(*aggs).first()
+    n_ok = int(row["ok"] or 0)
+    out = {"mae": _value(row["mae"]), "rmse": _value(row["rmse"])}
+    if n_ok:
+        out["mean_error"] = _value(row["mean_error"])
+        if row["scale"] > 0:
+            out["mean_error_relative"] = out["mean_error"] / _value(row["scale"])
+        if row["y_std"] > 0:
+            out["pred_std_ratio"] = _value(row["p_std"]) / _value(row["y_std"])
+    sanity = {"pred_finite_share": n_ok / row["rows"] if row["rows"] else float("nan")}
+    if n_ok:
+        sanity["pred_std"] = _value(row["p_std"])
+        if y_range is not None:
+            sanity["pred_outside_range_share"] = int(row["outside"] or 0) / n_ok
+    return {"metrics": out, "sanity": sanity}
+
+
+def spark_class_figures(table, value) -> dict:
+    """The figures of one score column over every row where it is finite:
+    `classification_metrics` and `prediction_sanity`, with the exact average
+    precision."""
+    y, ok = F.col(EV_Y), spark_finite_of(value)
+    eps = 1e-15
+    q = F.least(F.greatest(value, F.lit(eps)), F.lit(1 - eps))
+    loss = -(y * F.log(q) + (F.lit(1.0) - y) * F.log(F.lit(1.0) - q))
+    bins = 10
+    scaled = F.greatest(F.least(value, F.lit(1.0)), F.lit(0.0)) * F.lit(bins)
+    slot = F.least(F.floor(scaled), F.lit(bins - 1))
+    aggs = [
+        F.count(F.lit(1)).alias("rows"),
+        F.sum(ok.cast("int")).alias("ok"),
+        F.avg(F.when(ok, y)).alias("base_rate"),
+        F.avg(F.when(ok, loss)).alias("log_loss"),
+        F.avg(F.when(ok, value)).alias("pred_mean"),
+        F.avg(F.when(ok, (value >= 0.5).cast("double"))).alias("positive_share"),
+        F.stddev_pop(F.when(ok, value)).alias("p_std"),
+    ]
+    for b in range(bins):
+        hit = ok & (slot == b)
+        aggs += [
+            F.sum(F.when(hit, y)).alias(f"y{b}"),
+            F.sum(F.when(hit, value)).alias(f"p{b}"),
+        ]
+    row = table.agg(*aggs).first()
+    n_ok = int(row["ok"] or 0)
+    metrics = {
+        "pr_auc": spark_average_precision(table, value),
+        "log_loss": _value(row["log_loss"]),
+        "calibration_error": float("nan"),
+        "base_rate": _value(row["base_rate"]),
+        "pred_mean": _value(row["pred_mean"]),
+        "pred_positive_share": _value(row["positive_share"]),
+    }
+    if n_ok:
+        gaps = [abs((row[f"y{b}"] or 0.0) - (row[f"p{b}"] or 0.0)) for b in range(bins)]
+        metrics["calibration_error"] = float(sum(gaps) / n_ok)
+    rate = metrics["base_rate"]
+    metrics["pr_auc_lift"] = (
+        metrics["pr_auc"] / rate if rate and np.isfinite(rate) else float("nan")
+    )
+    sanity = {"pred_finite_share": n_ok / row["rows"] if row["rows"] else float("nan")}
+    if n_ok:
+        sanity["pred_std"] = _value(row["p_std"])
+    return {"metrics": metrics, "sanity": sanity}
+
+
+def spark_level_errors(table, values: dict, level: str) -> pd.DataFrame:
+    """Rows of each level, and for each prediction column in `values` the rows where it
+    is finite and their summed absolute error (columns n_<name> and s_<name>)."""
+    aggs = [F.count(F.lit(1)).alias("rows")]
+    for name, value in values.items():
+        ok = spark_finite_of(value)
+        aggs.append(F.sum(ok.cast("int")).alias(f"n_{name}"))
+        aggs.append(F.sum(F.when(ok, F.abs(value - F.col(EV_Y)))).alias(f"s_{name}"))
+    out = table.groupBy(F.col(level).alias("lv")).agg(*aggs).toPandas()
+    return out.sort_values("lv").reset_index(drop=True).fillna(0.0)
+
+
+def spark_level_bins(table, value, edges: list, level: str) -> pd.DataFrame:
+    """Positive rows and rows of each level and score bin (columns lv, b, pos, cnt)."""
+    rows = table.filter(spark_finite_of(value)).select(
+        F.col(level).alias("lv"),
+        value.cast("double").alias("s"),
+        (F.col(EV_Y) > 0).cast("int").alias("h"),
+    )
+    binned = spark_bucket(rows, "s", edges, "b")
+    sums = binned.groupBy("lv", "b").agg(
+        F.sum("h").alias("pos"), F.count(F.lit(1)).alias("cnt")
+    )
+    return sums.toPandas()
+
+
+class SparkPartition:
+    """One partition scored on Spark: the stored table of its rows and scores, the
+    column that holds the block of a row, and the figures read once from it."""
+
+    def __init__(self, table, block: str, figures: dict):
+        self.table = table
+        self.block = block
+        self.rows = figures["rows"]
+        self.y_range = figures["y_range"]
+        self.time_range = figures["time_range"]
+        self.groups = figures["groups"]
+        self.checks = figures["frame"]
+
+
+class SparkScored(Scored):
+    """One model scored on a partition on Spark: its figures and the column
+    expression that the interval and the breakdowns read again."""
+
+    def __init__(self, metrics, n_rows, name: str, part: str, expr):
+        super().__init__(metrics, n_rows)
+        self.name, self.part, self.expr = name, part, expr
+
+
+# COMMAND ----------
+
 # DBTITLE 1,Tabular evaluator
 
 
@@ -8379,66 +8675,119 @@ class TabularEvaluator(Evaluator):
         # the forwarded models fitted on Spark; the caller sets them before load()
         self.spark_models: list = []
         self.spark_bundles: dict = {}
+        # the partitions scored on Spark and the figures read from them
+        self.spark_parts: dict = {}
+        self.spark_cache: dict = {}
 
     def load(self, df_eval, df_validation, validation_fraction: float = 1.0):
-        """The frames of the two partitions. With models fitted on Spark, every row is
-        scored on Spark and the frames keep the columns the checks need and the scores."""
+        """The frames of the two partitions. With models fitted on Spark, no row
+        reaches the driver: the rows and the scores of every model go to one stored
+        table for each partition, and the frames hold only the distinct values the
+        partition checks read."""
         if not self.spark_models:
             return super().load(df_eval, df_validation, validation_fraction)
         self.spark_bundles = {
             m["model_name"]: load_bundle(m) for m in self.spark_models
         }
-        self.frames["eval"] = self._narrow_frame(df_eval)
-        note_read(
-            self.ctx,
-            self.frames["eval"],
-            self.cfg.get("time_col"),
-            self.cfg["blocks"].get("col"),
-        )
+        held = self._spark_partition(df_eval, "eval")
+        self.spark_parts = {"eval": held}
+        self.frames["eval"] = held.checks
+        counts = {k: getattr(held, k) for k in ("rows", "time_range", "groups")}
+        note_counts(self.ctx, **counts)
         if df_validation is not None:
-            self.frames["validation"] = self._narrow_frame(df_validation)
+            earlier = (
+                held
+                if df_validation is df_eval
+                else self._spark_partition(df_validation, "validation")
+            )
+            self.spark_parts["validation"] = earlier
+            self.frames["validation"] = earlier.checks
 
-    def _narrow_frame(self, df):
-        """Every row of the partition as a compact pandas frame: the target, the
-        partition, the columns of the checks and of the baseline, and the score of each
-        Spark model. The scores come from one Spark query; text columns become
-        categories."""
-        target = self.spec["target"]
-        wanted = [target, "partition", *self.extra_columns(df)]
-        base = (self.spec.get("baseline") or {}).get("column")
-        if base:
-            base = base if base in df.columns else f"{base}_imputed"
-            wanted.append(base)
-        cols = [c for c in dict.fromkeys(wanted) if c in df.columns]
-        width = len(cols) + len(self.spark_bundles)
-        cap = driver_row_capacity(width, NARROW_ROW_CEILING)
-        if df.select(target).limit(cap + 1).count() > cap:
-            raise TooManyRows(cap, width)
-        scored = df.filter(spark_finite(target))
+    def _spark_partition(self, df, label: str) -> SparkPartition:
+        """Score every row of the partition with every Spark model in one query and
+        store the result: the target, the column of the baseline, the time, the block
+        and the segment columns, and the score of each model."""
+        rule, time_col = self.cfg["blocks"], self.cfg.get("time_col")
+        have = set(df.columns)
+        if rule["by"] == "row" or rule["col"] not in have:
+            raise RuntimeError(
+                f"{self.ctx.task_id}: no all-rows scoring for the resampling {rule}"
+            )
+        scored = df.filter(spark_finite(self.spec["target"]))
         for bundle in self.spark_bundles.values():
             scored = bundle.scored(scored)
-        days = {f.name for f in df.schema.fields if f.dataType.simpleString() == "date"}
-        epoch = F.lit("1970-01-01").cast("date")
-        picks = []
-        for c in cols:
-            if c == target:
-                picks.append(F.col(c).cast("double").alias(c))
-            elif c in days:
-                picks.append(F.datediff(F.col(c), epoch).alias(c))
-            elif c == base:
-                picks.append(F.col(c).cast("float").alias(c))
-            else:
-                picks.append(F.col(c))
+        picks = [F.col(self.spec["target"]).cast("double").alias(EV_Y)]
+        base = (self.spec.get("baseline") or {}).get("column")
+        if base:
+            base = base if base in have else f"{base}_imputed"
+            picks.append(F.col(base).cast("double").alias(EV_BASE))
+        if time_col in have:
+            picks.append(F.col(time_col).alias(EV_TIME))
+            picks.append(spark_month(time_col).alias(EV_MONTH))
+        if "group_key" in have:
+            picks.append(F.col("group_key").cast("string").alias(EV_GROUP))
+        block = self._block_column()
+        if block == EV_BLOCK and rule["by"] == "month":
+            picks.append(spark_month(rule["col"]).alias(EV_BLOCK))
+        elif block == EV_BLOCK:
+            picks.append(spark_text(rule["col"]).alias(EV_BLOCK))
+        for c in self.cfg.get("segments", []):
+            if c in have:
+                picks.append(spark_text(c).alias(EV_SEGMENT + c))
         for bundle in self.spark_bundles.values():
-            column = bundle.score_column()
-            picks.append(F.col(column).cast("float").alias(column))
-        pdf = scored.select(*picks).toPandas()
-        for c in days & set(pdf.columns):
-            pdf[c] = pd.to_datetime(pdf[c], unit="D")
-        for c in pdf.columns:
-            if pdf[c].dtype == object:
-                pdf[c] = pdf[c].astype("category")
-        return pdf
+            picks.append(F.col(bundle.score_column()).cast("double"))
+        name = _re.sub(r"[^a-z0-9]+", "_", f"evaluate_{self.ctx.task_id}_{label}")
+        table = store_temporary(scored.select(*picks), name.lower())
+        return SparkPartition(table, block, self._spark_checks(table, block))
+
+    def _block_column(self) -> str:
+        """The stored column that holds the block of a row: the month column when the
+        blocks are the months of the time column, the group key when the blocks are
+        the group keys, else a column of its own."""
+        rule = self.cfg["blocks"]
+        if rule["by"] == "month" and rule["col"] == self.cfg.get("time_col"):
+            return EV_MONTH
+        if rule["by"] == "group" and rule["col"] == "group_key":
+            return EV_GROUP
+        return EV_BLOCK
+
+    def _spark_checks(self, table, block: str) -> dict:
+        """What the partition checks and the read note need from one stored table: the
+        rows, the range of the target, the first and last day, the group count, and
+        the distinct values of the time, group and block columns."""
+        rule, time_col = self.cfg["blocks"], self.cfg.get("time_col")
+        have = set(table.columns)
+        aggs = [
+            F.count(F.lit(1)).alias("rows"),
+            F.min(EV_Y).alias("y_min"),
+            F.max(EV_Y).alias("y_max"),
+        ]
+        if EV_TIME in have:
+            aggs += [F.min(EV_TIME).alias("t_min"), F.max(EV_TIME).alias("t_max")]
+        counted = EV_TIME if rule["col"] == time_col and EV_TIME in have else block
+        aggs.append(F.countDistinct(counted).alias("groups"))
+        head = table.agg(*aggs).first()
+        picks = {}
+        if EV_TIME in have:
+            picks[time_col] = F.col(EV_TIME)
+        if rule["by"] == "group":
+            if EV_GROUP in have:
+                picks["group_key"] = F.col(EV_GROUP)
+            picks.setdefault(rule["col"], F.col(block))
+        frame = pd.DataFrame()
+        if picks:
+            distinct = table.select(*[v.alias(k) for k, v in picks.items()])
+            frame = distinct.distinct().toPandas()
+        time_range = None
+        if EV_TIME in have:
+            time_range = (pd.Timestamp(head["t_min"]), pd.Timestamp(head["t_max"]))
+        return {
+            "rows": int(head["rows"]),
+            "y_range": (_value(head["y_min"]), _value(head["y_max"])),
+            "time_range": time_range,
+            "groups": int(head["groups"]),
+            "frame": frame,
+        }
 
     def _columns(self, df, feats) -> list:
         spec = self.spec
@@ -8475,6 +8824,8 @@ class TabularEvaluator(Evaluator):
         return col.to_numpy(dtype="float64")
 
     def score(self, bundle, part, bundles):
+        if self.spark_parts:
+            return self._score_spark(bundle, part, bundles)
         frame = self.frame(part)
         y = self._target(frame)
         price = bool(self.spec.get("price"))
@@ -8515,6 +8866,160 @@ class TabularEvaluator(Evaluator):
             return average_precision(y[idx], p[idx])
 
         return Scored(metrics, len(y), row_stat, p, None)
+
+    def _spark_expr(self, bundle):
+        """The prediction of a forwarded model as a column of the stored table: the
+        score column of a Spark model, or the baseline as a constant or a column."""
+        if hasattr(bundle, "score_column"):
+            return F.col(bundle.score_column())
+        if isinstance(bundle, BaselineModel) and bundle.kind == "constant":
+            return F.lit(float(bundle.state["value"]))
+        if isinstance(bundle, BaselineModel) and bundle.kind == "column":
+            raw = F.col(EV_BASE)
+            fallback = F.lit(float(bundle.state["fallback"]))
+            return F.when(spark_finite_of(raw), raw).otherwise(fallback)
+        raise RuntimeError(
+            f"{self.ctx.task_id}: no all-rows scoring for {type(bundle).__name__}"
+        )
+
+    def _score_spark(self, bundle, part, bundles):
+        """One model on one partition: every figure comes from Spark queries over the
+        stored table, as the driver code computes it from the rows."""
+        held = self.spark_parts[part]
+        base_bundle = bundles[self.base_name]
+        expr = self._spark_expr(bundle)
+        if self.classification:
+            figures = spark_class_figures(held.table, expr)
+        else:
+            figures = spark_regression_figures(held.table, expr, held.y_range)
+            if bundle is not base_bundle:
+                key = ("base_figures", part)
+                if key not in self.spark_cache:
+                    base = self._spark_expr(base_bundle)
+                    self.spark_cache[key] = spark_regression_figures(held.table, base)
+                base = self.spark_cache[key]["metrics"]
+                figures["metrics"]["skill_mae"] = skill(
+                    figures["metrics"]["mae"], base["mae"]
+                )
+                figures["metrics"]["skill_rmse"] = skill(
+                    figures["metrics"]["rmse"], base["rmse"]
+                )
+        name = self.name_of(bundle, bundles)
+        metrics = {**figures["metrics"], **figures["sanity"]}
+        return SparkScored(metrics, held.rows, name, part, expr)
+
+    def _spark_edges(self, sc):
+        """The score bins of one model on the evaluated partition."""
+        key = ("edges", sc.part, sc.name)
+        if key not in self.spark_cache:
+            table = self.spark_parts[sc.part].table
+            self.spark_cache[key] = spark_score_edges(table, sc.expr)
+        return self.spark_cache[key]
+
+    def _spark_levels(self, sc, level: str):
+        """The figures of one model for each level of a stored column: the rows, the
+        summed absolute error and the rows where the prediction is finite for a
+        regression, the positive rows and rows of each score bin for a
+        classification."""
+        key = ("levels", sc.part, sc.name, level)
+        if key not in self.spark_cache:
+            table = self.spark_parts[sc.part].table
+            if self.classification:
+                edges = self._spark_edges(sc)
+                found = spark_level_bins(table, sc.expr, edges, level)
+            else:
+                found = spark_level_errors(table, {"m": sc.expr}, level)
+            self.spark_cache[key] = found
+        return self.spark_cache[key]
+
+    def can_interval(self, sc) -> bool:
+        return isinstance(sc, SparkScored) or super().can_interval(sc)
+
+    def interval(self, sc, base):
+        """The interval of the skill difference on resampled blocks. On Spark the rows
+        of a block are summed once, and the blocks are drawn again in the driver."""
+        if not isinstance(sc, SparkScored):
+            return super().interval(sc, base)
+        level = self.spark_parts[sc.part].block
+        higher = self.ctx.higher_is_better
+        if self.classification:
+            labels, (model_bins, base_bins) = self._block_bins([sc, base], level)
+            n_blocks = len(labels)
+            rows = float(model_bins[1].sum())
+
+            def stat(rng):
+                pick = rng.integers(0, n_blocks, n_blocks)
+                got = [
+                    ap_from_ordered_groups(bins[0][pick].sum(0), bins[1][pick].sum(0))
+                    for bins in (model_bins, base_bins)
+                ]
+                return orient_skill(got[0], got[1], higher)
+
+        else:
+            found = spark_level_errors(
+                self.spark_parts[sc.part].table, {"m": sc.expr, "b": base.expr}, level
+            )
+            n_blocks = len(found)
+            rows = float(found["rows"].sum())
+
+            def stat(rng):
+                pick = rng.integers(0, n_blocks, n_blocks)
+                sums = found.iloc[pick][["n_m", "s_m", "n_b", "s_b"]].sum()
+                mae_m = sums["s_m"] / sums["n_m"] if sums["n_m"] else float("nan")
+                mae_b = sums["s_b"] / sums["n_b"] if sums["n_b"] else float("nan")
+                return orient_skill(mae_m, mae_b, higher)
+
+        low, high, n = bootstrap_interval(
+            stat,
+            self.ctx.thresholds["bootstrap_resamples"],
+            self.ctx.thresholds["bootstrap_seed"],
+        )
+        return low, high, n, n_blocks, rows
+
+    def _block_bins(self, scored: list, level: str):
+        """(blocks, [(positives, rows) per block and score bin] of each model): every
+        model on the same block list, a block without a finite score has no rows."""
+        found = [self._spark_levels(sc, level) for sc in scored]
+        labels = sorted(set().union(*(set(f["lv"]) for f in found)))
+        out = []
+        for sc, one in zip(scored, found, strict=True):
+            n_bins = len(self._spark_edges(sc)) + 1
+            out.append(bin_matrix(one, labels, n_bins))
+        return labels, out
+
+    def segments(self, sc) -> dict:
+        """The primary metric by level of each segment column and by month, from one
+        grouped query for each column."""
+        if not isinstance(sc, SparkScored):
+            return super().segments(sc)
+        groupings = [(c, EV_SEGMENT + c) for c in self.cfg.get("segments", [])]
+        have = set(self.spark_parts[sc.part].table.columns)
+        groupings = [(c, level) for c, level in groupings if level in have]
+        if EV_MONTH in have:
+            groupings.append(("month", EV_MONTH))
+        min_rows = self.ctx.thresholds["min_segment_rows"]
+        name = self.ctx.primary_metric
+        out: dict = {}
+        for column, level in groupings:
+            found = self._spark_levels(sc, level)
+            if self.classification:
+                edges = len(self._spark_edges(sc)) + 1
+                labels = sorted(found["lv"].unique())
+                pos, cnt = bin_matrix(found, labels, edges)
+                rows = dict(zip(labels, cnt.sum(axis=1), strict=True))
+                values = {
+                    lv: ap_from_ordered_groups(pos[i], cnt[i])
+                    for i, lv in enumerate(labels)
+                }
+            else:
+                rows = dict(zip(found["lv"], found["rows"], strict=True))
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    mae_of = found["s_m"] / found["n_m"].where(found["n_m"] > 0)
+                values = dict(zip(found["lv"], mae_of, strict=True))
+            for lv in level_keys(rows, SEGMENT_MAX_LEVELS):
+                if rows[lv] >= min_rows:
+                    out[f"{name}__{column}__{lv}"] = float(values[lv])
+        return out
 
 
 # COMMAND ----------
@@ -9161,6 +9666,7 @@ def run_evaluator(ctx) -> None:
         evaluator.frames = {"eval": None, "validation": None}
         evaluator.sampler = None
         del evaluator
+        drop_temporary_tables()
         _gc.collect()
 
 
@@ -11211,6 +11717,7 @@ def reproduce_task(task_id: str, entries: list, rid: str) -> list:
         evaluator.sampler = None
         bundles.clear()
         del evaluator
+        drop_temporary_tables()
         _take_notes()
         _gc.collect()
     return rows

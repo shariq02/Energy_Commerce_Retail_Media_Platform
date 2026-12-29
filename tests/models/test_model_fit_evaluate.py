@@ -2909,12 +2909,12 @@ def test_the_column_baseline_on_spark_equals_the_one_on_pandas(lib, monkeypatch)
     assert list(same.predict(frame)) == [4.0, 7.0]
 
 
-def test_the_scored_frame_holds_the_column_of_the_baseline():
+def test_the_stored_table_holds_the_column_of_the_baseline():
     text = _MODEL_LIB.read_text(encoding="utf-8")
-    start = text.index("def _narrow_frame(")
-    body = text[start : text.index("def _columns(", start)]
+    start = text.index("def _spark_partition(")
+    body = text[start : text.index("def _block_column(", start)]
     assert 'get("baseline") or {}).get("column")' in body
-    assert "wanted.append(base)" in body
+    assert "alias(EV_BASE)" in body
 
 
 # --- the tasks that join the ecosystems -----------------------------------------------
@@ -3095,3 +3095,226 @@ def test_the_runners_take_the_spark_path_only_for_a_frame_that_does_not_fit():
         text = _function_text(name)
         assert "except TooManyRows" in text
         assert f'run_spark_tabular(ctx, df, spec, "{task}")' in text
+
+
+# --- the group check, the list of failed tasks, and the scoring on Spark -----------
+
+
+def test_a_calendar_split_without_group_keys_compares_the_block_dates(lib, monkeypatch):
+    cfg = {"blocks": {"by": "group", "col": "d"}, "time_col": "d"}
+    empty = [None, None]
+    held = pd.DataFrame({"d": ["2026-05-01", "2026-05-02"], "group_key": empty})
+    early = pd.DataFrame({"d": ["2026-04-29", "2026-04-30"], "group_key": empty})
+    apart = _integrity(lib, monkeypatch, held, early, cfg)
+    assert apart == [
+        ("evaluated_partition_after_validation", True),
+        ("evaluated_partition_shares_no_group", True),
+    ]
+    early = early.assign(d=["2026-04-30", "2026-05-01"])
+    overlap = _integrity(lib, monkeypatch, held, early, cfg)
+    assert ("evaluated_partition_shares_no_group", False) in overlap
+
+
+def test_a_filled_group_key_is_still_the_group_of_the_check(lib, monkeypatch):
+    cfg = {"blocks": {"by": "group", "col": "d"}}
+    held = pd.DataFrame({"d": ["2026-05-01", "2026-05-02"], "group_key": ["u1", "u2"]})
+    early = pd.DataFrame({"d": ["2026-04-01", "2026-04-02"], "group_key": ["u2", "u3"]})
+    found = _integrity(lib, monkeypatch, held, early, cfg)
+    assert found == [("evaluated_partition_shares_no_group", False)]
+
+
+def test_no_group_check_runs_when_no_column_names_a_group(lib, monkeypatch):
+    cfg = {"blocks": {"by": "group", "col": "group_key"}}
+    empty = pd.DataFrame({"group_key": [None, None]})
+    assert _integrity(lib, monkeypatch, empty, empty, cfg) == []
+
+
+def test_the_guard_names_every_offender_up_to_its_limit(lib, monkeypatch):
+    seen = []
+    monkeypatch.setitem(lib, "check", lambda *args, **kwargs: seen.append(kwargs))
+    lib["guard"]("c", "r", "n", [f"t{i}" for i in range(14)], "failed")
+    assert all(f"'t{i}'" in seen[0]["detail"] for i in range(14))
+    assert seen[0]["metric_value"] == 14.0
+    limit = lib["GUARD_SHOWN_OFFENDERS"]
+    lib["guard"]("c", "r", "n", [f"t{i}" for i in range(limit + 7)], "failed")
+    assert seen[1]["detail"].endswith("and 7 more")
+    assert seen[1]["metric_value"] == float(limit + 7)
+
+
+def test_average_precision_from_groups_matches_the_row_version(lib):
+    rng = np.random.default_rng(3)
+    y, s = rng.integers(0, 2, 300), rng.random(300)
+    order = np.argsort(-s)
+    got = lib["ap_from_ordered_groups"](y[order], np.ones(300))
+    assert got == pytest.approx(lib["average_precision"](y, s))
+
+
+def test_rows_with_the_same_score_are_one_step_of_the_curve(lib):
+    ap = lib["ap_from_ordered_groups"]
+    assert ap([1, 0], [2, 2]) == pytest.approx(0.5)
+    assert math.isnan(ap([0, 0], [2, 2]))
+
+
+def test_levels_of_a_breakdown_are_the_most_frequent_in_label_order(lib):
+    counts = {"b": 5, "a": 5, "c": 1, "d": 9}
+    assert lib["level_keys"](counts, 3) == ["a", "b", "d"]
+
+
+def test_the_bin_matrix_lists_the_bins_from_the_highest_score_down(lib):
+    frame = pd.DataFrame(
+        {
+            "lv": ["x", "x", "y"],
+            "b": [0.0, 2.0, 1.0],
+            "pos": [1, 2, 3],
+            "cnt": [4, 5, 6],
+        }
+    )
+    pos, cnt = lib["bin_matrix"](frame, ["x", "y"], 3)
+    assert pos.tolist() == [[2, 0, 1], [0, 3, 0]]
+    assert cnt.tolist() == [[5, 0, 4], [0, 6, 0]]
+
+
+def _spark_scored_task(lib, monkeypatch, classification: bool):
+    """A tabular evaluator whose Spark queries are answered from a pandas frame, so
+    that the driver code of the Spark path is compared with the driver path."""
+    rng = np.random.default_rng(11)
+    n = 90
+    months = np.repeat(["2025-01", "2025-02", "2025-03"], n // 3)
+    data = pd.DataFrame(
+        {
+            "d": pd.to_datetime(months + "-10"),
+            "g": rng.choice(["a", "b"], n),
+        }
+    )
+    data["month"], data["seg"] = months, data["g"]
+    if classification:
+        data["y"] = rng.integers(0, 2, n).astype(float)
+        data["m"], data["b"] = rng.random(n), np.full(n, 0.4)
+    else:
+        data["y"] = rng.normal(10, 3, n)
+        data["m"] = data["y"] + rng.normal(0, 1, n)
+        data["b"] = data["y"] + rng.normal(0, 3, n)
+    ev_month, ev_seg = lib["EV_MONTH"], lib["EV_SEGMENT"] + "g"
+
+    def level_of(level):
+        return data["month"] if level == ev_month else data["seg"]
+
+    def level_errors(table, values, level):
+        out = pd.DataFrame({"lv": sorted(level_of(level).unique())})
+        grouped = data.groupby(level_of(level))
+        out["rows"] = grouped.size().to_numpy(dtype=float)
+        for name, column in values.items():
+            err = (data[column] - data["y"]).abs()
+            out[f"n_{name}"] = grouped[column].count().to_numpy(dtype=float)
+            out[f"s_{name}"] = err.groupby(level_of(level)).sum().to_numpy()
+        return out
+
+    def edges(table, column):
+        values = np.unique(data[column])
+        return [float(v) for v in values[1:]]
+
+    def level_bins(table, column, cuts, level):
+        cell = np.searchsorted(np.asarray(cuts), data[column].to_numpy(), side="right")
+        frame = pd.DataFrame(
+            {"lv": level_of(level).to_numpy(), "b": cell.astype(float)}
+        )
+        frame["pos"], frame["cnt"] = (data["y"] > 0).astype(int).to_numpy(), 1
+        out = frame.groupby(["lv", "b"], as_index=False)[["pos", "cnt"]].sum()
+        return out
+
+    monkeypatch.setitem(lib, "spark_level_errors", level_errors)
+    monkeypatch.setitem(lib, "spark_score_edges", edges)
+    monkeypatch.setitem(lib, "spark_level_bins", level_bins)
+    if classification:
+        ctx = _ctx("train_cancellation.canceled", True, "pr_auc")
+    else:
+        ctx = _ctx()
+    cfg = {
+        "spec": {"target": "y"},
+        "blocks": {"by": "month", "col": "d"},
+        "time_col": "d",
+        "segments": ["g"],
+    }
+    spark = lib["TabularEvaluator"](ctx, cfg)
+    table = SimpleNamespace(columns=[ev_month, ev_seg])
+    spark.spark_parts = {
+        "eval": SimpleNamespace(table=table, block=ev_month, rows=n),
+    }
+    # the expression of a model is the name of its column in the pandas frame
+    scored = {
+        k: lib["SparkScored"]({}, n, k, "eval", expr)
+        for k, expr in (("model", "m"), ("base", "b"))
+    }
+    return data, spark, scored
+
+
+def test_the_spark_breakdown_of_a_regression_equals_the_driver_breakdown(
+    lib, monkeypatch
+):
+    data, spark, scored = _spark_scored_task(lib, monkeypatch, False)
+    got = spark.segments(scored["model"])
+    err = (data["m"] - data["y"]).abs().to_numpy()
+    want = lib["breakdown"](
+        data, lambda idx: float(err[idx].mean()), "mae", ["g"], "d", 2
+    )
+    assert got.keys() == want.keys()
+    assert all(got[k] == pytest.approx(want[k]) for k in want)
+
+
+def test_the_spark_interval_of_a_regression_equals_the_driver_interval(
+    lib, monkeypatch
+):
+    data, spark, scored = _spark_scored_task(lib, monkeypatch, False)
+    got = spark.interval(scored["model"], scored["base"])
+    driver = _evaluator(
+        lib, "TabularEvaluator", spark.ctx, blocks={"by": "month", "col": "d"}
+    )
+    driver.cfg["blocks"] = {"by": "month", "col": "d"}
+    driver.frames["eval"] = data
+    err_m = (data["m"] - data["y"]).abs().to_numpy()
+    err_b = (data["b"] - data["y"]).abs().to_numpy()
+    model = lib["Scored"]({}, len(data), lambda idx: float(err_m[idx].mean()))
+    base = lib["Scored"]({}, len(data), lambda idx: float(err_b[idx].mean()))
+    want = driver.interval(model, base)
+    assert got[2] == want[2] and got[3] == want[3] and got[4] == want[4]
+    assert got[0] == pytest.approx(want[0]) and got[1] == pytest.approx(want[1])
+
+
+def test_the_spark_figures_of_a_classification_equal_the_driver_figures(
+    lib, monkeypatch
+):
+    data, spark, scored = _spark_scored_task(lib, monkeypatch, True)
+    assert spark.classification
+    y, p = data["y"].to_numpy(), data["m"].to_numpy()
+    got = spark.segments(scored["model"])
+    want = lib["breakdown"](
+        data,
+        lambda idx: lib["average_precision"](y[idx], p[idx]),
+        "pr_auc",
+        ["g"],
+        "d",
+        2,
+    )
+    assert got.keys() == want.keys()
+    assert all(got[k] == pytest.approx(want[k]) for k in want)
+    low, high, n, blocks, rows = spark.interval(scored["model"], scored["base"])
+    parts = [data[data["month"] == m] for m in sorted(data["month"].unique())]
+
+    def tied_ap(frame, column):
+        # a block drawn twice repeats its scores: equal scores are one step
+        groups = frame.groupby(column)["y"].agg(["sum", "count"]).sort_index()
+        return lib["ap_from_ordered_groups"](
+            groups["sum"][::-1].to_numpy(), groups["count"][::-1].to_numpy()
+        )
+
+    def stat(rng):
+        pick = rng.integers(0, len(parts), len(parts))
+        pooled = pd.concat([parts[i] for i in pick])
+        return lib["orient_skill"](tied_ap(pooled, "m"), tied_ap(pooled, "b"), True)
+
+    thresholds = spark.ctx.thresholds
+    want = lib["bootstrap_interval"](
+        stat, thresholds["bootstrap_resamples"], thresholds["bootstrap_seed"]
+    )
+    assert (n, blocks, rows) == (want[2], len(parts), float(len(data)))
+    assert low == pytest.approx(want[0]) and high == pytest.approx(want[1])
