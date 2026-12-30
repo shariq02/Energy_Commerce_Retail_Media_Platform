@@ -42,7 +42,9 @@ start_log_batch()  # the check rows of a task are appended once, when the task e
 
 def run_tasks(tasks):
     """Run each task; a failure is recorded and the next task still runs. A task
-    that finished earlier with the same data and settings is skipped."""
+    that finished earlier with the same data and settings is skipped. A task that runs
+    again is taken out of the lists of the earlier try, and the stored reads of the
+    skip checks are dropped, so a second run of a cell sees what this run stored."""
     for t in tasks:
 
         def one(task_id=t["task_id"]):
@@ -51,8 +53,10 @@ def run_tasks(tasks):
                 skipped.append(task_id)
                 return "skipped"
             run_task(task_id, rid, SMOKE, redo)
+            forget_skip_reads(task_id)
             return "trained"
 
+        forget_task_outcome(t["task_id"], failed, skipped)
         error = run_saved(t["task_id"], one)
         if error is not None:
             failed.append((t["task_id"], error))
@@ -63,19 +67,18 @@ def run_tasks(tasks):
 # DBTITLE 1,Preview of the tasks that train in this run (reads tables only)
 with timed_cell("Preview of the tasks"):
     _training, _current = [], []
-    for _t in TASKS:
+    for _n, _t in enumerate(TASKS, 1):
         try:
             _reason = train_reason(_t["task_id"], rid, SMOKE, RETRAIN)[1]
         except Exception as _exc:
             _reason = f"not decided ({type(_exc).__name__}: {str(_exc)[:150]})"
         if _reason is None:
             _current.append(_t["task_id"])
+            print(f"SKIP  {_n} of {len(TASKS)} {_t['task_id']}")
         else:
             _training.append(f"{_t['task_id']}: {_reason}")
+            print(f"TRAIN {_n} of {len(TASKS)} {_t['task_id']}: {_reason}")
     print(f"{len(_training)} of {len(TASKS)} tasks train, {len(_current)} are skipped")
-    for _line in _training:
-        print(f"TRAIN {_line}")
-    print(f"SKIP {', '.join(_current)}")
 
 # COMMAND ----------
 

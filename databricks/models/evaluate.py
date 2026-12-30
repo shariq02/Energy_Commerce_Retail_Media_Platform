@@ -42,15 +42,18 @@ start_log_batch()  # the check rows of a task are appended once, when the task e
 
 def evaluate_saved(task_id, is_current, evaluate):
     """Evaluate one task, unless it was evaluated earlier with the same inputs; a
-    failure is recorded."""
+    failure is recorded. A task that runs again leaves the lists of the earlier try,
+    and the stored reads of the skip checks are dropped after it ran."""
 
     def one():
         if not redo_task(task_id, REEVALUATE) and is_current():
             skipped.append(task_id)
             return "skipped"
         evaluate()
+        forget_skip_reads(task_id)
         return "evaluated"
 
+    forget_task_outcome(task_id, failed, skipped)
     error = run_saved(task_id, one)
     if error is not None:
         failed.append((task_id, error))

@@ -2287,8 +2287,9 @@ def test_the_manifest_of_an_ecosystem_is_read_once(lib, monkeypatch):
     assert len(reads) == 1
 
 
-def _registry_reads(lib, monkeypatch, rows_by_table):
-    """Replace the registry reader with one that returns the given column names."""
+def _registry_reads(lib, monkeypatch, rows_by_table, dataset_id="d"):
+    """Replace the registry reader with one that returns the given column names of
+    one dataset."""
 
     class Column:
         def __eq__(self, _other):
@@ -2308,8 +2309,9 @@ def _registry_reads(lib, monkeypatch, rows_by_table):
             return self
 
         def collect(self):
-            return [{"column_name": n} for n in self.names]
+            return [{"dataset_id": dataset_id, "column_name": n} for n in self.names]
 
+    monkeypatch.setitem(lib, "_SKIP_READS", {})
     monkeypatch.setitem(lib, "F", SimpleNamespace(col=lambda _name: Column()))
     monkeypatch.setitem(
         lib, "read_ml", lambda table, ecosystem: Registry(rows_by_table.get(table, []))
@@ -2326,6 +2328,7 @@ def test_a_replacement_column_stays_only_for_a_column_the_imputer_fitted(
             "feature_contract": ["capacity_net_mw", "wind"],
             "imputer_parameters": ["wind"],
         },
+        "zone_generation",
     )
     family = [
         "dataset_id",
@@ -2577,13 +2580,25 @@ def test_the_training_skip_rule_asks_for_a_failure_of_an_older_fit_version():
 
 
 _FINISHED_AT_FP = "baseline_ok=True; fingerprint=fp"
+_STOPPED_WITHOUT_ROW = (
+    "the last run stopped at '{}' without an error row "
+    "(cancelled, lost session or compute ended)"
+)
 
 
 @pytest.mark.parametrize(
     ("rows", "reason"),
     [
         ([], "never trained"),
-        ([_context_row("data_ready", 5)], "the last run stopped at 'data_ready'"),
+        ([_context_row("data_ready", 5)], _STOPPED_WITHOUT_ROW.format("data_ready")),
+        (
+            [_context_row("failed", 5, detail="step=x; ValueError: bad; at a.py:1 f")],
+            "the last run failed: step=x; ValueError: bad; at a.py:1 f",
+        ),
+        (
+            [_context_row("interrupted", 5, detail="step=x; KeyboardInterrupt; at a")],
+            "the last run was interrupted: step=x; KeyboardInterrupt; at a",
+        ),
         (
             [_context_row("finished", 5, version=4, detail=_FINISHED_AT_FP)],
             "frozen version 4 -> 7",
@@ -2608,7 +2623,9 @@ def test_the_latest_context_row_decides_the_reason(c):
         _context_row("finished", 5, detail=_FINISHED_AT_FP),
         _context_row("started", 9),
     ]
-    assert c["run_stale_reason"](rows, 7, "fp") == "the last run stopped at 'started'"
+    assert c["run_stale_reason"](rows, 7, "fp") == _STOPPED_WITHOUT_ROW.format(
+        "started"
+    )
 
 
 def test_a_task_trains_for_the_first_reason_found_and_keeps_its_models_otherwise(
@@ -2643,6 +2660,244 @@ def test_the_preview_cell_comes_before_the_tabular_cell_and_trains_nothing():
     assert "train_reason(" in cell
     assert "run_task(" not in cell and "run_saved(" not in cell
     assert "skipped.append(" not in cell
+
+
+def _notebook_text(name: str) -> str:
+    return (Path(__file__).parents[2] / "databricks/models" / name).read_text(
+        encoding="utf-8"
+    )
+
+
+def test_the_preview_prints_one_line_for_each_task_as_it_is_decided():
+    cell = _notebook_text("train.py").split("# DBTITLE 1,Preview of the tasks")[1]
+    loop = cell.split("# COMMAND ----------")[0].split("enumerate(TASKS, 1)")[1]
+    assert 'print(f"TRAIN {_n} of' in loop
+    assert 'print(f"SKIP  {_n} of' in loop
+    assert "forget_skip_reads(" not in cell
+
+
+def test_a_notebook_drops_the_stored_reads_after_a_task_ran_and_not_before():
+    train = _notebook_text("train.py")
+    assert train.index("run_task(task_id") < train.index("forget_skip_reads(task_id)")
+    assert train.index("forget_task_outcome(") < train.index("run_saved(t[")
+    evaluate = _notebook_text("evaluate.py")
+    assert evaluate.index("evaluate()") < evaluate.index("forget_skip_reads(task_id)")
+    assert evaluate.index("forget_task_outcome(") < evaluate.index("run_saved(task_id")
+
+
+@pytest.mark.parametrize("name", ["profile_entry", "monitor_entry"])
+def test_an_operate_step_that_wrote_drops_the_stored_key_reads(name):
+    assert "forget_skip_reads(entry[" in _function_text(name)
+
+
+def test_the_column_tables_are_read_once_for_all_datasets_of_an_ecosystem(
+    lib, monkeypatch
+):
+    reads = []
+
+    class Table:
+        def __init__(self, name):
+            self.name = name
+
+        def filter(self, _condition):
+            return self
+
+        def select(self, *_columns):
+            return self
+
+        def collect(self):
+            reads.append(self.name)
+            if self.name != "feature_contract":
+                return []
+            return [
+                {"dataset_id": "a", "column_name": "x"},
+                {"dataset_id": "b", "column_name": "y"},
+            ]
+
+    monkeypatch.setitem(lib, "_SKIP_READS", {})
+    monkeypatch.setitem(lib, "F", SimpleNamespace(col=lambda _name: _Col()))
+    monkeypatch.setitem(lib, "read_ml", lambda table, ecosystem: Table(table))
+    one = SimpleNamespace(dataset_id="a", ecosystem="energy")
+    two = SimpleNamespace(dataset_id="b", ecosystem="energy")
+    columns = ["x", "y", "partition"]
+    assert lib["own_columns"](one, columns) == ["x", "partition"]
+    assert lib["own_columns"](two, columns) == ["y", "partition"]
+    assert reads == ["feature_contract", "null_class_registry", "imputer_parameters"]
+
+
+def test_a_task_that_ran_drops_the_stored_reads_of_its_ecosystem_only(lib, monkeypatch):
+    kept = {
+        ("context", "task_run_context", "weather", False),
+        ("dropped", "energy", "t.b"),
+        ("own_tables", "energy"),
+        ("rows", "candidate_results", "energy"),
+    }
+    store = dict.fromkeys(
+        [
+            *kept,
+            ("context", "task_run_context", "energy", False),
+            ("baseline", "candidate_results", "energy", False),
+            ("failed", "evaluation_results", "energy", False),
+            ("retry", "candidate_results", "energy", False),
+            ("keys", "model_predictions", "energy", ("a",)),
+            ("dropped", "energy", "t.a"),
+        ],
+        1,
+    )
+    monkeypatch.setitem(lib, "_SKIP_READS", store)
+    monkeypatch.setitem(lib, "TASKS", [{"task_id": "t.a", "ecosystem": "energy"}])
+    monkeypatch.setitem(lib, "CHECK_TASKS", [])
+    lib["forget_skip_reads"]("t.a")
+    assert set(store) == kept
+
+
+def test_a_second_check_of_a_task_reads_what_the_first_run_stored(lib, monkeypatch):
+    stored = []
+
+    class Frame:
+        def filter(self, _condition):
+            return self
+
+        def select(self, *_columns):
+            return self
+
+        def collect(self):
+            return [_Row(**r) for r in stored]
+
+    monkeypatch.setitem(lib, "_SKIP_READS", {})
+    monkeypatch.setitem(lib, "TASKS", [{"task_id": "t.a", "ecosystem": "energy"}])
+    monkeypatch.setitem(lib, "CHECK_TASKS", [])
+    monkeypatch.setitem(lib, "F", SimpleNamespace(col=lambda _name: _Col()))
+    catalog = SimpleNamespace(tableExists=lambda _table: True)
+    monkeypatch.setitem(lib, "spark", SimpleNamespace(catalog=catalog))
+    monkeypatch.setitem(lib, "model_fqn", lambda *_args: "table")
+    monkeypatch.setitem(lib, "read_model", lambda _table, ecosystem: Frame())
+    assert lib["context_rows"]("energy", "t.a", False) == []
+    stored.append(
+        {
+            "task_id": "t.a",
+            "status": "finished",
+            "frozen_delta_version": 7,
+            "detail": None,
+            "recorded_at": 1,
+        }
+    )
+    assert lib["context_rows"]("energy", "t.a", False) == []
+    lib["forget_skip_reads"]("t.a")
+    assert [r["status"] for r in lib["context_rows"]("energy", "t.a", False)] == [
+        "finished"
+    ]
+
+
+def test_a_task_that_runs_again_leaves_the_outcome_lists_of_the_earlier_try(lib):
+    failed = [("t.a", "boom"), ("t.b", "late")]
+    skipped = ["t.a", "t.c"]
+    lib["forget_task_outcome"]("t.a", failed, skipped)
+    assert failed == [("t.b", "late")]
+    assert skipped == ["t.c"]
+
+
+def _raised(exc):
+    try:
+        raise exc
+    except BaseException as caught:
+        return caught
+
+
+def test_a_stop_detail_names_the_step_the_error_and_the_last_frame(lib):
+    detail = lib["task_stop_detail"](
+        "reading the frozen data", _raised(ValueError("bad"))
+    )
+    assert detail.startswith(
+        "step=reading the frozen data; ValueError: bad; at test_model_fit_evaluate.py:"
+    )
+    assert detail.endswith(" _raised")
+
+
+@pytest.mark.parametrize(
+    ("exc", "status"),
+    [(ValueError("bad"), "failed"), (KeyboardInterrupt(), "interrupted")],
+)
+def test_a_stop_is_recorded_as_failed_or_as_interrupted(lib, monkeypatch, exc, status):
+    rows = []
+    monkeypatch.setitem(lib, "session_was_lost", lambda: False)
+    monkeypatch.setitem(
+        lib, "record_task_context", lambda _ctx, st, **kw: rows.append((st, kw))
+    )
+    lib["record_task_stop"](SimpleNamespace(), "a step", _raised(exc))
+    assert [row[0] for row in rows] == [status]
+    assert rows[0][1]["detail"].startswith("step=a step; ")
+
+
+def test_a_stop_after_a_lost_session_writes_no_row(lib, monkeypatch):
+    rows = []
+    monkeypatch.setitem(lib, "session_was_lost", lambda: True)
+    monkeypatch.setitem(lib, "record_task_context", lambda *a, **k: rows.append(a))
+    lib["record_task_stop"](SimpleNamespace(), "a step", _raised(ValueError("bad")))
+    assert rows == []
+
+
+def _run_task_with(lib, monkeypatch, read=None, runner=None):
+    """`run_task` with fake steps; the list gets (step, error type) of each stop."""
+    stops = []
+    ctx = SimpleNamespace(redo=False)
+    monkeypatch.setitem(lib, "TaskContext", lambda *_args: ctx)
+    monkeypatch.setitem(lib, "TASK_BY_ID", {"t": {"runner": "r", "fit": {}}})
+    monkeypatch.setitem(lib, "RUNNERS", {"r": "fake_runner"})
+    monkeypatch.setitem(lib, "read_frozen", read or (lambda _ctx: "frame"))
+    monkeypatch.setitem(lib, "prepare_frame", lambda _task, df, _ctx: df)
+    monkeypatch.setitem(lib, "fake_runner", runner or (lambda *_args: None))
+    monkeypatch.setitem(
+        lib,
+        "record_task_stop",
+        lambda _ctx, step, exc, **_kw: stops.append((step, type(exc))),
+    )
+    return stops
+
+
+def test_a_task_that_cannot_read_its_data_records_the_step_and_raises(lib, monkeypatch):
+    def read(_ctx):
+        raise ValueError("no data")
+
+    stops = _run_task_with(lib, monkeypatch, read=read)
+    with pytest.raises(ValueError, match="no data"):
+        lib["run_task"]("t", "rid", False)
+    assert stops == [("reading the frozen data", ValueError)]
+
+
+def test_a_cancel_inside_the_runner_is_recorded_and_raised_again(lib, monkeypatch):
+    def runner(*_args):
+        raise KeyboardInterrupt
+
+    stops = _run_task_with(lib, monkeypatch, runner=runner)
+    with pytest.raises(KeyboardInterrupt):
+        lib["run_task"]("t", "rid", False)
+    assert stops == [("running the r runner", KeyboardInterrupt)]
+
+
+def test_a_task_that_ends_well_records_no_stop(lib, monkeypatch):
+    stops = _run_task_with(lib, monkeypatch)
+    lib["run_task"]("t", "rid", False)
+    assert stops == []
+
+
+def test_an_evaluation_that_fails_is_recorded_in_the_evaluation_context(
+    lib, monkeypatch
+):
+    stops = []
+
+    def broken(_ctx):
+        raise ValueError("bad")
+
+    monkeypatch.setitem(lib, "_run_evaluator", broken)
+    monkeypatch.setitem(
+        lib,
+        "record_task_stop",
+        lambda _ctx, step, _exc, table=None: stops.append((step, table)),
+    )
+    with pytest.raises(ValueError, match="bad"):
+        lib["run_evaluator"](SimpleNamespace())
+    assert stops == [("evaluation", lib["EVAL_CONTEXT_TABLE"])]
 
 
 def test_a_failed_candidate_carries_the_fit_version_in_its_detail(lib, recorded):

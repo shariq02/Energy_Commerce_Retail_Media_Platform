@@ -591,28 +591,38 @@ def _spec_strings(value) -> set:
 REPLACEMENT_SUFFIXES = ("_imputed", "_is_missing")
 
 
+def own_column_sets(ecosystem: str) -> dict:
+    """dataset id -> (declared column names, names the imputer fitted); each of the
+    three tables is read once per ecosystem and session."""
+
+    def read() -> dict:
+        found: dict = {}
+
+        def add(frame, slot: int) -> None:
+            for r in frame.select("dataset_id", "column_name").collect():
+                found.setdefault(r["dataset_id"], (set(), set()))[slot].add(
+                    r["column_name"]
+                )
+
+        add(read_ml("feature_contract", ecosystem=ecosystem), 0)
+        add(read_ml("null_class_registry", ecosystem=ecosystem), 0)
+        add(
+            read_ml("imputer_parameters", ecosystem=ecosystem).filter(
+                (F.col("fold_id") == -1) & (F.col("method") == "group_median")
+            ),
+            1,
+        )
+        return found
+
+    return _skip_read(("own_tables", ecosystem), read)
+
+
 def own_columns(ctx: TaskContext, columns, spec=None) -> list[str]:
     """The columns of one dataset inside its family table; a replacement (`x_imputed`,
     `x_is_missing`) only when the imputer of this dataset fitted `x`."""
-    declared = {
-        r["column_name"]
-        for table in ("feature_contract", "null_class_registry")
-        for r in read_ml(table, ecosystem=ctx.ecosystem)
-        .filter(F.col("dataset_id") == ctx.dataset_id)
-        .select("column_name")
-        .collect()
-    }
-    fitted = {
-        r["column_name"]
-        for r in read_ml("imputer_parameters", ecosystem=ctx.ecosystem)
-        .filter(
-            (F.col("dataset_id") == ctx.dataset_id)
-            & (F.col("fold_id") == -1)
-            & (F.col("method") == "group_median")
-        )
-        .select("column_name")
-        .collect()
-    }
+    declared, fitted = own_column_sets(ctx.ecosystem).get(
+        ctx.dataset_id, (set(), set())
+    )
     wanted = declared | set(PARTITION_COLUMNS) | _spec_strings(spec or {})
     wanted |= {f"{c}{s}" for c in wanted & fitted for s in REPLACEMENT_SUFFIXES}
     return [c for c in columns if c in wanted]
@@ -1838,6 +1848,28 @@ def _skip_read(key: tuple, read):
     return _SKIP_READS[key]
 
 
+# the reads that a task which ran makes out of date; the column tables stay
+SKIP_READ_KINDS = ("context", "baseline", "failed", "retry", "keys")
+
+
+def forget_skip_reads(task_id: str) -> None:
+    """Drop the stored reads that a task which ran made out of date: the run state of
+    its ecosystem and its own dropped-column read; a second check reads the tables."""
+    ecosystem = {t["task_id"]: t["ecosystem"] for t in (*TASKS, *CHECK_TASKS)}[task_id]
+    own_read = ("dropped", ecosystem, task_id)
+    for key in list(_SKIP_READS):
+        in_ecosystem = key[0] in SKIP_READ_KINDS and key[2] == ecosystem
+        if in_ecosystem or key == own_read:
+            del _SKIP_READS[key]
+
+
+def forget_task_outcome(task_id: str, failed: list, skipped: list) -> None:
+    """Take the task out of the outcome lists of a notebook before it runs again, so a
+    task that passes now is not listed as failed and is listed once."""
+    failed[:] = [entry for entry in failed if entry[0] != task_id]
+    skipped[:] = [name for name in skipped if name != task_id]
+
+
 def context_rows(
     ecosystem: str, task_id: str, smoke: bool, table: str = "task_run_context"
 ) -> list:
@@ -1925,13 +1957,42 @@ def has_retryable_failure(
     return task_id in _skip_read(("retry", table, ecosystem, smoke), read)
 
 
+STOP_REASON_CHARS = 200
+
+
+def task_stop_detail(step: str, exc: BaseException) -> str:
+    """Where and why a task stopped: the step, the error and the last frame."""
+    frames = _traceback.extract_tb(exc.__traceback__)
+    where = "-"
+    if frames:
+        last = frames[-1]
+        where = f"{_os.path.basename(last.filename)}:{last.lineno} {last.name}"
+    return f"step={step}; {type(exc).__name__}: {str(exc)[:500]}; at {where}"
+
+
+def record_task_stop(ctx, step: str, exc: BaseException, table=None) -> None:
+    """Write a `failed` (error) or `interrupted` (cancel) context row; nothing after a
+    lost session, which cannot write and runs the task again."""
+    if session_was_lost():
+        return
+    status = "failed" if isinstance(exc, Exception) else "interrupted"
+    record_task_context(ctx, status, detail=task_stop_detail(step, exc), table=table)
+
+
 def run_stale_reason(rows, frozen_version: int, fingerprint: str) -> str:
     """Why `run_is_current` is false for these context rows of a task."""
     if not rows:
         return "never trained"
     last = max(rows, key=lambda r: r["recorded_at"])
-    if last["status"] != "finished":
-        return f"the last run stopped at '{last['status']}'"
+    status = last["status"]
+    if status in ("failed", "interrupted"):
+        what = "failed" if status == "failed" else "was interrupted"
+        return f"the last run {what}: {(last['detail'] or '')[:STOP_REASON_CHARS]}"
+    if status != "finished":
+        return (
+            f"the last run stopped at '{status}' without an error row "
+            "(cancelled, lost session or compute ended)"
+        )
     if int(last["frozen_delta_version"]) != int(frozen_version):
         return f"frozen version {int(last['frozen_delta_version'])} -> {frozen_version}"
     if f"fingerprint={fingerprint}" not in (last["detail"] or ""):
@@ -7217,14 +7278,22 @@ def run_task(task_id: str, rid: str, smoke: bool, redo: bool = False) -> None:
     task = TASK_BY_ID[task_id]
     ctx = TaskContext(task_id, rid, smoke)
     ctx.redo = redo
-    df = read_frozen(ctx)
-    df = prepare_frame(task, df, ctx)
+    step = "reading the frozen data"
+    # a stop is recorded in the context table, then raised again
     try:
-        globals()[RUNNERS[task["runner"]]](ctx, df, task["fit"])
-    except TooManyRows as exc:
-        raise RuntimeError(
-            f"{task_id}: {exc}; the {task['runner']} runner has no all-rows path"
-        ) from exc
+        df = read_frozen(ctx)
+        step = "preparing the frame"
+        df = prepare_frame(task, df, ctx)
+        step = f"running the {task['runner']} runner"
+        try:
+            globals()[RUNNERS[task["runner"]]](ctx, df, task["fit"])
+        except TooManyRows as exc:
+            raise RuntimeError(
+                f"{task_id}: {exc}; the {task['runner']} runner has no all-rows path"
+            ) from exc
+    except (Exception, KeyboardInterrupt) as exc:
+        record_task_stop(ctx, step, exc)
+        raise
 
 
 # COMMAND ----------
@@ -9484,6 +9553,15 @@ def spark_models_of(models) -> list:
 
 
 def run_evaluator(ctx) -> None:
+    """Score one task; a stop is recorded in the context table, then raised again."""
+    try:
+        _run_evaluator(ctx)
+    except (Exception, KeyboardInterrupt) as exc:
+        record_task_stop(ctx, "evaluation", exc, table=EVAL_CONTEXT_TABLE)
+        raise
+
+
+def _run_evaluator(ctx) -> None:
     cfg = ctx.config
     evaluator = globals()[EVALUATOR_NAMES[cfg["kind"]]](ctx, cfg)
     models = forwarded_models(ctx)
@@ -13104,6 +13182,7 @@ def profile_entry(entry: dict, rid: str, spec: dict, redo: bool = False) -> dict
     rows = reference_rows(profile, entry, rid, now)
     replace_table_rows(rows, "reference_profile", eco, entry_predicate(entry))
     write_predictions(entry, data, rid, now)
+    forget_skip_reads(entry["task_id"])
     return {"columns": len(data["features"].columns), "rows": data["n_rows"]}
 
 
@@ -13158,6 +13237,7 @@ def monitor_entry(entry: dict, rid: str, spec: dict, redo: bool = False) -> dict
         counts[window_id] = {
             lv: sum(1 for r in results if r["level"] == lv) for lv in LEVELS
         }
+    forget_skip_reads(entry["task_id"])
     return counts
 
 
