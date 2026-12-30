@@ -13,10 +13,8 @@
 # MAGIC **Date:** November 2026
 # MAGIC
 # MAGIC **Purpose:** `gene_profile`, `variant_profile`, `multi_value_attribute` and
-# MAGIC `multi_value_score` of `genomics_gold`. The Silver attributes are pivoted to
-# MAGIC columns; `variant_profile` also holds the variant scores and the population
-# MAGIC frequencies as columns. A cell with more than one value stays empty; its rows
-# MAGIC go to `multi_value_attribute` (attributes) or `multi_value_score` (scores).
+# MAGIC `multi_value_score` of `genomics_gold`: the Silver attributes, scores and
+# MAGIC frequencies as columns; a cell with several values goes to a multi-value table.
 
 # COMMAND ----------
 
@@ -67,8 +65,7 @@ PROFILE = {"attributes": attributes, **GATE}
 
 
 def combo_name(pair_datasets, dataset, population, measure):
-    """`<population>_<measure>`; the dataset leads when two datasets share the
-    population and measure."""
+    """`<population>_<measure>`; the dataset leads when two datasets share both."""
     parts = [population, measure]
     if len(pair_datasets[(population, measure)]) > 1:
         parts.insert(0, dataset)
@@ -98,8 +95,7 @@ TABLES["gene_profile"] = (
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- variant scores (columns) and multi_value_score
-# A variant with more than one row of a score (AlphaMissense: one per transcript)
-# keeps the profile cell empty; its rows go to multi_value_score.
+# Several rows of a score leave the profile cell empty; they go to multi_value_score.
 variant_scores = locus_score.filter(F.col("variant_key").isNotNull()).withColumn(
     "_values",
     F.count(F.lit(1)).over(Window.partitionBy("variant_key", "score_name")),

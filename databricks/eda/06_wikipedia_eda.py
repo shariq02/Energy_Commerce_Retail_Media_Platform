@@ -12,8 +12,9 @@
 # MAGIC
 # MAGIC **Date:** October 2026
 # MAGIC
-# MAGIC **Purpose:** exploratory analysis of the Wikipedia data in one notebook. Each section profiles one group of
-# MAGIC tables and writes its findings to `src/schemas/profiling/<source>.md` (one section key per group).
+# MAGIC **Purpose:** exploratory analysis of the Wikipedia data in one notebook. Each
+# MAGIC section profiles one group of tables and writes its findings to
+# MAGIC `src/schemas/profiling/<source>.md` (one section key per group).
 
 # COMMAND ----------
 
@@ -25,17 +26,12 @@
 # MAGIC ## EDA -- WIKIPEDIA ARTICLE TEXT (SAMPLES)
 # MAGIC
 # MAGIC **Purpose:** Profile the `wikipedia-datasets` article parquet read in place
-# MAGIC from the Databricks Samples Volume (no Bronze table) -- file inventory and
-# MAGIC provenance, schema and nesting, missingness, title and id keys, title
-# MAGIC forms, text length and section length (word and character proxies),
-# MAGIC length after stripping markup, markup, character issues, duplicate texts
-# MAGIC and duplicate keys, revision timestamps and domain-term coverage -- as
-# MAGIC evidence.
+# MAGIC from the Samples Volume: file inventory, schema, missingness, keys, title forms,
+# MAGIC text and section length, markup, duplicates, revisions and domain terms.
 
 # COMMAND ----------
 
 # DBTITLE 1,Configuration and frame intake
-from pyspark.sql import functions as F
 
 SOURCE = "wikipedia"
 NB_KEY = "01_wikipedia_articles"
@@ -71,7 +67,7 @@ DOMAIN_TERMS = {
     "aviation": ("airline", "airport", "aviation", "aircraft", "flight"),
     "mobility": ("electric vehicle", "charging station", "public transport", "railway"),
 }
-print(f"OK  repo root: {_repo_root()}")
+print(f"OK  repo root: {repo_root()}")
 print(f"OK  profiling directory: {_profiling_dir()}")
 INFO = frame_intake(ROOT, NAME_HINTS, "parquet", cap=LIST_CAP, text_fallback=True)
 role, d0, prof, nested = INFO["role"], INFO["d0"], INFO["prof"], INFO["nested"]
@@ -359,10 +355,8 @@ write_profiling(
 # MAGIC ## EDA -- WIKIPEDIA CLICKSTREAM (SAMPLES)
 # MAGIC
 # MAGIC **Purpose:** Profile the `wikipedia-datasets` clickstream JSON read in place
-# MAGIC from the Databricks Samples Volume (no Bronze table) -- file inventory and
-# MAGIC raw lines, schema, missingness, edge duplicates, edge types, click counts,
-# MAGIC self-loops, id-to-title consistency, title forms, in-degree and out-degree
-# MAGIC and click concentration -- as evidence.
+# MAGIC from the Samples Volume: file inventory, schema, missingness, edge duplicates
+# MAGIC and types, click counts, self-loops, title forms and degree concentration.
 
 # COMMAND ----------
 
@@ -416,7 +410,7 @@ agg += [
     ).alias(f"{a}=={b}")
     for a, b in loop_pairs
 ]
-edge_type = qcol(role["type"]) if role["type"] else F.lit(None).cast("string")
+edge_type = qcol(role["type"]) if role["type"] else no_text()
 type_rows = [r.asDict() for r in d0.groupBy(edge_type.alias("t")).agg(*agg).collect()]
 type_rows.sort(key=lambda r: -r["edges"])
 type_fields = ["t", "edges", *(["clicks"] if role["count"] else [])]
@@ -623,11 +617,9 @@ write_profiling(
 # MAGIC %md
 # MAGIC ## EDA -- WIKIPEDIA RELATIONSHIPS AND FINDINGS
 # MAGIC
-# MAGIC **Purpose:** Cross-checks between the article frame and the clickstream
-# MAGIC frame of `wikipedia-datasets` -- title and id overlap, the share of edges
-# MAGIC and clicks that land on or leave from a known article, the most clicked
-# MAGIC destinations and the clicks that fall on domain-term titles. Each overlap
-# MAGIC is derived from one tagged union rather than repeated pairwise joins.
+# MAGIC **Purpose:** Cross-checks between the article and clickstream frames: title and
+# MAGIC id overlap, edges and clicks that land on or leave a known article, top
+# MAGIC destinations and clicks on domain-term titles.
 
 # COMMAND ----------
 

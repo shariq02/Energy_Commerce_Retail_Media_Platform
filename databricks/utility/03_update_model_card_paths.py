@@ -12,12 +12,9 @@
 # MAGIC
 # MAGIC **Date:** October 2026
 # MAGIC
-# MAGIC **Purpose:** the model cards moved from `src/schemas/model_cards/` to
-# MAGIC `src/model_cards/`. This notebook changes the old prefix in `card_path` in the
-# MAGIC registry tables of both ecosystems. No other column changes.
-# MAGIC
-# MAGIC **Dry run** with `APPLY = False` (counts rows only). Safe to run again: only
-# MAGIC rows with the old prefix change.
+# MAGIC **Purpose:** change the old prefix `src/schemas/model_cards/` in `card_path` of the
+# MAGIC registry tables to `src/model_cards/`. `APPLY = False` only counts the rows. Safe to
+# MAGIC run again.
 
 # COMMAND ----------
 
@@ -29,7 +26,7 @@
 # DBTITLE 1,Configuration
 OLD_PREFIX = "src/schemas/model_cards/"
 NEW_PREFIX = "src/model_cards/"
-ECOSYSTEMS = ("energy", "commerce")
+CARD_ECOSYSTEMS = ("energy", "commerce")
 APPLY = True  # False
 
 print(f"Old prefix: {OLD_PREFIX}")
@@ -39,7 +36,7 @@ print(f"Apply: {APPLY}")
 # COMMAND ----------
 
 # DBTITLE 1,Count rows by prefix
-for eco in ECOSYSTEMS:
+for eco in CARD_ECOSYSTEMS:
     table = model_fqn("model_registry", eco)
     counts = spark.sql(
         f"""
@@ -59,7 +56,7 @@ for eco in ECOSYSTEMS:
 # COMMAND ----------
 
 # DBTITLE 1,Update the card path prefix
-for eco in ECOSYSTEMS:
+for eco in CARD_ECOSYSTEMS:
     table = model_fqn("model_registry", eco)
     old_rows = f"card_path LIKE '{OLD_PREFIX}%'"
     if not APPLY:
@@ -77,7 +74,7 @@ for eco in ECOSYSTEMS:
 # COMMAND ----------
 
 # DBTITLE 1,Rows still on the old prefix
-for eco in ECOSYSTEMS:
+for eco in CARD_ECOSYSTEMS:
     table = model_fqn("model_registry", eco)
     old_rows = f"card_path LIKE '{OLD_PREFIX}%'"
     left = spark.sql(

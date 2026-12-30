@@ -12,10 +12,9 @@
 # MAGIC
 # MAGIC **Date:** December 2026
 # MAGIC
-# MAGIC **Purpose:** exploratory analysis of the literature data on the Gold tables, run
-# MAGIC after Gold and before ML. `literature_gold.literature_record` holds the works and
-# MAGIC their links in rows of their own (`record_kind`). Each section writes its findings
-# MAGIC to `src/schemas/profiling/literature.md` (one section key per group).
+# MAGIC **Purpose:** exploratory analysis of the literature Gold tables.
+# MAGIC `literature_gold.literature_record` holds works and links in rows of their own;
+# MAGIC each section writes its findings to `src/schemas/profiling/literature.md`.
 
 # COMMAND ----------
 
@@ -26,15 +25,13 @@
 # MAGIC %md
 # MAGIC ## EDA -- WORK AND LINK ROWS
 # MAGIC
-# MAGIC **Purpose:** Profile `literature_record`: nulls, constant columns, key, rates per
-# MAGIC column kind, the fill of the link columns and the date-like columns, the rows of
-# MAGIC each record kind and link type, the links per work and the works per publication
-# MAGIC year -- as evidence.
+# MAGIC **Purpose:** Profile `literature_record`: nulls, constant columns, key, rates
+# MAGIC per column kind, link and date-like columns, rows per record kind and link type,
+# MAGIC links per work and works per publication year.
 
 # COMMAND ----------
 
 # DBTITLE 1,Configuration, standard profile, record kinds and links per work
-CATALOG = "energy_commerce_retail_media"
 SCHEMA = "literature_gold"
 SOURCE = "literature"
 NB_KEY = "01_literature_records"
@@ -133,9 +130,8 @@ export_group(
 # MAGIC %md
 # MAGIC ## EDA -- REFERENCE LINKS AND COVERAGE BIAS
 # MAGIC
-# MAGIC **Purpose:** The reference links point to other works. Measure how many of them
-# MAGIC name a work that the collection holds, and how the link rows spread over the
-# MAGIC works -- the limit of any citation study on this subset.
+# MAGIC **Purpose:** Measure how many reference links name a work that the collection
+# MAGIC holds and how the link rows spread over the works.
 
 # COMMAND ----------
 

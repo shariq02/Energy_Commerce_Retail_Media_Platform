@@ -12,18 +12,24 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** create the Gold schemas (one `<ecosystem>_gold` for energy,
-# MAGIC commerce, genomics, literature and logistics, and `shared_conformed`) and the
-# MAGIC analytics schemas (one `<ecosystem>_analytics` for the same ecosystems), and
-# MAGIC assert that the `quality` tables exist. Preflight: every Silver table named in a
-# MAGIC Gold `read_silver()` call must be registered in `quality.field_class_registry`;
-# MAGIC a missing one fails here, before any Gold run. `dim_date` comes from
-# MAGIC `setup/02_create_shared_conformed.py`. Safe to re-run.
+# MAGIC **Purpose:** create the Gold and analytics schemas of every ecosystem and
+# MAGIC `shared_conformed`, and check that every Silver table that Gold reads is in
+# MAGIC `quality.field_class_registry`. Safe to run again.
 
 # COMMAND ----------
 
 # DBTITLE 1,Common library
 # MAGIC %run ../_common
+
+# COMMAND ----------
+
+# DBTITLE 1,Imports
+import sys as _sys
+from pathlib import Path as _Path
+
+if repo_root() not in _sys.path:
+    _sys.path.insert(0, repo_root())
+from src.schemas._silver_notebook_scan import all_read_silver_tables
 
 # COMMAND ----------
 
@@ -67,17 +73,7 @@ for t in (AUDIT_TABLE, WATERMARK_TABLE):
 
 # COMMAND ----------
 
-# DBTITLE 1,Imports
-import sys as _sys
-from pathlib import Path as _Path
-
-# COMMAND ----------
-
 # DBTITLE 1,Fast preflight -- every Gold-required Silver table is registered
-if repo_root() not in _sys.path:
-    _sys.path.insert(0, repo_root())
-from src.schemas._silver_notebook_scan import all_read_silver_tables
-
 _gold_root = _Path(repo_root()) / "databricks" / "gold"
 _required = all_read_silver_tables(_gold_root)
 if not spark.catalog.tableExists(FIELD_CLASS_TABLE):

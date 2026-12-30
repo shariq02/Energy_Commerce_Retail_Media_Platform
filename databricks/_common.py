@@ -12,28 +12,25 @@
 # MAGIC
 # MAGIC **Date:** December 2026
 # MAGIC
-# MAGIC **Purpose:** the one shared library of the Bronze, Silver, Gold, analytics, EDA
-# MAGIC and knowledge notebooks, pulled in with `%run` (`../_common`, one `../` per folder
-# MAGIC level). Its cell groups, in order: core (repo root, run id, load columns, table
-# MAGIC text, findings merge), Silver, energy and commerce Silver, genomics Silver,
-# MAGIC Gold and analytics, EDA, Bronze. The ML and model libraries load it first.
-# MAGIC Definitions only -- no side effects at import; the caller owns `spark` /
-# MAGIC `dbutils`.
+# MAGIC **Purpose:** the shared library of all notebooks, pulled in with `%run`.
+# MAGIC Definitions only; the caller owns `spark` and `dbutils`.
 
 # COMMAND ----------
 
 # DBTITLE 1,Imports
+# Set no matplotlib backend: with "Agg" the notebook shows no figure.
 import concurrent.futures as _futures
 import contextlib as _contextlib
 import datetime as _dt
-import os
+import importlib as _importlib
+import itertools as _it
+import math as _math
 import os as _os
-import re
 import re as _re
 from functools import reduce as _reduce
 from urllib.parse import unquote
 
-import yaml
+import matplotlib.pyplot as plt
 import yaml as _yaml
 from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
@@ -41,10 +38,45 @@ from pyspark.sql.window import Window
 
 # COMMAND ----------
 
+# DBTITLE 1,Core -- A library that can be missing
+
+
+def library_module(name: str):
+    """A library loaded at its first use; if it is missing, only that use fails."""
+    return _importlib.import_module(name)
+
+
+# COMMAND ----------
+
+# DBTITLE 1,Core -- Empty columns of one type and a column as a number
+
+
+def no_text():
+    return F.lit(None).cast("string")
+
+
+def no_flag():
+    return F.lit(None).cast("boolean")
+
+
+def no_number():
+    return F.lit(None).cast("double")
+
+
+def no_count():
+    return F.lit(None).cast("bigint")
+
+
+def as_number(column: str):
+    return F.col(column).cast("double")
+
+
+# COMMAND ----------
+
 # DBTITLE 1,Core -- Repo root
 
 
-def find_repo_root() -> str:
+def repo_root() -> str:
     """Locate the repo root from the working dir or the notebook path."""
     p = _os.path.abspath(_os.getcwd())
     for _ in range(12):
@@ -89,8 +121,6 @@ def stage_run_id(stage: str) -> str:
 
 def add_stage_load_columns(df, stage: str, rid: str):
     """The two load columns of a stage: `_<stage>_loaded_at` and `_<stage>_run_id`."""
-    from pyspark.sql import functions as F
-
     return df.withColumn(f"_{stage}_loaded_at", F.current_timestamp()).withColumn(
         f"_{stage}_run_id", F.lit(rid)
     )
@@ -101,9 +131,8 @@ def add_stage_load_columns(df, stage: str, rid: str):
 # DBTITLE 1,Core -- Markdown table
 
 
-def table_text(headers, rows, width: int | None = None) -> str:
-    """A markdown table. A cell is text with `|` as `/` and one line; None is empty;
-    `width` cuts a cell to that many characters."""
+def markdown_table(headers, rows, width: int | None = None) -> str:
+    """A markdown table; `width` cuts a cell to that many characters."""
 
     def cell(value) -> str:
         text = "" if value is None else " ".join(str(value).replace("|", "/").split())
@@ -114,10 +143,6 @@ def table_text(headers, rows, width: int | None = None) -> str:
     return "\n".join(lines)
 
 
-def markdown_table(headers, rows) -> str:
-    return table_text(headers, rows)
-
-
 # COMMAND ----------
 
 # DBTITLE 1,Core -- Findings file: one marker section per notebook
@@ -126,8 +151,7 @@ _GEN_PAT = _re.compile(r"_Generated: (\d{4}-\d\d-\d\dT\d\d:\d\dZ)_")
 
 
 def mark_stale(block: str, now) -> str:
-    """Label a preserved block STALE when it is unstamped or older than
-    STALE_AFTER_HOURS; a re-run of its notebook replaces it with a fresh one."""
+    """Label a kept block STALE when it is unstamped or older than STALE_AFTER_HOURS."""
     if "> STALE" in block:
         return block
     m = _GEN_PAT.search(block)
@@ -154,9 +178,8 @@ def merge_findings_file(
     stamp: bool = True,
     label: str = "findings export",
 ) -> None:
-    """Write `<directory>/<source>.md`. A notebook owns one marker-delimited
-    `## ` section; a re-run replaces its own, the others stay, in key order.
-    With `stamp`, a section carries its time and the older ones are marked STALE."""
+    """Write `<directory>/<source>.md`; a re-run replaces only its own `## ` section.
+    `stamp` adds the time and marks the older sections STALE."""
     _os.makedirs(directory, exist_ok=True)
     md = _os.path.join(directory, source + ".md")
     now = _dt.datetime.now(tz=_dt.UTC)
@@ -202,10 +225,8 @@ def merge_findings_file(
 def keep_newest_files(
     folder: str, prefix: str, keep: int = 3, protect: tuple = ()
 ) -> list[str]:
-    """Delete the older `.md` files of one series, `<prefix>*.md` in `folder`: the
-    `keep` newest by name (a version `v012` or a date `20261209` sorts by time) and
-    every name in `protect` stay. The names are printed before the delete. Returns the
-    deleted names."""
+    """Delete the older `<prefix>*.md` files of `folder`; the `keep` newest by name and
+    every name in `protect` stay. Returns the deleted names."""
     if not _os.path.isdir(folder):
         return []
     names = sorted(
@@ -226,14 +247,7 @@ CATALOG = "energy_commerce_retail_media"
 BRONZE_SCHEMA = "bronze"
 QUALITY_SCHEMA = "quality"
 
-# Silver data lives in two schemas per ecosystem ({eco}_silver and
-# {eco}_silver_reference); which one a given TABLE belongs to is resolved from the seeded
-# field_class_registry's own target_schema column (src/schemas/_generate_
-# field_classes.py), not re-derived here -- a source can own both a primary
-# and a reference table (e.g. dwd), so ecosystem-per-source alone can't
-# express this, only a per-table lookup can. quarantine and
-# field_class_registry themselves are shared across every ecosystem, same as
-# quality_audit_log / pipeline_watermarks.
+# The schema of a Silver table comes from `target_schema` of the field_class_registry.
 _DEFAULT_ECOSYSTEM = "energy"
 
 QUARANTINE_TABLE = f"{CATALOG}.{QUALITY_SCHEMA}.quarantine"
@@ -243,16 +257,13 @@ WATERMARK_TABLE = f"{CATALOG}.{QUALITY_SCHEMA}.pipeline_watermarks"
 
 STAGE = "silver"
 
-# Value strings that mean "missing" in DWD measurement columns. Stripped to
-# NULL before any cast. Kept here (not per-notebook) so the list is one place.
+# Value strings that mean "missing" in DWD measurement columns.
 DWD_SENTINELS = ("-999", "-999.0", "-99.9", "")
 
-# Germany bounding box (lat_min, lat_max, lon_min, lon_max) -- a generous
-# envelope including the North/Baltic Sea stations and the Zugspitze.
+# Germany with its sea stations: lat_min, lat_max, lon_min, lon_max
 DE_BBOX = (47.0, 55.2, 5.7, 15.1)
 
-# Ordered Europe/Berlin + ISO timestamp formats. First format that parses a
-# row wins.
+# The first format that parses a row wins.
 GERMAN_TS_FORMATS = (
     "yyyy-MM-dd'T'HH:mm:ss",
     "yyyy-MM-dd HH:mm:ss",
@@ -267,10 +278,7 @@ GERMAN_TS_FORMATS = (
     "yyyyMMdd",
 )
 
-# The 16 German Bundesland AGS codes (2 digits), keyed by the short name the
-# DWD download uses for its station folders. This is the only geography spine
-# resolution achievable now -- dim_geography carries no polygon geometry, so
-# DWD lat/lon is retained unchanged and attribution is a curated city lookup.
+# Bundesland, as the DWD station folders name it -> 2-digit AGS code
 BUNDESLAND_AGS = {
     "schleswig_holstein": "01",
     "hamburg": "02",
@@ -292,7 +300,7 @@ BUNDESLAND_AGS = {
 
 # COMMAND ----------
 
-# DBTITLE 1,Silver -- Run identity + repo-root discovery
+# DBTITLE 1,Silver -- Run identity + YAML files
 
 
 def run_id() -> str:
@@ -302,11 +310,6 @@ def run_id() -> str:
 
 def now_utc() -> _dt.datetime:
     return _dt.datetime.now(_dt.UTC)
-
-
-def repo_root() -> str:
-    """Locate the repo root from the working dir or the notebook path."""
-    return find_repo_root()
 
 
 def load_yaml(relpath: str) -> dict:
@@ -327,9 +330,8 @@ _ecosystem_by_source: dict[str, str] | None = None  # cached after first load
 
 
 def ecosystem_for(source: str, *, strict: bool = False) -> str:
-    """source_system -> ecosystem, from the governed source_ecosystem_map.yml
-    (loaded once per session). An unmapped source gets the default ecosystem;
-    `strict` raises instead."""
+    """source_system -> ecosystem; an unmapped source gets the default, or raises with
+    `strict`."""
     global _ecosystem_by_source
     if _ecosystem_by_source is None:
         doc = load_yaml("src/schemas/reference/source_ecosystem_map.yml")
@@ -346,16 +348,8 @@ _target_schema_by_table: dict[str, str] | None = None  # cached after first load
 
 
 def target_schema_for(silver_table: str, *, source: str | None = None) -> str:
-    """silver_table (short name) -> its schema. Prefers the seeded
-    field_class_registry's own target_schema column (authoritative once a table
-    is classified -- a source can own both a primary and a reference table,
-    e.g. dwd, which ecosystem-per-source alone can't express).
-
-    A brand-new Silver table with no registry entry yet is NOT blocked: pass
-    `source=` and it falls back to that source's ecosystem default schema
-    (`{ecosystem}_silver`), prints a NEW TABLE notice, and lets the write
-    proceed. Classification happens after inspecting the actual Silver output
-    (see inspect_table below), never as a precondition for writing it."""
+    """The schema of a Silver table from the registry; an unregistered table gets
+    `<ecosystem>_silver` of its `source`."""
     global _target_schema_by_table
     if _target_schema_by_table is None:
         try:
@@ -410,13 +404,12 @@ _bronze_parts: dict | None = None  # cached after first load
 
 
 def bronze_parts() -> dict:
-    """(schema, table name a part had) -> (merged table, discriminator, values,
-    keep the discriminator), from bronze_merges.yml. An appended table reads
-    only its `kept` rows."""
+    """(schema, part table) -> (merged table, discriminator, values, keep it), from
+    bronze_merges.yml."""
     global _bronze_parts
     if _bronze_parts is None:
         _bronze_parts = {}
-        for merge in load_yaml(BRONZE_MERGES_PATH)["merges"]:
+        for merge in load_merges():
             column = merge["discriminator"]
             if not column:
                 continue
@@ -430,10 +423,8 @@ def bronze_parts() -> dict:
 
 
 def read_bronze(table: str, schema: str | None = None) -> DataFrame:
-    """A Bronze table by the name Silver knows, read from its Parquet folders in the
-    Bronze volume. `schema` is the group name of `bronze_merges.yml` (`bronze` or
-    `genomics_bronze`). A merged part is read from its value folder of the merged
-    table; the discriminator column is dropped unless the merge keeps it."""
+    """A Bronze table by the name Silver knows; `schema` is its group name in
+    `bronze_merges.yml`."""
     schema = schema or BRONZE_SCHEMA
     merged = bronze_parts().get((schema, table))
     if merged is None:
@@ -457,11 +448,7 @@ def strip_sentinels(df: DataFrame, cols, sentinels=DWD_SENTINELS) -> DataFrame:
 
 
 def german_decimal(colname: str):
-    """Column expr: parse a German-comma decimal string to double.
-
-    "1.234,56" -> 1234.56 ; "12,5" -> 12.5 ; "" / null -> NULL.
-    Non-numeric leftovers become NULL (the caller quarantines those).
-    """
+    """A German decimal text as double: "1.234,56" -> 1234.56; other text is NULL."""
     cleaned = F.regexp_replace(
         F.regexp_replace(F.trim(F.col(colname)), r"\.", ""), r",", "."
     )
@@ -476,15 +463,8 @@ def german_decimal(colname: str):
 
 
 def parse_ts(colname, formats=GERMAN_TS_FORMATS, src_tz: str = "Europe/Berlin"):
-    """Column expr: parse a wall-clock string under the ordered formats, treat
-    it as `src_tz`, return a UTC timestamp. The first format that parses wins.
-    `colname` is a column name (str) or an already-built Column expression
-    (e.g. `F.concat_ws(...)`). Tolerates a trailing `.0` from a column staged
-    through pandas with no dtype=str -- any all-digit column with a blank
-    somewhere in it (e.g. an open-ended Bis_Datum) gets float-inferred and
-    re-serialized with the suffix; a clean value never legitimately ends in
-    `.0`, so stripping it is a no-op everywhere else. Same tolerance
-    parse_mess_datum already applies for MESS_DATUM."""
+    """A wall-clock text of `src_tz` as UTC timestamp; the first format that parses
+    wins, a trailing `.0` is removed."""
     src_col = F.col(colname) if isinstance(colname, str) else colname
     stripped = F.regexp_replace(F.trim(src_col), r"\.0$", "")
     # Drop fractional seconds (any digit count) after HH:mm:ss
@@ -498,16 +478,14 @@ def parse_ts(colname, formats=GERMAN_TS_FORMATS, src_tz: str = "Europe/Berlin"):
 
 
 def parse_mess_datum(colname: str, src_tz: str = "UTC"):
-    """DWD hourly MESS_DATUM: `yyyyMMddHH`, tolerate a trailing `.0` from a
-    double-inferred column. DWD's hourly-historical reference time is UTC."""
+    """DWD hourly MESS_DATUM: `yyyyMMddHH` in UTC, a trailing `.0` is removed."""
     base = F.regexp_replace(F.trim(F.col(colname)), r"\.0$", "")
     parsed = F.try_to_timestamp(base, F.lit("yyyyMMddHH"))
     return parsed if src_tz.upper() == "UTC" else F.to_utc_timestamp(parsed, src_tz)
 
 
 def parse_mess_datum_10min(colname: str, src_tz: str = "UTC"):
-    """DWD solar MESS_DATUM: `yyyyMMddHH:mm` (hourly sums over true-solar-time
-    hours, so the UTC minute varies). Tolerates a trailing `.0`."""
+    """DWD solar MESS_DATUM: `yyyyMMddHH:mm` (true solar hours: the minute varies)."""
     base = F.regexp_replace(F.trim(F.col(colname)), r"\.0$", "")
     base = F.regexp_replace(base, ":", "")
     parsed = F.try_to_timestamp(base, F.lit("yyyyMMddHHmm"))
@@ -517,8 +495,7 @@ def parse_mess_datum_10min(colname: str, src_tz: str = "UTC"):
 # COMMAND ----------
 
 # DBTITLE 1,Silver -- Rejected values of lenient parsers (findings check)
-# A lenient parser returns null for a text it cannot read. Each such read is
-# registered; the check counts rows with a source text but no parsed value.
+# Reads that return null for a text they cannot parse; a check counts those rows.
 LENIENT_READS: list = []
 
 
@@ -574,9 +551,7 @@ def _rejected_values(source, reads: dict, open_table, examples: int) -> tuple:
 
 
 def rejected_values_blocks(reader=None, examples: int = 5, parallel: int = 4) -> list:
-    """Findings block of every registered read: rejected rows and up to `examples`
-    rejected texts; FAIL when a read rejects a row. `reader` opens a table name;
-    `parallel` sources are checked at the same time, the order of the lines stays."""
+    """Findings block of the registered reads; FAIL when a read rejects a row."""
     open_table = reader or read_bronze
     groups: dict = {}
     for label, source, text, parsed, column in LENIENT_READS:
@@ -620,9 +595,7 @@ def strip_float_suffix(col):
 
 
 def sha_key(*cols):
-    """Column expr: a deterministic, reproducible key from the given columns
-    (each a column name or a Column). Every layer uses this one mechanism --
-    never monotonically_increasing_id()."""
+    """A reproducible hash key from the given columns (names or Columns)."""
     parts = [
         F.coalesce(
             (c if isinstance(c, Column) else F.col(c)).cast("string"), F.lit("∅")
@@ -633,9 +606,8 @@ def sha_key(*cols):
 
 
 def within_group_ordinal(df: DataFrame, key_cols: list[str], content_cols: list[str]):
-    """Add `_source_id_ordinal` (1-based, deterministic by a content hash) and
-    `_source_id_disambiguated` (ord > 1). Used only where a source has no unique
-    key -- makes the composite `source_record_id` unique and reproducible."""
+    """Add `_source_id_ordinal` (1-based, by a content hash) and
+    `_source_id_disambiguated` for a source without a unique key."""
     content_hash = F.sha2(
         F.concat_ws(
             "¦", *[F.coalesce(F.col(c).cast("string"), F.lit("")) for c in content_cols]
@@ -672,14 +644,7 @@ def add_silver_provenance(
 
 
 def validate_field_classes(df: DataFrame, silver_table: str) -> list[str]:
-    """Detect output columns not yet classified in the central registry and
-    report them -- does NOT block the write. A legitimate new Silver column (or
-    a brand-new table, see target_schema_for) is allowed to exist before it is
-    registered; classification is a post-hoc reconciliation step against the
-    actual Silver output (see inspect_table below), not a pre-run whitelist.
-    Notebooks never write the registry itself -- it is a seeded build artifact,
-    reconciled separately. Returns the sorted list of unclassified column names
-    (empty if none)."""
+    """The sorted output columns that the registry does not list; does not block."""
     short = silver_table.split(".")[-1]
     try:
         reg = spark.table(FIELD_CLASS_TABLE).filter(F.col("table_name") == short)
@@ -713,11 +678,8 @@ def decode_via_ref(
     english_map: dict | None = None,
     multi_code: bool = False,
 ) -> DataFrame:
-    """Add `<out_prefix>_code` (source code, verbatim), `<out_prefix>_label_de`
-    (German label from the reference table) and `<out_prefix>` (English business
-    label from `english_map`, else the German label lowered). Broadcast join.
-    `multi_code` also decodes comma-separated code lists; a list with any
-    unmatched code keeps a NULL label."""
+    """Add `<out_prefix>_code`, `<out_prefix>_label_de` and `<out_prefix>` (English).
+    `multi_code` decodes comma lists; one unmatched code gives a NULL label."""
     r = (
         ref_df.select(
             F.col(ref_code_col).cast("string").alias("_rc"),
@@ -797,8 +759,7 @@ def bbox_outside_de(lat_col: str, lon_col: str):
 
 
 def ags_from_gemeindeschluessel(colname: str):
-    """Column expr: the 2-digit Bundesland AGS prefix of an 8-digit AGS
-    (Gemeindeschluessel). NULL when the value is not a plausible AGS."""
+    """The 2-digit Bundesland prefix of an 8-digit AGS; NULL when it is no AGS."""
     v = F.regexp_replace(F.trim(F.col(colname)), r"\D", "")
     return F.when(F.length(v) >= 2, F.lpad(F.substring(v, 1, 2), 2, "0")).otherwise(
         F.lit(None).cast("string")
@@ -823,17 +784,8 @@ def resolve_conflicts(
     bronze_table: str = "",
     rule_id: str = "unresolved_key_conflict",
 ):
-    """Return (kept_df, row_quarantine_df).
-
-    1. byte-identical rows on a key -> collapse to one (with `qn_col`: rows
-       differing only in QN collapse deterministically and are flagged);
-    2. exactly one row with a valid QN and the rest invalid -> keep the valid one,
-       quarantine the invalid (validity distinction, not a quality ranking);
-    3. more than one distinct valid-QN row -> quarantine the whole group
-       (no documented DWD authoritative rule is assumed here).
-
-    No first() / dropDuplicates() with an arbitrary winner.
-    """
+    """(kept rows, quarantine rows) per key: identical rows become one; one row with a
+    valid QN wins; several different valid rows go to quarantine."""
     content_hash = F.sha2(
         F.concat_ws(
             "¦", *[F.coalesce(F.col(c).cast("string"), F.lit("")) for c in content_cols]
@@ -846,8 +798,7 @@ def resolve_conflicts(
     if qn_col is None:
         d = d.dropDuplicates([*key_cols, "_ch"])
     else:
-        # identical data, differing QN: valid QN first, then lowest code wins;
-        # `_qn_only_dropped` = rows lost where the QN differed
+        # identical data, differing QN: valid QN first, then lowest code wins
         qn = F.trim(F.col(qn_col))
         same = Window.partitionBy(*key_cols, "_ch")
         ranked = same.orderBy(qn.isin(list(valid_qn)).desc(), qn.asc_nulls_last())
@@ -945,8 +896,7 @@ def row_quarantine(
     source_system: str,
     bronze_table: str,
 ):
-    """Split `df` on `predicate`: return (kept_df, quarantine_rows). The offending
-    rows are excluded from the primary Silver table; recoverable from Bronze."""
+    """(kept rows, quarantine rows): the rows of `predicate` leave the Silver table."""
     bad = df.filter(predicate)
     kept = df.filter(~predicate | predicate.isNull())
     q = _q_rows(
@@ -975,8 +925,7 @@ def value_quarantine(
     source_system: str,
     bronze_table: str,
 ):
-    """Row stays in Silver; add `flag_col` (bool) marking the offending rows and
-    record them slim in quarantine. Use for a bad value on an otherwise-valid row."""
+    """A row with a bad value stays in Silver with `flag_col` and is quarantined."""
     flagged = df.withColumn(flag_col, F.coalesce(predicate, F.lit(False)))
     q = _q_rows(
         df.filter(predicate),
@@ -1018,9 +967,8 @@ def quarantine_filter(bronze_table: str, rules=CONFLICT_RULES) -> str:
 def write_quarantine(
     q: DataFrame, rid: str, bronze_table: str, rules=CONFLICT_RULES
 ) -> None:
-    """Replace the quarantine rows of `bronze_table` and `rules` in one commit, also
-    with zero rows: a rerun does not add the same rows again. Call it once per run
-    for a table and its rules."""
+    """Replace the quarantine rows of `bronze_table` and `rules`, also with zero rows.
+    Call it once per run for a table and its rules."""
     if q is None:
         return
     out = q.withColumn("run_id", F.lit(rid)).withColumn(
@@ -1048,8 +996,7 @@ def audit(
     rid: str,
     stage: str = STAGE,
 ) -> None:
-    """One quality_audit_log row, buffered until `flush_logs`; `stage` is
-    `silver` unless a later layer (Gold, analytics) passes its own."""
+    """One quality_audit_log row, buffered until `flush_logs`."""
     _AUDIT_ROWS.append(
         (
             rid,
@@ -1093,9 +1040,7 @@ def flush_logs() -> None:
             rows.clear()
 
 
-# Each append of log rows is a commit. Inside `batched_logs()`, or between
-# `start_log_batch()` and `stop_log_batch()`, the rows wait in the buffers above and
-# one `flush_logs` appends them at the end.
+# While a batch is open, log rows wait in the buffers until `flush_logs`.
 _LOG_BATCH = {"open": False}
 
 
@@ -1106,14 +1051,12 @@ def log_now() -> None:
 
 
 def start_log_batch() -> None:
-    """Hold the audit and watermark rows from now on, until `flush_log_batch` or
-    `stop_log_batch` appends them."""
+    """Hold the log rows until `flush_log_batch` or `stop_log_batch`."""
     _LOG_BATCH["open"] = True
 
 
 def flush_log_batch(min_rows: int = 0) -> None:
-    """Append the held rows (one commit per table) when at least `min_rows` rows are
-    held; the batch stays open."""
+    """Append the held rows when there are `min_rows` or more; the batch stays open."""
     held = len(_AUDIT_ROWS) + len(_WATERMARK_ROWS)
     if held and held >= min_rows:
         flush_logs()
@@ -1127,8 +1070,7 @@ def stop_log_batch() -> None:
 
 @_contextlib.contextmanager
 def batched_logs():
-    """Hold the audit and watermark rows of the block and append them once at its
-    end, also when the block fails, so a failed check is still stored."""
+    """Hold the log rows of the block and append them once, also when it fails."""
     if _LOG_BATCH["open"]:
         yield
         return
@@ -1152,8 +1094,7 @@ _TEMPORARY_TABLES = []
 
 
 def store_temporary(df: DataFrame, name: str) -> DataFrame:
-    """Write a frame that several steps read to a temporary table and return the
-    table: serverless has no cache. `drop_temporary_tables` ends the notebook."""
+    """Store a frame that several steps read as a table (serverless has no cache)."""
     table = f"{CATALOG}.{QUALITY_SCHEMA}.temporary_{name}"
     writer = df.write.format("delta").mode("overwrite")
     save_table(writer.option("overwriteSchema", "true"), table)
@@ -1170,8 +1111,7 @@ def drop_temporary_tables() -> None:
 
 
 def delta_write_result(table: str) -> tuple[int | None, int | None]:
-    """(rows written by the last write, version before it) from one DESCRIBE
-    HISTORY; the version is None for a table the write created."""
+    """(rows of the last write, version before it or None for a new table)"""
     try:
         last, *earlier = (
             spark.sql(f"DESCRIBE HISTORY {table} LIMIT 2")
@@ -1183,6 +1123,13 @@ def delta_write_result(table: str) -> tuple[int | None, int | None]:
     metrics = last["operationMetrics"] or {}
     rows = int(metrics["numOutputRows"]) if "numOutputRows" in metrics else None
     return rows, (earlier[0]["version"] if earlier else None)
+
+
+def delta_version_or_none(full: str) -> int | None:
+    """The current Delta version of a table; None for a table that does not exist."""
+    if not spark.catalog.tableExists(full):
+        return None
+    return spark.sql(f"DESCRIBE HISTORY {full} LIMIT 1").first()["version"]
 
 
 def print_rollback(table: str, previous: int | None) -> None:
@@ -1199,8 +1146,7 @@ def watermark(
     started: _dt.datetime,
     stage: str = STAGE,
 ) -> None:
-    """One pipeline_watermarks row, buffered until `flush_logs`; `stage` as in
-    `audit`."""
+    """One pipeline_watermarks row, buffered until `flush_logs`."""
     _WATERMARK_ROWS.append(
         (
             rid,
@@ -1226,13 +1172,8 @@ def write_silver(
     rid: str,
     replace_where: str | None = None,
 ) -> int | None:
-    """Deterministic full overwrite, or with `replace_where` (same schema) only
-    the matching rows of an existing table. Detects unclassified columns
-    (non-blocking -- see validate_field_classes), prints the Delta rollback
-    line, records rows_written from Delta metrics (no pre-write count), writes
-    a watermark row and stores the log rows (`log_now`). A brand-new table (no
-    field_class_registry entry at all) defaults to its ecosystem's schema via
-    `source` rather than failing -- see target_schema_for."""
+    """Full overwrite, or with `replace_where` only the matching rows; prints the
+    rollback line, writes the watermark and returns the rows written."""
     started = now_utc()
     full = f"{CATALOG}.{target_schema_for(silver_table, source=source)}.{silver_table}"
     unclassified = validate_field_classes(df, full)
@@ -1265,8 +1206,7 @@ def write_silver(
 # COMMAND ----------
 
 # DBTITLE 1,Silver -- Mapping-driven renames + coded-column discovery + decode
-# The three helpers below mirror src/schemas/_generate_field_classes.py exactly
-# so the columns a notebook emits stay aligned with the field-class registry.
+# The three helpers below must stay equal to src/schemas/_generate_field_classes.py.
 
 
 def flatten_business_names(mapping: dict, source: str) -> dict:
@@ -1288,8 +1228,7 @@ def flatten_business_names(mapping: dict, source: str) -> dict:
 
 
 def coded_columns(mapping: dict, source: str) -> dict:
-    """Bronze column -> decode hint. For MaStR the hint is the katalog category
-    name; for the map-based sources it is the code -> English label dict."""
+    """Bronze column -> katalog category (MaStR) or code -> English label dict."""
     labels = mapping.get("coded_value_labels", {}) or {}
     if source == "mastr":
         return dict(labels.get("named_category_bindings", {}) or {})
@@ -1302,9 +1241,8 @@ def coded_columns(mapping: dict, source: str) -> dict:
 
 
 def apply_renames(df: DataFrame, name_map: dict, skip=()) -> DataFrame:
-    """Rename every present Bronze column to its English business name. Skips a
-    target that already exists (a decode already produced it) and `skip` names.
-    Two source columns with one name (parts of a merged table) are combined."""
+    """Rename the present columns; an existing target is skipped, two sources of one
+    name are combined."""
     renamed = set()
     for src, tgt in name_map.items():
         if src in skip or src == tgt or src not in df.columns:
@@ -1332,9 +1270,7 @@ DWD_QN_LABELS = {
 def decode_via_labeled_map(
     df: DataFrame, src_col: str, out_prefix: str, en_map: dict | None
 ) -> DataFrame:
-    """Map-based decode triple where the source value is itself the German label
-    (power_plant_list / redispatch) or a small numeric code (DWD WRTR): adds
-    `<p>_code` (source), `<p>_label_de` (= source text) and `<p>` (English)."""
+    """Decode by a map: adds `<p>_code`, `<p>_label_de` (the source text) and `<p>`."""
     code = F.regexp_replace(F.trim(F.col(src_col).cast("string")), r"\.0$", "")
     df = df.withColumn(f"{out_prefix}_code", code).withColumn(
         f"{out_prefix}_label_de", code
@@ -1352,9 +1288,8 @@ def decode_via_labeled_map(
 
 
 def read_silver(table: str) -> DataFrame:
-    """Read a Silver table through the field-class registry. A semantic table
-    (declared in SEMANTIC_STRUCTURES) that the registry does not list yet falls back to
-    semantic_target_schema(); run 00_silver_setup to register it."""
+    """Read a Silver table through the registry; a semantic table that is not listed yet
+    falls back to semantic_target_schema()."""
     try:
         schema = target_schema_for(table)
     except RuntimeError:
@@ -1370,8 +1305,7 @@ def read_silver(table: str) -> DataFrame:
 
 
 def attach_ags_prefix(df: DataFrame, ags_source_col: str) -> DataFrame:
-    """AGS attribution from an 8-digit Gemeindeschluessel: keep the 2-digit
-    Bundesland prefix. Level = 'bundesland', method = 'municipality_key_prefix'."""
+    """Bundesland of an 8-digit municipality key, with level and method."""
     return (
         df.withColumn(
             "official_municipality_key", ags_from_gemeindeschluessel(ags_source_col)
@@ -1384,9 +1318,8 @@ def attach_ags_prefix(df: DataFrame, ags_source_col: str) -> DataFrame:
 
 
 def bundesland_ags(name_col):
-    """Bundesland name -> 2-digit AGS code. Case, hyphens, spaces and the
-    u-umlaut spelling are normalised, so "Nordrhein-Westfalen",
-    "NordrheinWestfalen" and "Thueringen" all resolve; NULL otherwise."""
+    """Bundesland name -> 2-digit AGS code; case, hyphens, spaces and umlauts do not
+    matter; NULL when unknown."""
     c = F.col(name_col) if isinstance(name_col, str) else name_col
     key = F.regexp_replace(
         F.regexp_replace(F.lower(F.trim(c)), "\u00fc", "ue"), "[^a-z]", ""
@@ -1421,18 +1354,14 @@ MASTR_NOT_AVAILABLE_SUFFIX = "_nv"
 
 
 def mastr_not_available_name(column: str, name_map: dict) -> str:
-    """`Hausnummer_nv` -> `house_number_not_available` (the English name of the
-    base field plus `_not_available`)."""
+    """`Hausnummer_nv` -> `house_number_not_available`"""
     base = column[: -len(MASTR_NOT_AVAILABLE_SUFFIX)]
     return f"{name_map.get(base, base)}_not_available"
 
 
 def mastr_not_available(df: DataFrame, name_map: dict) -> DataFrame:
-    """MaStR "nicht vorhanden" flags: for a required field the registrant can state
-    that the information does not exist; the export then adds `<field>_nv`. When
-    it is true, a value in the base field is to be ignored (MaStR export
-    documentation, section Nicht-Vorhanden Felder). Each flag becomes a boolean
-    `<english field>_not_available`, and the base value is null where it is true."""
+    """MaStR `<field>_nv` flags become `<english field>_not_available`; a true flag
+    makes the base value null."""
     for column in [c for c in df.columns if c.endswith(MASTR_NOT_AVAILABLE_SUFFIX)]:
         text = F.lower(F.trim(F.col(column).cast("string")))
         flag = F.when(text.isin("true", "1"), F.lit(True)).when(
@@ -1460,10 +1389,8 @@ def mastr_standardise(
     source: str = "mastr",
     table: str | None = None,
 ) -> DataFrame:
-    """Decode every present coded column against its katalog category, apply the
-    English business renames, then type the date / capacity / geometry /
-    coordinate columns. Column names come out aligned with the registry.
-    `table` names the Bronze table in the rejected-values check."""
+    """Decode, rename to English and type the columns of a MaStR table; `table` is the
+    Bronze name in the rejected-values check."""
     df = mastr_not_available(df, name_map)
     undecoded = apply_renames(df.drop(*coded_map), name_map)
     decoded = []
@@ -1554,10 +1481,7 @@ def explode_link_bridge(
     rid: str,
     sep: str = r"[,;\s]+",
 ) -> DataFrame:
-    """Explode a delimited link array to an additive `(parent_id, linked_id)`
-    bridge -- one row per pair, deterministic `source_record_id`. The bridge
-    never replaces the owning source table. Returns the written DataFrame so
-    the caller can run inspect_table() on it without re-deriving it."""
+    """Write the pairs of a delimited link column as `(parent_id, linked_id)` rows."""
     b = link_pairs(df, parent_col, link_col, sep).withColumn(
         "_srid", sha_key("parent_id", "linked_id")
     )
@@ -1567,10 +1491,8 @@ def explode_link_bridge(
 
 
 def mastr_catalog_ref(category_name: str, fallback_global: bool = False) -> DataFrame:
-    """The MaStR katalog values of one named category, as (cat_id, cat_wert)
-    -- the decode reference for a coded column bound to that category.
-    `fallback_global` adds every other katalog value id (ids are unique across
-    categories), so a binding to an absent category name still decodes."""
+    """(cat_id, cat_wert) of one MaStR katalog category; `fallback_global` adds all
+    other categories (ids are unique)."""
     codes = read_silver("reference_code_list")
     cat = codes.filter(
         (F.col("catalog_kind") == "katalogkategorien")
@@ -1595,8 +1517,7 @@ def mastr_catalog_ref(category_name: str, fallback_global: bool = False) -> Data
 # COMMAND ----------
 
 # DBTITLE 1,Silver -- Inspection configuration
-# Columns skipped for approx_count_distinct -- expected-high-cardinality /
-# free-text fields where a distinct count is not diagnostic and only adds cost.
+# Columns without a distinct count: free text and ids.
 HIGH_CARDINALITY_SKIP = {
     "source_record_id",
     "url",
@@ -1623,12 +1544,6 @@ _FLAG_COL_PATTERN = _re.compile(
 # A repo file, not a table: one `## ` section per notebook and table, a re-run
 # replaces its own section. The file name is the ecosystem (energy, commerce,
 # genomics).
-
-
-def _findings_dir():
-    d = _os.path.join(repo_root(), "src", "findings", "silver_findings")
-    _os.makedirs(d, exist_ok=True)
-    return d
 
 
 def write_silver_findings(
@@ -1668,8 +1583,7 @@ def _findings_markdown(rows: list[tuple]) -> list:
 
 
 def check_blocks(items: list[tuple]) -> list:
-    """One findings block per category from (category, check, metric, observed,
-    expected, status, severity, details) rows."""
+    """One findings block per category of the check rows."""
     by_cat: dict[str, list] = {}
     for cat, name, metric, obs, exp, status, sev, details in items:
         by_cat.setdefault(cat, []).append(
@@ -1696,8 +1610,7 @@ def check_blocks(items: list[tuple]) -> list:
 
 
 def repeated_keys(df: DataFrame, key_cols: list[str]) -> int:
-    """Number of keys with more than one row. The first pass groups a 64-bit hash;
-    the full keys are grouped only when a hash repeats."""
+    """Number of keys with more than one row (a hash first, then the full keys)."""
 
     def repeated(frame, *keys):
         return frame.groupBy(*keys).count().filter(F.col("count") > 1).count()
@@ -1736,23 +1649,9 @@ def inspect_table(
     skip_distinct: frozenset | None = None,
     totals: dict | None = None,
 ) -> list:
-    """Run the common post-Silver checks on `df_after` and RETURN the findings
-    as `blocks` ready for `write_silver_findings()` -- does not write anything
-    itself (`write_inspect_export` does both steps).
-
-    `key_cols` -- the table's business grain key (not `_srid`) -- enables the
-    duplicate/grain check; omit where no single business key applies.
-    `df_before` -- the Bronze (or pre-transformation) read -- enables the
-    input/output row-count reconciliation check; omit where not meaningful
-    (e.g. a derived reference table with no 1:1 Bronze counterpart).
-    `extra_checks` -- {check_name: value} for source-specific findings the
-    caller already computed -- passed through as `transformation_specific`
-    rows, never invented by this function.
-    `full_name` -- the table's full name when it is not a Silver table (Gold).
-    `skip_distinct` -- more column names without a distinct count (free text,
-    vectors) than `HIGH_CARDINALITY_SKIP`.
-    `totals` -- a dict that takes the row count and the repeated key count.
-    """
+    """The findings blocks of the common checks on `df_after`; writes nothing.
+    `key_cols` turns on the grain check, `df_before` the row count comparison;
+    `totals` receives the row count and the repeated key count."""
     ts = now_utc()
     rows: list[tuple] = []
     full = (
@@ -1947,8 +1846,7 @@ def inspect_table(
 
 
 def strict_faults(totals: dict, expected_rows: int | None = None) -> list[str]:
-    """What is wrong with a written table: repeated keys, or a row count that is not
-    the expected one."""
+    """The problems of a written table: repeated keys, a wrong row count."""
     faults = []
     if totals.get("duplicate_keys"):
         faults.append(f"{totals['duplicate_keys']} repeated key(s)")
@@ -1977,17 +1875,9 @@ def write_inspect_export(
     strict: bool = False,
     expected_rows: int | None = None,
 ) -> DataFrame:
-    """Write `df` as Silver table `table`, inspect what was written and export
-    the findings section; returns the written table. One call replaces the
-    write, inspect and export steps of a table.
-
-    `writer` is `write_silver` (default) or `write_semantic`; `replace_where`
-    needs `write_semantic`. `extra_checks` is a dict (a value may be a function
-    of the written table) or a function of the written table that returns one. `link_method_counts` adds the counts of every
-    `*_link_method` column. `findings` is the findings file (the ecosystem);
-    `extra_blocks` are findings blocks the caller already built. `skip_distinct`
-    names free-text and id columns without a distinct count. `strict` stops the run
-    after the export when a key repeats or the table does not hold `expected_rows`."""
+    """Write, inspect and export one Silver table; returns the written table.
+    `replace_where` needs the writer `write_semantic`; `strict` stops the run after the
+    export when a key repeats or `expected_rows` differs."""
     write = writer or write_silver
     options = {"replace_where": replace_where} if replace_where else {}
     write(df, table, source=source, component=component, rid=rid, **options)
@@ -2053,9 +1943,7 @@ _PROVENANCE_TAIL = [
 # COMMAND ----------
 
 # DBTITLE 1,Energy and commerce Silver -- Source constants (weather, Honda, DWD products)
-# DWD: per-table read metadata (quality column, native time window, own value
-# columns). The tables share one merged Bronze table, so a part carries the empty
-# value columns of the others; `values` names its own.
+# DWD parts share one merged Bronze table; `values` names the own columns of a part.
 _CLOUD_LAYERS = [
     f"V_S{n}_{kind}" for n in range(1, 5) for kind in ("CS", "CSA", "HHS", "NS")
 ]
@@ -2107,15 +1995,17 @@ DWD_TABLES = {
 }
 METHOD_LABELS = {"P": "human_observation", "I": "instrument"}
 HONDA_INTERVAL_SECONDS = {"1min": 60, "15min": 900, "1h": 3600}
+SITE_ID = "honda_site"
+STUCK_LOOKBACK_STEPS_BY_FREQ = {"1h": 9, "15min": 39, "1min": 599}
+ERA5_TABLE = "era5_wind_100m_daily"
+ERA5_CITY_TABLE = "era5_city_daily"
 EIGHTHS_TO_PERCENT = 12.5  # eighths (okta) -> percent
 J_CM2_TO_W_M2 = 10000.0  # J/cm2 summed over an interval -> mean W/m2, / seconds
 
 # COMMAND ----------
 
 # DBTITLE 1,Energy and commerce Silver -- Structure parts shared by the time-series structures
-# Place/time scaffolding shared by the observation structures. Grain =
-# (source_system, place, observation_timestamp_utc, interval_seconds,
-# interval_reference).
+# Grain: source, place, observation_timestamp_utc, interval_seconds, interval_reference.
 _PLACE_HEAD = [
     ("observation_key", "string"),
     ("location_key", "string"),
@@ -2149,9 +2039,7 @@ def _booleans(*names):
 # COMMAND ----------
 
 # DBTITLE 1,Energy and commerce Silver -- Structure -- weather_observation (wide: one row per station, instant, interval)
-# One column group per weather family. Flags and quality columns carry the
-# family name; every list of values is columns (alternate readings by source,
-# cloud layers 1 to 4, wind statistics), never an array.
+# One column group per weather family; a list of values is columns, never an array.
 _CLOUD_LAYER_FIELDS = (
     ("genus_code", "string"),
     ("genus_text", "string"),
@@ -2356,10 +2244,7 @@ WEATHER_LOCATION_COLUMNS = [
     *_PROVENANCE_TAIL,
 ]
 
-# One row per station period. `period_kind`: location (coordinates), name (name
-# history), instrument, parameter (parameter period). Several rows can share a
-# start date (relocations), so record_ordinal keeps them apart; every row keeps
-# its own validity window.
+# `period_kind`: location, name, instrument or parameter; rows can share a start date.
 WEATHER_STATION_PERIOD_COLUMNS = [
     ("period_kind", "string"),
     ("location_key", "string"),
@@ -2416,10 +2301,7 @@ WEATHER_MISSINGNESS_RECONCILIATION_COLUMNS = [
 # COMMAND ----------
 
 # DBTITLE 1,Energy and commerce Silver -- Structures -- code lists and register links
-# MaStR code lists and the DWD parameter catalog in one structure, keyed by
-# (catalog_kind, code_id); katalog values point at their category through
-# parent_id. The unit, description and vintage columns are filled for the DWD
-# parameter rows only.
+# Key (catalog_kind, code_id); unit, description and vintage: DWD parameter rows only.
 REFERENCE_CODE_LIST_COLUMNS = [
     ("catalog_kind", "string"),
     ("code_id", "string"),
@@ -2432,8 +2314,7 @@ REFERENCE_CODE_LIST_COLUMNS = [
     *_PROVENANCE_TAIL,
 ]
 
-# Every MaStR link as one typed relationship structure; the two flags say
-# whether the parent and the linked id exist in their own structure.
+# The two flags say whether the parent and the linked id exist in their own structure.
 REGISTER_LINK_COLUMNS = [
     ("relationship_type", "string"),
     ("parent_type", "string"),
@@ -2468,8 +2349,7 @@ _EVENT_TIME = [
     ("local_date", "date"),
     ("utc_date", "date"),
 ]
-# GA4 event context besides the country (REES46 has none of it); a session or user
-# takes the first value of its events.
+# GA4 only; a session or user takes the first value of its events.
 GA4_CONTEXT = (
     "geo_region",
     "geo_city",
@@ -2530,8 +2410,7 @@ GA4_EVENT_ITEM_COLUMNS = [
     *_PROVENANCE_TAIL,
 ]
 
-# REES46 event types and GA4 event names (the closed vocabulary of the two
-# sources): one count column per name in the session, user and product tables.
+# REES46 and GA4 event names: one count column per name in the parent tables.
 COMMERCE_EVENT_NAMES = (
     "view",
     "cart",
@@ -2636,8 +2515,7 @@ RETAIL_TRADE_INDEX_COLUMNS = [
 # COMMAND ----------
 
 # DBTITLE 1,Energy and commerce Silver -- Structures -- energy observation (wide) and energy component (rows)
-# Energy: a place is a site (location_key) or a market area (market_area_code,
-# never a geography). Sign is always native.
+# A place is a site (location_key) or a market area; the sign is always native.
 _ENERGY_HEAD = [*_PLACE_HEAD, ("market_area_code", "string")]
 ENERGY_GRAIN = [*WEATHER_GRAIN[:2], "market_area_code", *WEATHER_GRAIN[2:]]
 
@@ -2652,8 +2530,7 @@ MARKET_AREA_CODES = {
     "PSE": "pse_poland",
 }
 MARKET_AREA_VALUES = tuple(dict.fromkeys(MARKET_AREA_CODES.values()))
-# Day-ahead prices of the neighbour zones (SMARD filters 252 to 262, 4170, 4996,
-# 4997, 5078): metric -> market area of the price.
+# SMARD price filters 252 to 262, 4170, 4996, 4997, 5078: metric -> market area
 NEIGHBOUR_PRICES = {
     "price_denmark_1": "dk1",
     "price_denmark_2": "dk2",
@@ -2690,9 +2567,7 @@ THERMAL_COLUMNS = (
 )
 PRICE_COLUMN = "price_eur_per_mwh"
 METER_COLUMNS = [f"{channel}_kwh" for channel in HONDA_METER_CHANNELS]
-# Flag columns of energy_observation: five-sigma outlier and stuck reading per
-# thermal channel, outlier for the price, four checks per meter register. The
-# five-sigma column of a cumulative register stays NULL (no such check).
+# The five-sigma column of a cumulative register stays NULL (no such check).
 ENERGY_FLAG_COLUMNS = [
     f"{PRICE_COLUMN}_outlier_five_sigma",
     *[
@@ -2827,8 +2702,7 @@ DEVICE_TELEMETRY_SNAPSHOT_COLUMNS = [
     *_PROVENANCE_TAIL,
 ]
 
-# Every carrier value of the energy tables with its carrier key; `match_basis`
-# is `authored` for a listed synonym, else `exact`.
+# `match_basis` is `authored` for a listed synonym, else `exact`.
 ENERGY_CARRIER_MAP_COLUMNS = [
     *_texts("source_vocabulary", "source_value", "carrier_key", "match_basis"),
     ("row_count", "bigint"),
@@ -2843,8 +2717,7 @@ UNIT_WEATHER_STATION_LINK_COLUMNS = [
     *_PROVENANCE_HEAD,
     *_PROVENANCE_TAIL,
 ]
-# The day-ahead price of one market zone and local day: the mean of the hourly
-# prices and the share of the day that the prices cover.
+# Mean of the hourly day-ahead prices and the share of the day that they cover.
 MARKET_ZONE_PRICE_DAILY_COLUMNS = [
     *_texts("zone_price_key", "market_area_code", "source_zone_key"),
     ("local_date", "date"),
@@ -2911,9 +2784,7 @@ REGION_STATISTIC_COLUMNS = [
 # COMMAND ----------
 
 # DBTITLE 1,Literature Silver -- Structures -- works and their links
-# The themes of the OpenAlex search of `sources.yml`: theme -> groups of terms. A work
-# has the theme when its title or abstract holds a term of every group. The words are
-# stems, as in the search (`pric` finds price, prices and pricing).
+# The themes of the OpenAlex search of `sources.yml`: theme -> groups of terms (stems).
 LITERATURE_SEARCH_THEMES = {
     "electricity_price": [["electricity pric"]],
     "day_ahead_electricity_market": [["day-ahead electricity market"]],
@@ -3092,8 +2963,7 @@ STATION_TEXTS = {
     "localizedNames_nds": "name_low_german",
     "wirelessLan_product": "wireless_network_product",
 }
-# Opening hours: Silver prefix -> (StaDa prefix, StaDa day suffix, days). A cell holds
-# one window, `06:00-22:00`.
+# Opening hours (`06:00-22:00`): Silver prefix -> (StaDa prefix, day suffix, days)
 STATION_HOURS = {
     "local_staff_hours": (
         "localServiceStaff_availability",
@@ -3166,9 +3036,8 @@ ROAD_SEGMENT_COLUMNS = [
     *_PROVENANCE_HEAD,
     *_PROVENANCE_TAIL,
 ]
-# `task_type`: delivery or pickup. The source gives month, day and time without a
-# year, so the times stay text. The five-city files give projected coordinates of an
-# undocumented system (`projected_*`), the city files give degrees.
+# The source gives no year, so the times stay text. `projected_*`: an undocumented
+# coordinate system of the five-city files; the city files give degrees.
 _TASK_POINTS = ("task", "acceptance", "completion")
 # distance name -> its two points; `_km` from degrees, `_projected` in source units
 TASK_DISTANCES = {
@@ -3204,8 +3073,7 @@ PARCEL_TASK_COLUMNS = [
     *_PROVENANCE_HEAD,
     *_PROVENANCE_TAIL,
 ]
-# `track_type`: courier or inland_vessel. Coordinates are metres of a projected or
-# relative system of the source, never degrees.
+# Coordinates are metres of a projected or relative system, never degrees.
 TRACKED_POSITION_COLUMNS = [
     *_texts("position_key", "track_type", "tracked_object_id", "track_id"),
     *_texts("record_role", "position_time_native"),
@@ -3226,8 +3094,7 @@ TRACKED_POSITION_COLUMNS = [
 # COMMAND ----------
 
 # DBTITLE 1,Logistics Silver -- Structures -- train stops and their messages
-# The source times are German local time; `has_repeated_hour_time` marks a row with a
-# time of the repeated autumn hour (its first instant is stored).
+# German local time; `has_repeated_hour_time`: a time of the repeated autumn hour.
 TRAIN_STOP_COLUMNS = [
     *_texts("train_stop_id", "railway_station_number", "station_name"),
     *_texts("station_name_native", "train_type", "train_number", "line_number"),
@@ -3265,8 +3132,7 @@ TRAIN_STOP_COLUMNS = [
 
 
 def _stop_event_columns(event: str) -> list:
-    """The columns of one side (arrival or departure) of a train message. A path is
-    its first and last station and its station count."""
+    """The columns of one side (arrival or departure) of a train message."""
     return [
         (f"{event}_planned_timestamp_utc", "timestamp"),
         (f"{event}_changed_timestamp_utc", "timestamp"),
@@ -3319,8 +3185,7 @@ TRAIN_STOP_MESSAGE_COLUMNS = [
 # COMMAND ----------
 
 # DBTITLE 1,Logistics Silver -- Structures -- freight statistics, waybill sample, carriers, company relations
-# One row per published number: `series` is the source table (and its series), `metric`
-# the measured quantity. The other columns are the dimensions a series gives.
+# One row per published number: `series` = source table, `metric` = measured quantity.
 FREIGHT_STATISTIC_COLUMNS = [
     *_texts("series", "metric"),
     ("value", "double"),
@@ -3354,8 +3219,7 @@ FREIGHT_STATISTIC_COLUMNS = [
     *_PROVENANCE_HEAD,
     *_PROVENANCE_TAIL,
 ]
-# Waybill sample (Surface Transportation Board): source column -> (column, type).
-# Codes and expansion factors stay as published.
+# Waybill sample (Surface Transportation Board): source column -> (column, type)
 WAYBILL_COLUMNS = {
     "snapshot_date": ("waybill_date", "date"),
     "accounting_period": ("accounting_period", "string"),
@@ -3486,9 +3350,7 @@ COMPANY_RELATION_COLUMNS = [
 # COMMAND ----------
 
 # DBTITLE 1,Logistics Silver -- Structure -- rail incidents (accidents and crossing collisions)
-# Silver column -> (type, key of an accident record, key of a crossing record). Not
-# taken: codes that repeat a label, date parts, railroad names and groupings beside
-# the codes, the record address and fields with almost no value.
+# Silver column -> (type, key of an accident record, key of a crossing record)
 RAIL_INCIDENT_FIELDS = {
     "incident_number": ("string", "accidentnumber", "incidentnumber"),
     "local_time_native": ("string", "time", "time"),
@@ -3641,8 +3503,7 @@ RAIL_INCIDENT_FIELDS = {
     "vehicle_occupant_count": ("int", None, "numbervehicleoccupants"),
     "people_on_train_count": ("int", None, "numberpeopleontrain"),
 }
-# Highest speed (miles per hour) of a freight and a passenger train by federal track
-# class (49 CFR 213.9 and 213.307); X is excepted track, freight only.
+# Miles per hour, freight and passenger (49 CFR 213.9, 213.307); X = excepted track.
 TRACK_CLASS_SPEEDS = {
     "X": (10, None),
     "1": (10, 15),
@@ -3695,8 +3556,7 @@ LOGISTICS_STRUCTURES = {
 # COMMAND ----------
 
 # DBTITLE 1,Energy and commerce Silver -- Structure registry (the declared inventory)
-# Every semantic Silver table and its columns. The field-class generator
-# registers exactly these (energy_silver); notebooks conform to them.
+# The field-class generator registers exactly these tables and columns.
 SEMANTIC_STRUCTURES = {
     "weather_observation": WEATHER_OBSERVATION_COLUMNS,
     "weather_daily": WEATHER_DAILY_COLUMNS,
@@ -3727,11 +3587,7 @@ SEMANTIC_STRUCTURES = {
     **LOGISTICS_STRUCTURES,
 }
 
-# Register structures whose wide column set comes from the MaStR / plant-list
-# contracts and mappings: registered as the union of their member tables'
-# registry rows (minus `ecosystem`) plus the listed discriminators.
-# MaStR Bronze table -> English name for its own key column (the same source
-# name means a different entity per table, so it cannot sit in the flat mapping).
+# MaStR Bronze table -> English name of its own key column
 MASTR_KEY_NAMES = {
     "mastr_ertuechtigungen": {"Id": "repowering_id"},
     "mastr_bilanzierungsgebiete": {"Id": "balancing_area_id"},
@@ -3816,9 +3672,7 @@ SEMANTIC_MEMBER_STRUCTURES = {
     "power_plant_capacity_plan": (["power_plant_capacity_additions"], ["carrier_key"]),
 }
 
-# Schema per structure (per-schema table quota): reference and master data
-# in energy_silver_reference; commerce, literature and logistics each in their own
-# schema; the rest in SEMANTIC_SCHEMA.
+# Tables of energy_silver_reference (per-schema table quota)
 REFERENCE_STRUCTURES = {
     "weather_location",
     "weather_station_period",
@@ -3861,8 +3715,7 @@ def semantic_target_schema(table: str) -> str:
 # COMMAND ----------
 
 # DBTITLE 1,Energy and commerce Silver -- Continent lookup
-# Continent by ISO 3166-1 alpha-2 (UN geoscheme; Russia -> Europe, Turkey and
-# Cyprus -> Asia).
+# ISO 3166-1 alpha-2, UN geoscheme (Russia -> Europe, Turkey and Cyprus -> Asia)
 _CONTINENT_CODES = {
     "AF": (
         "DZ AO BJ BW BF BI CV CM CF TD KM CG CD CI DJ EG GQ ER SZ ET GA GM GH GN GW "
@@ -3914,8 +3767,7 @@ def ensure_utc_session() -> None:
 
 
 def add_project_time(df, utc_col: str = "observation_timestamp_utc"):
-    """Project-time timestamp (Europe/Berlin wall clock) and local date from a
-    UTC instant. NULL where the source has no instant."""
+    """Europe/Berlin wall clock and local date of a UTC instant."""
     local = F.from_utc_timestamp(F.col(utc_col), PROJECT_TZ)
     return df.withColumn("observation_timestamp_project", local).withColumn(
         "local_date", F.to_date(local)
@@ -3923,9 +3775,8 @@ def add_project_time(df, utc_col: str = "observation_timestamp_utc"):
 
 
 def with_register_days(frame, columns) -> DataFrame:
-    """The register dates in `columns` as local days. The register holds local
-    midnight as a UTC time, so the UTC date is one day early. Call it once, on the
-    frame as read: a day must not be shifted again."""
+    """The register dates in `columns` as local days (the UTC date is one day early).
+    Call it once, on the frame as read."""
     return frame.withColumns(
         {c: F.to_date(F.from_utc_timestamp(F.col(c), PROJECT_TZ)) for c in columns}
     )
@@ -3938,9 +3789,8 @@ def nanoseconds_to_timestamp(column):
 
 
 def local_to_utc(local, zone: str = PROJECT_TZ):
-    """(UTC instant, is_repeated_hour) of a local wall-clock timestamp Column. A time
-    of the repeated autumn hour gets its first instant; the second is one hour
-    later."""
+    """(UTC instant, is_repeated_hour) of a local wall-clock Column; a time of the
+    repeated autumn hour gets its first instant."""
     hour = F.expr("INTERVAL 1 HOUR")
     instant = F.to_utc_timestamp(local, zone)
     before = instant - hour
@@ -3966,14 +3816,17 @@ def local_time_to_utc(local_ts_col: str, offset_hours_col: str):
     ).cast("timestamp")
 
 
+EARTH_RADIUS_KM = 6371.0088  # the mean Earth radius
+
+
 def great_circle_km(latitude, longitude, other_latitude, other_longitude):
-    """Haversine distance of two points in degrees (Earth radius 6371.0088 km)."""
+    """Haversine distance in km of two points in degrees."""
     half_sines = F.pow(F.sin(F.radians(other_latitude - latitude) / 2), 2) + F.cos(
         F.radians(latitude)
     ) * F.cos(F.radians(other_latitude)) * F.pow(
         F.sin(F.radians(other_longitude - longitude) / 2), 2
     )
-    return 2 * 6371.0088 * F.asin(F.sqrt(half_sines))
+    return 2 * EARTH_RADIUS_KM * F.asin(F.sqrt(half_sines))
 
 
 def location_key(source_system: str, source_location_id):
@@ -3982,8 +3835,7 @@ def location_key(source_system: str, source_location_id):
 
 
 def era5_cell_id(latitude: str, longitude: str):
-    """Source location id of an ERA5 grid cell: its latitude and longitude as text
-    (the arguments are column names)."""
+    """Location id of an ERA5 grid cell: its latitude and longitude as text."""
     return F.concat_ws(
         "_",
         F.col(latitude).cast("double").cast("string"),
@@ -3997,10 +3849,8 @@ def continent_of(country_code_col: str):
 
 
 def finish_observation(df, *, source: str, grain: list):
-    """The place key (when the frame has a `source_location_id`), the project
-    time and local date, and the observation key and record id built from the
-    `grain` columns. The source notebook has set the native and UTC time, the
-    interval and the basis before."""
+    """Add the place key, the project time and local date, and the keys built from the
+    `grain` columns; the native and UTC time are set before."""
     if "source_location_id" in df.columns:
         df = df.withColumn("location_key", location_key(source, "source_location_id"))
     df = add_project_time(df)
@@ -4020,8 +3870,7 @@ def lit_map(d: dict):
 
 
 def any_present(df, cols: list):
-    """Filter to rows where at least one of `cols` is non-NULL, so a source
-    row that populates none of a family's fields doesn't produce a junk row."""
+    """The rows where at least one of `cols` has a value."""
     cond = F.lit(False)
     for c in cols:
         cond = cond | F.col(c).isNotNull()
@@ -4041,8 +3890,7 @@ def flag(condition):
 def add_semantic_provenance(
     df, source_system: str, source_dataset, rid: str, sr_id_col=None
 ):
-    """Provenance columns; `sr_id_col`, when given, becomes source_record_id.
-    `source_dataset=None` keeps a per-row source_dataset already on the frame."""
+    """Provenance columns; `source_dataset=None` keeps the column of the frame."""
     if sr_id_col and sr_id_col != "source_record_id":
         df = df.withColumnRenamed(sr_id_col, "source_record_id")
     if source_dataset is not None:
@@ -4053,8 +3901,7 @@ def add_semantic_provenance(
 
 
 def conform(df, columns: list):
-    """Select every structure column in order, casting; absent ones become NULL,
-    so rows from different sources union cleanly."""
+    """Every structure column in order and typed; absent ones are NULL."""
     return df.select(
         *[
             (F.col(n) if n in df.columns else F.lit(None)).cast(t).alias(n)
@@ -4066,8 +3913,7 @@ def conform(df, columns: list):
 def mastr_structure(
     df, bronze_table: str, id_col: str, *, name_map: dict, coded_map: dict, rid: str
 ):
-    """One MaStR Bronze table as a Silver structure: decoded, renamed and typed
-    by `mastr_standardise`, with the record id taken from `id_col`."""
+    """One MaStR Bronze table as a Silver structure, keyed by `id_col`."""
     names = {**name_map, **MASTR_KEY_NAMES.get(bronze_table, {})}
     out = mastr_standardise(df, names, coded_map, table=bronze_table)
     out = out.withColumn("_srid", F.col(names.get(id_col, id_col)).cast("string"))
@@ -4075,8 +3921,7 @@ def mastr_structure(
 
 
 def register_link_ids(frames: dict):
-    """(entity_type, id) of every register entity a register_link row can name;
-    `frames` maps each structure of REGISTER_LINK_ID_COLUMN to its frame."""
+    """(entity_type, id) of every register entity; `frames`: structure -> frame."""
     ids = None
     for name, column in REGISTER_LINK_ID_COLUMN.items():
         df = frames[name]
@@ -4106,8 +3951,7 @@ def _carrier_synonyms():
 
 
 def energy_carrier_key(col):
-    """The carrier key of a source carrier value: its token (lower case, every
-    run of other characters one underscore) or the listed synonym of it."""
+    """The carrier key of a source value: its lower-case token or the listed synonym."""
     token = _carrier_token(col)
     return F.coalesce(_carrier_synonyms()[token], token)
 
@@ -4126,9 +3970,8 @@ def energy_carrier_match_basis(col):
 
 
 def join_on_grain(frames: dict, grain: list, context: list):
-    """One row per `grain`: the `context` columns of every frame (identical for
-    a grain; one row wins) and the other columns of each frame, left-joined on
-    the grain (NULL-safe). Each frame must hold one row per grain."""
+    """One row per `grain`: the `context` columns and the other columns of each frame.
+    Each frame must hold one row per grain."""
     spread = None
     for frame in frames.values():
         part = frame.select(*context)
@@ -4153,8 +3996,7 @@ def join_on_grain(frames: dict, grain: list, context: list):
 
 
 def _schema_signature(schema) -> set:
-    """(name, type) pairs, ignoring field order and nullability -- the things
-    that make a replaceWhere genuinely incompatible with the existing table."""
+    """(name, type) pairs without field order and nullability."""
     return {(f.name, f.dataType.simpleString()) for f in schema.fields}
 
 
@@ -4171,11 +4013,8 @@ def _migrate_schema(existing_df, columns: list):
 def write_semantic(
     df, table: str, *, source: str, component: str, rid: str, replace_where=None
 ) -> int | None:
-    """Overwrite the table, or with `replace_where` replace only those rows.
-    On a schema change, rows `replace_where` would leave untouched are
-    conformed onto the new schema and committed with the incoming rows in
-    one atomic write (Delta forbids combining `replaceWhere` with a schema
-    change)."""
+    """Overwrite the table, or with `replace_where` only those rows; on a schema change
+    the other rows are conformed and written in the same commit."""
     started = now_utc()
     full = f"{CATALOG}.{target_schema_for(table, source=source)}.{table}"
     unclassified = validate_field_classes(df, full)
@@ -4246,8 +4085,7 @@ SEMANTIC_HIGH_CARDINALITY = {
 
 
 def structure_extra_checks(df) -> dict:
-    """`extra_checks` for `inspect_table`: row counts by the semantic columns the
-    frame carries, plus the time span. One grouped pass and one aggregate."""
+    """`extra_checks` for `inspect_table`: rows by semantic column and the time span."""
     group_cols = [
         c
         for c in (
@@ -4291,22 +4129,12 @@ def structure_extra_checks(df) -> dict:
 
 
 def rows_to_markdown(df, limit: int = 200) -> str:
-    rows = df.limit(limit).collect()
-    header = "| " + " | ".join(df.columns) + " |"
-    rule = "|" + "|".join("---" for _ in df.columns) + "|"
-    body = [
-        "| " + " | ".join("" if v is None else str(v) for v in r) + " |" for r in rows
-    ]
-    return "\n".join([header, rule, *body])
+    return markdown_table(df.columns, df.limit(limit).collect())
 
 
 def dict_to_markdown_row(stats: dict) -> str:
-    """A single-row markdown table from a plain dict -- for a small numeric
-    summary that doesn't need a Spark round-trip."""
-    header = "| " + " | ".join(stats.keys()) + " |"
-    rule = "|" + "|".join("---" for _ in stats) + "|"
-    row = "| " + " | ".join(str(v) for v in stats.values()) + " |"
-    return f"{header}\n{rule}\n{row}"
+    """A markdown table with one row from a dict."""
+    return markdown_table(list(stats), [list(stats.values())])
 
 
 # COMMAND ----------
@@ -4317,12 +4145,8 @@ def dict_to_markdown_row(stats: dict) -> str:
 def reconciliation_stats(
     source_df, kept_df, quarantine_df, *, raw_bronze_df=None
 ) -> dict:
-    """Proof of the collapse-identical / quarantine-conflicting rule: Bronze
-    -> duplicates collapsed -> conflicts quarantined -> kept.
-    Pass `raw_bronze_df` when `source_df` (resolve_conflicts' input) is already
-    filtered, so `bronze_rows` reflects the true Bronze count. `qn_only_collapsed`
-    appears when kept_df carries `_qn_only_dropped`. All counts come from one
-    statement (serverless has no cache)."""
+    """Row counts from Bronze to kept rows; pass `raw_bronze_df` when `source_df` is
+    already filtered."""
     has_qn = "_qn_only_dropped" in kept_df.columns
     no_qn = F.lit(0).cast("bigint")
     frames = {
@@ -4399,21 +4223,14 @@ def stop_on_failed_checks() -> None:
 
 def checks_blocks() -> list:
     """The check table followed by every kept result table."""
-    table = "\n".join(
-        [
-            "| check | status | detail |",
-            "|---|---|---|",
-            *[f"| {n} | {s} | {d} |" for n, s, d in CHECK_RESULTS],
-        ]
-    )
+    table = markdown_table(["check", "status", "detail"], CHECK_RESULTS)
     return [("checks", table), *FINDINGS_BLOCKS]
 
 
 # COMMAND ----------
 
 # DBTITLE 1,Energy and commerce Silver -- Helper -- DWD reference notebooks (station filter, metadata renames)
-# References `SOURCE`, `RID`, `STATION_IDS`, `TABLES` and `META_FIELDS` from the
-# caller's configuration cell (resolved at call time, not at import time).
+# Reads SOURCE, RID, STATION_IDS, TABLES and META_FIELDS of the calling notebook.
 
 
 def clean_station_id(id_col):
@@ -4421,8 +4238,7 @@ def clean_station_id(id_col):
 
 
 def keep_real_stations(df, id_col, bronze_table):
-    """Row-quarantine parser-trailer / spurious-header rows (id not a curated
-    numeric station id). The kept frame has `station_id` normalised."""
+    """Quarantine rows whose id is no known station; `station_id` is normalised."""
     df = df.withColumn("station_id", clean_station_id(id_col))
     kept, q = row_quarantine(
         df,
@@ -4451,14 +4267,11 @@ def rename_meta(df, bronze_table):
 # COMMAND ----------
 
 # DBTITLE 1,Energy and commerce Silver -- Helper -- MaStR generation units (structural constants, bounding-box quarantine)
-# References `NAME_MAP`, `SOURCE`, `RID` and `STRUCTURAL_CONSTANT_COLS` from the
-# caller's configuration cell (resolved at call time, not at import time).
+# Reads NAME_MAP, SOURCE, RID and STRUCTURAL_CONSTANT_COLS of the calling notebook.
 
 
 def _drop_structural_constants(df):
-    """Drop STRUCTURAL_CONSTANT_COLS by whichever name (raw or business-
-    renamed) is actually present -- mastr_standardise may have already
-    renamed them. Silently no-ops for a column that isn't present."""
+    """Drop STRUCTURAL_CONSTANT_COLS under their source or their English name."""
     for raw in STRUCTURAL_CONSTANT_COLS:
         target = NAME_MAP.get(raw, raw)
         if target in df.columns:
@@ -4469,8 +4282,7 @@ def _drop_structural_constants(df):
 
 
 def quarantine_out_of_bbox(df, bronze_table: str) -> None:
-    """Record (not drop) units whose coordinate falls outside the Germany
-    bounding box -- `df` keeps every row."""
+    """Record units with a coordinate outside Germany; `df` keeps every row."""
     bad = df.filter(bbox_outside_de("latitude", "longitude"))
     write_quarantine(
         _q_rows(
@@ -4495,10 +4307,8 @@ def quarantine_out_of_bbox(df, bronze_table: str) -> None:
 
 
 def five_sigma_flags(df, flags: dict, by: str | None = None):
-    """Add one boolean column per item of `flags` (value column -> flag column): the
-    value is more than five standard deviations from the mean of its series. `by`
-    names the series column; without it the frame is one series. Not for a
-    cumulative register: its mean says nothing about one reading."""
+    """`flags`: value column -> flag column, true beyond five standard deviations of the
+    series `by`. Not for a cumulative register."""
     if not flags:
         return df
     stats = []
@@ -4518,13 +4328,8 @@ def five_sigma_flags(df, flags: dict, by: str | None = None):
 
 
 def add_stuck_reading_flags(df, value_cols, lookback_by_freq, w):
-    """Add `_{c}_stuck_reading_flag` per value column -- not zero (no sun, no
-    demand) and flat for the window
-    `lookback_by_freq` names per frequency (matching profiling's "value ==
-    value N steps back" definition, scaled to the same ~10h window per
-    frequency). `w` is the caller's own `Window.partitionBy("frequency").
-    orderBy("datetime_utc")` -- passed in (not built here) so a caller can
-    reuse the same window for its monotonicity-violation flags."""
+    """Add `_{c}_stuck_reading_flag` per value column: not zero and flat for the steps
+    that `lookback_by_freq` gives; `w` is the window by frequency and time."""
     for c in value_cols:
         stuck_expr = F.lit(False)
         for freq, lag_n in lookback_by_freq.items():
@@ -4649,8 +4454,7 @@ GENOMICS_TABLE_GRAIN = {
     "gene_disease_score_year": "gene, disease, association level, datasource, year",
 }
 
-# Domain columns (name, Spark type) per table; the generator adds the governance
-# columns. A table without an entry has none declared yet.
+# Domain columns (name, Spark type) per table; a table without an entry has none yet.
 GENOMICS_STRUCTURES = {
     "entity_id_crosswalk": [
         ("entity_type", "string"),
@@ -4791,10 +4595,7 @@ _GRCH38 = [
     ("grch38_strand", "string"),
     ("grch38_source", "string"),
 ]
-# The five masters (gene, transcript, protein, disease, drug) are one table:
-# the resolved fields of every type side by side (a field two types share, such
-# as `name` or `description`, is one column), the cytoband parts of genes and
-# the GRCh38 interval of genes and transcripts.
+# The five masters are one table: resolved fields side by side, cytoband and interval.
 MASTER_FIELDS = {
     "gene": GENE_FIELDS,
     "transcript": TRANSCRIPT_FIELDS,
@@ -4806,8 +4607,7 @@ ALL_MASTER_FIELDS = tuple(
     dict.fromkeys(field for fields in MASTER_FIELDS.values() for field in fields)
 )
 CYTOBAND_COLUMNS = ("cytoband_arm", "cytoband_band", "cytoband_sub_band")
-# DepMap model columns of `cell_line` (source column -> Silver column); the model id
-# is `cell_line_key`, the RRID is `cellosaur_id` and the cell line name `cell_name`.
+# DepMap model columns of `cell_line` (source column -> Silver column).
 DEPMAP_MODEL_COLUMNS = {
     "PatientID": "patient_id",
     "StrippedCellLineName": "stripped_cell_line_name",
@@ -4873,9 +4673,7 @@ GENOMICS_STRUCTURES.update(
             ("source_dataset", "string"),
             ("source_field", "string"),
         ],
-        # One row per feature and reference: `feature_id` names the feature,
-        # `reference_kind` is evidence_code, pubmed_id or dbsnp_id; a feature
-        # without a reference keeps one row with no reference.
+        # One row per feature and reference (evidence_code, pubmed_id or dbsnp_id).
         "protein_feature": [
             ("protein_key", "string"),
             ("feature_id", "string"),
@@ -4888,8 +4686,7 @@ GENOMICS_STRUCTURES.update(
             ("reference_kind", "string"),
             ("reference_value", "string"),
         ],
-        # One row per cell line and driver (a cell line without a driver keeps one
-        # row): the Tahoe lines with their drivers and every DepMap model.
+        # One row per cell line and driver: Tahoe lines and every DepMap model.
         "cell_line": [
             ("cell_line_key", "string"),
             ("cell_name", "string"),
@@ -4976,7 +4773,7 @@ def _text(*names):
     return [(name, "string") for name in names]
 
 
-def _number(kind, *names):
+def _fields(kind, *names):
     return [(name, kind) for name in names]
 
 
@@ -4996,7 +4793,7 @@ GENOMICS_STRUCTURES.update(
             *_text("variant_key", "transcript_accession"),
             ("transcript_version", "int"),
             *_text("transcript_key", "gene_symbol", "coding_notation", "coding_region"),
-            *_number(
+            *_fields(
                 "int",
                 "coding_start",
                 "coding_start_offset",
@@ -5042,8 +4839,7 @@ GENOMICS_STRUCTURES.update(
             ("first_source_snapshot", "string"),
             ("last_source_snapshot", "string"),
         ],
-        # A score of a variant (variant_key set) or of a genome position
-        # (assembly, contig, position set).
+        # A score of a variant (`variant_key` set) or of a genome position.
         "locus_score": [
             ("variant_key", "string"),
             *_text("assembly", "contig"),
@@ -5052,8 +4848,7 @@ GENOMICS_STRUCTURES.update(
             ("score_value", "double"),
             *_text("score_label", "context", "source_dataset", "source_field"),
         ],
-        # The reference bases around a variant (the GRCh38 window) and the flags and
-        # shares that follow from them.
+        # The reference bases around a variant (GRCh38 window) and their flags.
         "variant_sequence_window": [
             *_text("variant_key", "contig"),
             ("position", "bigint"),
@@ -5065,12 +4860,11 @@ GENOMICS_STRUCTURES.update(
             ("is_transition", "boolean"),
             ("source_dataset", "string"),
         ],
-        # One row per pair of amino acids (one letter codes): the BLOSUM62 score
-        # and the property changes from the first to the second amino acid.
+        # One row per pair of amino acids (one letter codes): BLOSUM62 score, changes.
         "amino_acid_substitution": [
             *_text("from_amino_acid", "to_amino_acid"),
             ("blosum62_score", "int"),
-            *_number(
+            *_fields(
                 "double",
                 "grantham_distance",
                 "polarity_change",
@@ -5083,7 +4877,7 @@ GENOMICS_STRUCTURES.update(
         "variant_population_frequency": [
             *_text("variant_key", "population", "measure"),
             ("allele_frequency", "double"),
-            *_number("bigint", "allele_count", "allele_number", "homozygote_count"),
+            *_fields("bigint", "allele_count", "allele_number", "homozygote_count"),
             *_text("filter_status", "source_dataset"),
         ],
         "variant_feature_overlap": [
@@ -5117,8 +4911,8 @@ GENOMICS_STRUCTURES.update(
                 "omim",
                 "pubmed_id",
             ),
-            *_number("bigint", "sample_count", "total_sample_count"),
-            *_number(
+            *_fields("bigint", "sample_count", "total_sample_count"),
+            *_fields(
                 "double",
                 "frequency",
                 "allele_count",
@@ -5128,7 +4922,7 @@ GENOMICS_STRUCTURES.update(
                 "minor_allele_count",
             ),
             ("tissue", "string"),
-            *_number(
+            *_fields(
                 "double",
                 "distance_to_nearest_transcription_start_site",
                 "gpn_star_v100",
@@ -5151,22 +4945,16 @@ GENOMICS_STRUCTURES.update(
             ("matrix_columns", "int"),
             *_text("index_values", "mean_embedding"),
             ("variant_rows", "bigint"),
-            *_number("int", "distinct_index_values", "distinct_mean_embedding_values"),
+            *_fields("int", "distinct_index_values", "distinct_mean_embedding_values"),
         ],
-        # The flat typed union of the gene-disease, drug-gene, pharmacogenomic,
-        # phenotype, pathway-member, protein-interaction and ClinVar
-        # variation-member records; a row
-        # fills the columns of its own `relation_kind` and leaves the others
-        # null. A name two kinds would share with a different meaning (score,
-        # relation type, evidence) carries the kind. One row per publication
-        # where a record names publications.
+        # The flat union of the relation records; a row fills the columns of its kind.
         "entity_relation": [
             *_text("relation_kind", "relation_subkind", "source_dataset"),
             # gene-disease
             *_text("gene_key", "disease_key", "source_gene_id", "source_disease_id"),
             *_text("gene_link_method", "disease_link_method"),
             ("gene_disease_score", "double"),
-            *_number("bigint", "evidence_count", "supporting_count"),
+            *_fields("bigint", "evidence_count", "supporting_count"),
             *_text(
                 "gene_disease_relation_type",
                 "classification",
@@ -5181,8 +4969,7 @@ GENOMICS_STRUCTURES.update(
             *_text("drug_key", "source_drug_id", "drug_link_method"),
             *_text("drug_gene_relation_type", "relation_detail", "evidence_level"),
             *_text("labeling_sections", "therapeutic_area", "pubmed_id"),
-            # pharmacogenomic association and phenotype annotation (a subject
-            # and an object, or a subject and a phenotype)
+            # pharmacogenomic association and phenotype annotation
             *_text("subject_type", "subject_id", "subject_name", "subject_key"),
             *_text("subject_source_id", "subject_link_method"),
             *_text("object_type", "object_id", "object_name", "object_key"),
@@ -5221,12 +5008,11 @@ GENOMICS_STRUCTURES.update(
             ),
             # ClinVar variation member (a complex variation and one of its alleles)
             ("variation_interpreted", "boolean"),
-            # the link of an object (trial condition or intervention, drug B of a
-            # drug interaction)
+            # the link of an object (trial condition, intervention, drug B)
             ("object_link_method", "string"),
             # homology (Ensembl Compara): identity of gene A to gene B and back
-            *_number("double", "percent_identity", "homology_percent_identity"),
-            *_number(
+            *_fields("double", "percent_identity", "homology_percent_identity"),
+            *_fields(
                 "double",
                 "gene_order_conservation_score",
                 "whole_genome_alignment_coverage",
@@ -5244,7 +5030,7 @@ GENOMICS_STRUCTURES.update(
             *_text("quality_controls", "target_name", "target_type"),
             # CPIC pair attributes
             *_text("clinpgx_level", "pharmacogenomic_testing"),
-            *_number("boolean", "used_for_recommendation", "is_provisional"),
+            *_fields("boolean", "used_for_recommendation", "is_provisional"),
             # HPO phenotype name of a gene annotation
             ("phenotype_name", "string"),
             # BioGRID interactor details (A and B)
@@ -5288,7 +5074,7 @@ GENOMICS_STRUCTURES.update(
         "somatic_mutation": [
             *_text("sample_barcode", "gene_symbol", "gene_key", "gene_link_method"),
             *_text("ensembl_gene_id", "assembly", "contig"),
-            *_number("bigint", "start_position", "end_position"),
+            *_fields("bigint", "start_position", "end_position"),
             *_text("strand", "variant_classification", "variant_type"),
             *_text("reference_allele", "tumor_allele1", "tumor_allele2", "rsid"),
             *_text(
@@ -5304,8 +5090,8 @@ GENOMICS_STRUCTURES.update(
                 "transcript_source_id",
             ),
             ("exon_number", "string"),
-            *_number("int", "exon_index", "exon_count"),
-            *_number("int", "tumor_depth", "tumor_ref_count", "tumor_alt_count"),
+            *_fields("int", "exon_index", "exon_count"),
+            *_fields("int", "tumor_depth", "tumor_ref_count", "tumor_alt_count"),
             *_text(
                 "impact",
                 "filter_status",
@@ -5320,7 +5106,7 @@ GENOMICS_STRUCTURES.update(
             *_text("source_organism", "target_sequence"),
             ("sequence_length", "int"),
             ("includes_multiple_mutants", "boolean"),
-            *_number("int", "total_mutants", "single_mutants", "multiple_mutants"),
+            *_fields("int", "total_mutants", "single_mutants", "multiple_mutants"),
             ("binarization_cutoff", "double"),
             *_text("binarization_method", "first_author", "title"),
             ("publication_year", "int"),
@@ -5333,8 +5119,8 @@ GENOMICS_STRUCTURES.update(
                 "coarse_selection_type",
                 "alignment_filename",
             ),
-            *_number("int", "alignment_start", "alignment_end", "alignment_length"),
-            *_number("double", "alignment_bit_score", "alignment_theta"),
+            *_fields("int", "alignment_start", "alignment_end", "alignment_length"),
+            *_fields("double", "alignment_bit_score", "alignment_theta"),
             ("alignment_sequence_count", "int"),
             ("alignment_percent_coverage", "double"),
             ("alignment_coverage_count", "int"),
@@ -5370,7 +5156,7 @@ GENOMICS_STRUCTURES.update(
         ],
         "perturbation_sample": [
             *_text("sample_id", "plate"),
-            *_number(
+            *_fields(
                 "double",
                 "mean_gene_count",
                 "mean_tscp_count",
@@ -5381,16 +5167,16 @@ GENOMICS_STRUCTURES.update(
         ],
         "perturbation_expression": [
             *_text("gene_symbol", "gene_key", "gene_link_method"),
-            *_number(
+            *_fields(
                 "double",
                 "base_mean",
                 "log2_fold_change",
                 "log2_fold_change_standard_error",
                 "statistic",
             ),
-            *_number("double", "p_value", "adjusted_p_value"),
+            *_fields("double", "p_value", "adjusted_p_value"),
             ("plate", "string"),
-            *_number("int", "n_cells_treated", "n_cells_control"),
+            *_fields("int", "n_cells_treated", "n_cells_control"),
             *_text("cell_line_key", "cellosaur_id", "cell_name_vevo"),
             *_text("drug_name", "drug_key", "drug_link_method"),
             ("concentration", "double"),
@@ -5460,9 +5246,7 @@ GENOMICS_STRUCTURES.update(
                 "drug_link_method",
             ),
         ],
-        # The reactions, outcomes and report sources of a case, and the
-        # indications and therapies of a drug sequence, as rows; `item_kind`
-        # names the list. Case items carry no drug sequence.
+        # Reactions, outcomes, sources, indications and therapies as rows (`item_kind`).
         "faers_case_item": [
             *_text("quarter", "primary_id", "case_id", "drug_sequence"),
             *_text("item_kind", "item_value", "drug_recurrence_action"),
@@ -5476,8 +5260,7 @@ GENOMICS_STRUCTURES.update(
     }
 )
 
-# Clinical trial columns (AACT studies and the 1:1 eligibilities): source column ->
-# Silver column; an abbreviation of the source is spelled out.
+# Clinical trial columns (AACT studies and eligibilities): source -> Silver column.
 TRIAL_STUDY_COLUMNS = {
     "nlm_download_date_description": "nlm_download_date_description",
     "study_first_submitted_date": "study_first_submitted_date",
@@ -5568,8 +5351,7 @@ TRIAL_ELIGIBILITY_COLUMNS = {
     "child": "accepts_children",
     "older_adult": "accepts_older_adults",
 }
-# IEDB columns (source column -> Silver column) of the epitope export and of the
-# MHC ligand assays.
+# IEDB columns (source column -> Silver column) of the epitope export and MHC assays.
 IEDB_EPITOPE_COLUMNS = {
     "Epitope_Object_Type": "epitope_object_type",
     "Epitope_Name": "epitope_name",
@@ -5733,7 +5515,7 @@ GENOMICS_STRUCTURES.update(
         # A predicted enhancer-gene link of one biosample (ENCODE-rE2G).
         "regulatory_element_gene_link": [
             *_text("element_key", "contig"),
-            *_number("bigint", "start_position", "end_position"),
+            *_fields("bigint", "start_position", "end_position"),
             *_text("element_class", "gene_key", "gene_link_method"),
             *_text("target_gene_symbol", "target_gene_ensembl_id"),
             ("target_gene_transcription_start_site", "bigint"),
@@ -5747,15 +5529,12 @@ GENOMICS_STRUCTURES.update(
             *[(name, "string") for name in IEDB_EPITOPE_COLUMNS.values()],
             *_text("protein_key", "protein_link_method", "source_dataset"),
         ],
-        # The yearly Open Targets association score of a gene and a disease; the
-        # keys and link methods are on the `entity_relation` row of the association.
-        # A row per change of a value (first, last, after a gap): a year in between
-        # repeats the row before it.
+        # The yearly Open Targets association score; a row per change of a value.
         "gene_disease_score_year": [
             *_text("source_gene_id", "source_disease_id"),
             *_text("association_level", "datasource_id"),
             ("year", "int"),
-            *_number("double", "association_score", "novelty", "yearly_evidence_count"),
+            *_fields("double", "association_score", "novelty", "yearly_evidence_count"),
             ("source_dataset", "string"),
         ],
         "epitope_mhc_assay": [
@@ -5974,9 +5753,7 @@ def genomics_rule_version(rules: dict) -> str:
 
 
 def as_of_text(rules: dict, rid: str) -> str:
-    """The reference day (`yyyyMMdd`) of ages and date distances: `as_of_date` of the
-    rules file, or the day of the run id when it is empty. One value for all
-    notebooks, so a rerun on a later day can give the same result."""
+    """The reference day (`yyyyMMdd`) of ages and date distances; one value per run."""
     day = str(rules.get("as_of_date") or rid.split("-")[1][:8])
     return _dt.date.fromisoformat(day).strftime("%Y%m%d")
 
@@ -5990,8 +5767,7 @@ def _source_dataset_known(text: str, bronze_sources: dict, parts: int) -> bool:
 
 
 def validate_genomics_rules(rules: dict, bronze_sources: dict) -> list:
-    """Problems in the rules file (empty = sound); `bronze_sources` is the
-    Bronze SOURCES dict."""
+    """Problems in the rules file (empty = sound)."""
     problems = [f"missing section {s!r}" for s in _RULE_SECTIONS if s not in rules]
     if problems:
         return problems
@@ -6239,7 +6015,7 @@ def parse_id_list(text, separators=",;|") -> list:
 
 
 def parse_xref_pairs(text, separator="|") -> list:
-    """`DB:id` list -> [(label, value)]; the value keeps later colons (`HGNC:HGNC:5`)."""
+    """`DB:id` list -> [(label, value)]; the value keeps later colons."""
     pairs = []
     for part in split_values(text, separator):
         label, colon, value = part.partition(":")
@@ -6295,8 +6071,7 @@ def parse_gtf_attributes(text) -> dict:
 
 
 def parse_clinvar_conditions(ids_text, names_text, accessions_text) -> list:
-    """Pair the parallel ClinVar condition lists by position (`|` between
-    conditions, `,` between ids); unequal lists give `count_mismatch`."""
+    """Pair the parallel ClinVar condition lists by position."""
     ids = split_values(ids_text, "|", keep_empty=True)
     names = split_values(names_text, "|", keep_empty=True)
     accessions = split_values(accessions_text, "|", keep_empty=True)
@@ -6448,8 +6223,7 @@ def parse_hgvs_protein(text) -> dict:
 
 
 def parse_hgvs_name(text) -> dict:
-    """A ClinVar name, `NM_014855.3(AP5Z1):c.80_83delinsTG (p.Arg27_...)`;
-    `parse_status` is `ok`, `partial` (protein part unread) or `unparsed`."""
+    """A ClinVar name in its parts; `parse_status` is `ok`, `partial` or `unparsed`."""
     out = {
         "transcript_accession": None,
         "transcript_version": None,
@@ -6491,8 +6265,7 @@ _TCGA_KEYS = (
 
 
 def parse_tcga_barcode(barcode) -> dict:
-    """`TCGA-NH-A5IV-01A-42D-A36X-10` -> its parts; `parse_status` is `ok`,
-    `partial` (short barcode) or `unparsed`."""
+    """A TCGA barcode in its parts; `parse_status` is `ok`, `partial` or `unparsed`."""
     out = dict.fromkeys(_TCGA_KEYS)
     out["parse_status"] = "unparsed"
     parts = barcode.strip().split("-") if barcode else []
@@ -6528,12 +6301,11 @@ def clean_placeholders(column, rules: dict, qualified: str | None = None):
     if qualified:
         values |= set(rules["placeholders"].get("by_column", {}).get(qualified, []))
     text = F.trim(F.col(column) if isinstance(column, str) else column)
-    return F.when(text.isin(sorted(values)), F.lit(None).cast("string")).otherwise(text)
+    return F.when(text.isin(sorted(values)), no_text()).otherwise(text)
 
 
 def register_bronze_read(qualified: str, text, parsed) -> None:
-    """Register a lenient read of `<source>.<dataset>.<column>` (Bronze table
-    `<source>_<dataset>`) for the rejected-values check."""
+    """Register a lenient read for the rejected-values check."""
     dataset, column = qualified.rsplit(".", 1)
     register_lenient(qualified, bronze_table_name(dataset), text, parsed, column)
 
@@ -6542,9 +6314,7 @@ NUMBER_TEXT = r"^[-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?$"
 
 
 def typed_number(column, spark_type: str, rules: dict, qualified: str | None = None):
-    """A cleaned text column as a number (`int`, `bigint` or `double`); null when
-    the text is no number. The cast goes through double, so `12.0` and `.5` are
-    read."""
+    """A cleaned text column as a number; null when the text is no number."""
     text = clean_placeholders(column, rules, qualified)
     number = text.rlike(NUMBER_TEXT)
     value = text.cast("double")
@@ -6559,8 +6329,7 @@ def typed_number(column, spark_type: str, rules: dict, qualified: str | None = N
 
 
 def label_number(column, labels: dict, rules: dict, qualified: str):
-    """An integer from a text label by the `labels` map; null for another label
-    (counted by the rejected-values check)."""
+    """An integer from a text label by the `labels` map; null for another label."""
     text = clean_placeholders(column, rules, qualified)
     parsed = F.lit(None).cast("int")
     for label, number in labels.items():
@@ -6596,11 +6365,8 @@ def claims_frame(
     source_type: str = "source",
     snapshot_col: str | None = None,
 ):
-    """One claim row per entity, field and value; `fields` maps a field to its
-    source column (a dict, or a list of pairs when a field has several columns).
-    A null or placeholder gives no row. `snapshot_col` names the ClinVar snapshot
-    column of the frame (`source_snapshot` is null without it)."""
-    snapshot = F.col(snapshot_col) if snapshot_col else F.lit(None).cast("string")
+    """One claim row per entity, field and value; `fields` maps a field to columns."""
+    snapshot = F.col(snapshot_col) if snapshot_col else no_text()
     parts = []
     for field, column in fields.items() if isinstance(fields, dict) else fields:
         EXPECTED_CLAIMS.add((entity_type, field, source_dataset))
@@ -6613,7 +6379,7 @@ def claims_frame(
                 F.col(key_col).cast("string").alias("entity_key"),
                 F.lit(field).alias("field"),
                 value.alias("value_text"),
-                (value.cast("double") if numeric else F.lit(None).cast("double")).alias(
+                (value.cast("double") if numeric else no_number()).alias(
                     "value_number"
                 ),
                 F.lit(None).cast("date").alias("value_date"),
@@ -6629,11 +6395,7 @@ def claims_frame(
 
 
 def resolve_master(claims, *, entity_type: str, fields):
-    """(masters, conflicts) from a claims frame. A master row has each field, its
-    `<field>_source` and `<field>_method` (`primary`, `filled` or `unranked`);
-    left-join it onto the entity list. `conflicts` lists fields whose sources
-    gave more than one value. Among claims of one rank the claim whose snapshot
-    run ends newest wins; the older runs stay as claims."""
+    """(masters, conflicts) from a claims frame; the newest run wins equal ranks."""
     fields = list(fields)
     scoped = claims.filter(
         (F.col("entity_type") == entity_type) & F.col("field").isin(fields)
@@ -6641,7 +6403,7 @@ def resolve_master(claims, *, entity_type: str, fields):
     snapshot = (
         F.col("last_source_snapshot")
         if "last_source_snapshot" in claims.columns
-        else F.lit(None).cast("string")
+        else no_text()
     )
     pair = Window.partitionBy("entity_key", "field")
     ranked = scoped.withColumn(
@@ -6700,8 +6462,7 @@ def chromosome_expr(column):
 
 
 def variant_key_expr(assembly, chromosome, position, reference, alternate):
-    """Column expr of `variant_key`; `assembly` is a text or a Column, the other
-    arguments are names or Columns."""
+    """Column expr of `variant_key`; `assembly` is a text or a Column."""
 
     def column(value):
         return F.col(value) if isinstance(value, str) else value
@@ -6756,8 +6517,7 @@ def hgnc_expr(column):
 
 
 def rank_expr(rules: dict, entity_type: str, field: str):
-    """Column expr: place of (`source_dataset`, `source_field`) in the field's
-    precedence list; null when the column is not listed."""
+    """Column expr: place of (`source_dataset`, `source_field`) in the precedence."""
     order = rules["precedence"].get(entity_type, {}).get(field, [])
     expr = F.lit(None).cast("int")
     for position, entry in enumerate(order, start=1):
@@ -6780,7 +6540,7 @@ def dataset_rank_expr(rules: dict, column: str = "source_dataset"):
 def assembly_expr(column, rules: dict):
     """Short assembly label by the rules; else the cleaned text; else `unspecified`."""
     text = clean_placeholders(column, rules)
-    label = F.lit(None).cast("string")
+    label = no_text()
     for rule in reversed(rules["assembly_labels"]):
         label = F.when(text.rlike(rule["pattern"]), F.lit(rule["label"])).otherwise(
             label
@@ -6798,8 +6558,7 @@ def id_type_expr(label, rules: dict):
 
 
 def id_value_expr(id_type, value):
-    """Normalise an id value by its type (a Column each): HGNC, MONDO and HPO
-    get their prefix, OMIM and Orphanet keep the digits."""
+    """Normalise an id value by its type (a Column each)."""
     text = F.trim(value)
     digits = F.regexp_extract(text, r"(\d+)$", 1)
     return (
@@ -6839,9 +6598,7 @@ def accession_unversioned_expr(column, rules: dict, qualified: str):
 
 
 def link_by_ids(pairs, id_map):
-    """(own, entity_key) of the own ids whose ids all lead to exactly one entity
-    of `id_map` (id_type, id_value, entity_key; unique ids only). `pairs` has
-    own, id_type and id_value."""
+    """(own, entity_key) of the own ids that all lead to one entity of `id_map`."""
     return (
         pairs.join(id_map, ["id_type", "id_value"], "inner")
         .groupBy("own")
@@ -6855,8 +6612,7 @@ def link_by_ids(pairs, id_map):
 
 
 def unique_id_map(crosswalk, id_types=None):
-    """(id_type, id_value, entity_key) of the ids (of `id_types`, or all) that
-    one entity holds; the input is a finished crosswalk."""
+    """(id_type, id_value, entity_key) of the ids that one entity holds."""
     unique = crosswalk.filter(F.col("entities_sharing_id") == 1)
     if id_types is not None:
         unique = unique.filter(F.col("id_type").isin(list(id_types)))
@@ -6864,8 +6620,7 @@ def unique_id_map(crosswalk, id_types=None):
 
 
 def typed_pairs(pairs, rules: dict):
-    """(own, id_type, id_value) from a (entity_key, label, value, ...) frame, the
-    label and the value normalised as in the crosswalk."""
+    """(own, id_type, id_value) from an (entity_key, label, value, ...) frame."""
     id_type = id_type_expr(F.col("label"), rules)
     return pairs.select(
         F.col("entity_key").alias("own"),
@@ -6887,14 +6642,14 @@ def array_claims(df, *, entity_type, key_col, field, array, dataset, source_fiel
         "entity_key",
         "field",
         "value_text",
-        F.lit(None).cast("double").alias("value_number"),
+        no_number().alias("value_number"),
         F.lit(None).cast("date").alias("value_date"),
         F.lit("text").alias("value_type"),
         F.lit(dataset).alias("source_dataset"),
         F.lit(source_field).alias("source_field"),
         F.lit(None).cast("int").alias("source_rank"),
         F.lit("source").alias("source_type"),
-        F.lit(None).cast("string").alias("source_snapshot"),
+        no_text().alias("source_snapshot"),
     )
 
 
@@ -6914,9 +6669,7 @@ def coordinate_rows(
     conversion=None,
     contig_gi=None,
 ):
-    """A frame in the column order of `entity_coordinate` (before the computed
-    columns); `key` is a column name, the others are Columns; `contig_gi` is the
-    GenBank gi of the contig where the source gives one."""
+    """A frame in the column order of `entity_coordinate`, before computed columns."""
     return df.select(
         F.lit(entity_type).alias("entity_type"),
         F.col(key).cast("string").alias("entity_key"),
@@ -6970,9 +6723,7 @@ def xref_pairs_frame(
 
 
 def crosswalk_frame(pairs, *, entity_type: str, dataset: str, field: str, rules: dict):
-    """Crosswalk rows from a (entity_key, label, value, method) frame: the label
-    becomes the id type (lower case, aliases applied) and the value is
-    normalised by its type."""
+    """Crosswalk rows from an (entity_key, label, value, method) frame."""
     id_type = id_type_expr(F.col("label"), rules)
     value = id_value_expr(id_type, F.col("value"))
     return pairs.select(
@@ -6998,8 +6749,7 @@ def single_id_frame(
     rules: dict,
     method="exact_id",
 ):
-    """Crosswalk rows of one id column (a name or a Column); a placeholder or a
-    null gives no row."""
+    """Crosswalk rows of one id column; a placeholder or a null gives no row."""
     key_col = F.col(key) if isinstance(key, str) else key
     cleaned = clean_placeholders(value, rules, f"{dataset}.{field}")
     how = F.lit(method) if isinstance(method, str) else method
@@ -7015,8 +6765,7 @@ def single_id_frame(
 
 
 def finish_crosswalk(frame):
-    """Distinct rows plus `entities_sharing_id` (entities holding the same id),
-    counted by an aggregation with a partial count per task and joined back."""
+    """Distinct rows plus `entities_sharing_id` (entities holding the same id)."""
     keys = ["entity_type", "id_type", "id_value"]
     rows = frame.filter(
         F.col("id_value").isNotNull() & (F.col("id_value") != "")
@@ -7032,9 +6781,7 @@ def finish_crosswalk(frame):
 
 
 def keep_best_match_method(frame, rules):
-    """One row per entity, id and source column: the row whose match method is
-    first in `crosswalk_method_precedence` (a method not in the list comes last,
-    then by name)."""
+    """One row per entity, id and source column: the best match method."""
     order = rules["crosswalk_method_precedence"]
     position = F.array_position(
         F.array(*[F.lit(method) for method in order]), F.col("match_method")
@@ -7058,11 +6805,7 @@ def keep_best_match_method(frame, rules):
 def resolve_gene_key(
     df, id_map, *, geneid=None, ensembl=None, hgnc=None, accession=None
 ):
-    """Add `gene_key` and `key_method`. The NCBI GeneID when the source has it;
-    else through an exact Ensembl or HGNC id of an NCBI gene (`id_map`: id_type,
-    id_value, entity_key of unique ids); else the Ensembl id or the source
-    accession as an own key. Arguments are Columns."""
-    none = F.lit(None).cast("string")
+    """Add `gene_key` and `key_method`; arguments are Columns."""
     ens_map = id_map.filter(F.col("id_type") == "ensembl").select(
         F.col("id_value").alias("_rk_ens_id"), F.col("entity_key").alias("_rk_ens_key")
     )
@@ -7071,10 +6814,10 @@ def resolve_gene_key(
         F.col("entity_key").alias("_rk_hgnc_key"),
     )
     out = (
-        df.withColumn("_rk_geneid", none if geneid is None else geneid)
-        .withColumn("_rk_ensembl", none if ensembl is None else ensembl)
-        .withColumn("_rk_hgnc", none if hgnc is None else hgnc)
-        .withColumn("_rk_accession", none if accession is None else accession)
+        df.withColumn("_rk_geneid", no_text() if geneid is None else geneid)
+        .withColumn("_rk_ensembl", no_text() if ensembl is None else ensembl)
+        .withColumn("_rk_hgnc", no_text() if hgnc is None else hgnc)
+        .withColumn("_rk_accession", no_text() if accession is None else accession)
     )
     out = out.join(
         F.broadcast(ens_map), F.col("_rk_ensembl") == F.col("_rk_ens_id"), "left"
@@ -7104,8 +6847,7 @@ def resolve_gene_key(
 
 
 def with_entity_key(df, column: str, xwalk, dataset: str, id_type: str):
-    """Add `entity_key` from the crosswalk rows of one source and id type; rows
-    without a crosswalk id are dropped."""
+    """Add `entity_key` from the crosswalk rows of one source and id type."""
     keys = (
         xwalk.filter(
             (F.col("source_dataset") == dataset) & (F.col("id_type") == id_type)
@@ -7124,14 +6866,14 @@ def xwalk_claims(xwalk, rules: dict, entity_type: str, mapping: dict):
             "entity_key",
             F.lit(field).alias("field"),
             F.col("id_value").alias("value_text"),
-            F.lit(None).cast("double").alias("value_number"),
+            no_number().alias("value_number"),
             F.lit(None).cast("date").alias("value_date"),
             F.lit("text").alias("value_type"),
             "source_dataset",
             "source_field",
             rank_expr(rules, entity_type, field).alias("source_rank"),
             F.lit("source").alias("source_type"),
-            F.lit(None).cast("string").alias("source_snapshot"),
+            no_text().alias("source_snapshot"),
         )
         for field, id_type in mapping.items()
     ]
@@ -7141,11 +6883,7 @@ def xwalk_claims(xwalk, rules: dict, entity_type: str, mapping: dict):
 def names_frame(
     df, *, entity_type: str, key_col: str, dataset: str, specs, rules: dict
 ):
-    """Name rows. `specs` lists (column, term type, kind[, suffix column]); the
-    term type is a text or a Column. Kind `text` is one name, `pipe` and `comma`
-    a delimited list, `json` a JSON list of {label, source} (the source goes
-    into `source_field`), `jsonstr` a JSON list of texts, `jsonmix` either
-    JSON form. A suffix column is appended to `source_field` after a colon."""
+    """Name rows; `specs` lists (column, term type, kind[, suffix column])."""
     label_type = "array<struct<label:string,source:string>>"
     parts = []
     for spec in specs:
@@ -7155,9 +6893,7 @@ def names_frame(
             (F.lit(term_type) if isinstance(term_type, str) else term_type).alias(
                 "term_type"
             ),
-            (F.col(spec[3]) if len(spec) > 3 else F.lit(None).cast("string")).alias(
-                "suffix"
-            ),
+            (F.col(spec[3]) if len(spec) > 3 else no_text()).alias("suffix"),
         ]
         field = F.lit(column)
         if kind == "json":
@@ -7204,8 +6940,7 @@ def names_frame(
 
 
 def finish_names(frame):
-    """Distinct rows plus `entities_sharing_term` (entities with the same term,
-    case ignored)."""
+    """Distinct rows plus `entities_sharing_term` (entities with the same term)."""
     same = Window.partitionBy("entity_type", F.upper(F.col("term")))
     return frame.distinct().withColumn(
         "entities_sharing_term", F.size(F.collect_set("entity_key").over(same))
@@ -7222,15 +6957,13 @@ GOVERNANCE_COLUMNS = [
 
 
 def conform_genomics(df, table: str):
-    """Select the declared columns of a table, then the governance columns; a
-    missing column fails here."""
+    """Select the declared columns of a table, then the governance columns."""
     columns = [name for name, _ in GENOMICS_STRUCTURES[table]]
     return df.select(*columns, *GOVERNANCE_COLUMNS)
 
 
 def conform_union(df, table: str):
-    """Like `conform_genomics`, for a table that unites several kinds of rows:
-    a declared column the frame does not have becomes null."""
+    """Like `conform_genomics`, for a table that unites several kinds of rows."""
     return df.select(
         *[
             (F.col(name) if name in df.columns else F.lit(None)).cast(kind).alias(name)
@@ -7281,8 +7014,7 @@ def derived_rows(
     matched=None,
     text_source=None,
 ):
-    """Rows in the column order of `entity_derived_attribute`; `attribute`,
-    `value_*` and `matched` are Columns or texts, `key` is a column name."""
+    """Rows in the column order of `entity_derived_attribute`."""
 
     def column(value, kind):
         return (
@@ -7328,9 +7060,7 @@ def keyword_rows(
     patterns=None,
     suffix=None,
 ):
-    """One true-flag row per entity and keyword rule that matches the text column;
-    the first match is kept in `matched_text`. The rules are `patterns` (a dict) or
-    the text rules of `group`; a `suffix` text is added to each attribute name."""
+    """One true-flag row per entity and keyword rule that matches the text column."""
     parts = []
     for attribute, pattern in (patterns or rules["text_rules"][group]).items():
         hit = df.filter(F.col(text).rlike("(?i)" + pattern))
@@ -7355,8 +7085,7 @@ def keyword_rows(
 def captured_rows(
     df, *, entity_type, key, text, group, rules, text_source, version, as_of, numbers=()
 ):
-    """One row per entity and capture rule of `group`: the first capture group
-    of the first match, as text or (for `numbers`) as a number."""
+    """One row per entity and capture rule of `group`: the first capture group."""
     parts = []
     for attribute, pattern in rules["text_rules"][group].items():
         regex = "(?i)" + pattern
@@ -7387,10 +7116,7 @@ def captured_rows(
 
 
 def first_match_expr(entries, flags, value_key, default):
-    """Column expr: the `value_key` of the first rule whose `all` flags are in
-    the array column `flags` and whose `none` flags are not; else `default`.
-    (`flags` is an intermediate list of flag names inside one expression, not a
-    column of a Silver table.)"""
+    """The `value_key` of the first rule that matches `flags`; else `default`."""
     expr = F.lit(default)
     for entry in reversed(entries):
         condition = F.lit(True)
@@ -7441,10 +7167,7 @@ def _id_item(id_type, value, field):
 def _variant_frame(
     df, *, dataset, assembly, chrom, pos, ref, alt, end, ids, method, own=None
 ):
-    """Add the common variant columns to a source frame; the source columns stay.
-    `own` is the key of a row without usable alleles (else the key stays null).
-    `v_ids` is an intermediate list of ids that the crosswalk explodes; it is not
-    a column of a Silver table."""
+    """Add the common variant columns to a source frame; the source columns stay."""
     ids_column = F.array(*ids) if ids else F.array().cast(ID_ARRAY)
     key = variant_key_expr(assembly, chrom, pos, ref, alt)
     how = F.lit(method)
@@ -7480,8 +7203,7 @@ _CLINVAR_STORE = {}
 
 
 def store_clinvar_frame(rules):
-    """Build the ClinVar frame once; every later `clinvar_frame` call of the session
-    reads the temporary table."""
+    """Build the ClinVar frame once; later calls read the temporary table."""
     _CLINVAR_STORE.clear()
     _CLINVAR_STORE["frame"] = store_temporary(
         clinvar_frame(rules), "clinvar_variant_rows"
@@ -7489,18 +7211,14 @@ def store_clinvar_frame(rules):
 
 
 def clinvar_frame(rules):
-    """The ClinVar rows with their variant key, from the stored table if there is
-    one."""
+    """The ClinVar rows with their variant key, from the stored table if any."""
     if "frame" in _CLINVAR_STORE:
         return _CLINVAR_STORE["frame"]
     return _built_clinvar_frame(rules)
 
 
 def _built_clinvar_frame(rules):
-    """ClinVar rows with their variant key. A row without VCF alleles (the 2019
-    and 2020 snapshots) takes the real key of the newest snapshot that has one
-    for the same allele, assembly and contig; the fallback key stays only when
-    no snapshot has VCF alleles."""
+    """ClinVar rows with their variant key; no VCF alleles: a later key."""
     d = CLINVAR
     assembly = F.coalesce(_clean("Assembly", rules, d), F.lit("unspecified"))
     frame = _bronze("clinvar_variant_summary")
@@ -7529,7 +7247,7 @@ def _built_clinvar_frame(rules):
     # a filled row has no coordinates of its own; the real rows give them
     for column in ("v_position", "v_reference", "v_alternate", "v_end"):
         fallback = fallback.withColumn(
-            column, F.when(found, F.lit(None).cast("string")).otherwise(F.col(column))
+            column, F.when(found, no_text()).otherwise(F.col(column))
         )
     return real.unionByName(fallback.drop("newest_key"))
 
@@ -7581,7 +7299,7 @@ def _vcf_frame(
         pos=_clean(pos, rules, dataset),
         ref=_clean(ref, rules, dataset),
         alt=_clean(alt, rules, dataset),
-        end=F.lit(None).cast("string"),
+        end=no_text(),
         ids=list(ids),
         method=method,
     )
@@ -7590,7 +7308,7 @@ def _vcf_frame(
 def alphamissense_frame(rules):
     d = ALPHAMISSENSE
     names = rules["ucsc_assembly_names"]
-    mapped = F.lit(None).cast("string")
+    mapped = no_text()
     for label, canonical in names.items():
         mapped = F.when(
             F.lower(F.trim(F.col("genome"))) == label, F.lit(canonical)
@@ -7604,15 +7322,14 @@ def alphamissense_frame(rules):
         pos=_clean("POS", rules, d),
         ref=_clean("REF", rules, d),
         alt=_clean("ALT", rules, d),
-        end=F.lit(None).cast("string"),
+        end=no_text(),
         ids=[],
         method="vcf_alleles",
     )
 
 
 def info_value(column, key):
-    """One value of a VCF `INFO` text (`KEY=value;...`), without quotes and percent
-    codes; NULL without the key."""
+    """One value of a VCF `INFO` text (`KEY=value;...`); NULL without the key."""
     text = F.regexp_extract(column, rf"(?:^|;){key}=([^;]*)", 1)
     decoded = F.url_decode(F.regexp_replace(text, r'^"|"$', ""))
     return F.nullif(F.trim(decoded), F.lit(""))
@@ -7631,8 +7348,7 @@ DBVAR_INFO_FIELDS = {
 
 
 def dbvar_info_claims(dbvar, **base):
-    """Claims of the dbVar `INFO` text: its values, the imprecise flag and one row
-    per PubMed link."""
+    """Claims of the dbVar `INFO` text: values, imprecise flag and PubMed links."""
     is_imprecise = F.col("INFO").rlike(r"(^|;)IMPRECISE(;|$)")
     frame = dbvar.withColumns(
         {f"INFO_{key}": info_value("INFO", key) for key in DBVAR_INFO_FIELDS.values()}
@@ -7655,8 +7371,7 @@ def dbvar_info_claims(dbvar, **base):
 
 
 def dbvar_frame(rules):
-    """dbVar structural variants; the assembly comes from the study (the staged
-    file names carry it), the interval end from `END`."""
+    """dbVar structural variants; the assembly comes from the study."""
     d = DBVAR
     own = F.concat(F.lit("dbvar:"), F.col("study"), F.lit(":"), F.col("ID"))
     by_study = rules["dbvar_assembly_by_study"]
@@ -7668,8 +7383,8 @@ def dbvar_frame(rules):
         assembly=assembly,
         chrom=_clean("CHROM", rules, d),
         pos=_clean("POS", rules, d),
-        ref=F.lit(None).cast("string"),
-        alt=F.lit(None).cast("string"),
+        ref=no_text(),
+        alt=no_text(),
         end=_clean("END", rules, d),
         ids=[_id_item("dbvar", _clean("ID", rules, d), "ID")],
         method="vcf_alleles",
@@ -7678,8 +7393,7 @@ def dbvar_frame(rules):
 
 
 def current_snapshot(df, rules):
-    """The rows whose snapshot run reaches the current ClinVar snapshot and the
-    rows of sources without one."""
+    """The rows of the current ClinVar snapshot and the rows of sources without one."""
     return df.filter(
         F.col("last_source_snapshot").isNull()
         | (F.col("last_source_snapshot") == rules["clinvar_current_snapshot"])
@@ -7687,8 +7401,7 @@ def current_snapshot(df, rules):
 
 
 def clinvar_snapshot_order(rules):
-    """The ClinVar snapshot labels in Bronze, oldest first (a label that is no
-    date sorts by its date in `clinvar_snapshot_dates`)."""
+    """The ClinVar snapshot labels in Bronze, oldest first."""
     dates = rules["clinvar_snapshot_dates"]
     labels = [
         row["snapshot"]
@@ -7702,10 +7415,7 @@ def clinvar_snapshot_order(rules):
 
 
 def snapshot_runs(df, order):
-    """`df` with `source_snapshot` replaced by `first_source_snapshot` and
-    `last_source_snapshot`: one row per value and unbroken run of snapshots in
-    `order`; a value missing from a snapshot starts a new run. Rows without a
-    snapshot keep both null."""
+    """One row per value and unbroken run of snapshots in `order`."""
     values = [c for c in df.columns if c != "source_snapshot"]
     rank = F.create_map(
         *[F.lit(part) for i, label in enumerate(order, 1) for part in (label, i)]
@@ -7715,8 +7425,8 @@ def snapshot_runs(df, order):
         df.filter(F.col("source_snapshot").isNull())
         .drop("source_snapshot")
         .distinct()
-        .withColumn("first_source_snapshot", F.lit(None).cast("string"))
-        .withColumn("last_source_snapshot", F.lit(None).cast("string"))
+        .withColumn("first_source_snapshot", no_text())
+        .withColumn("last_source_snapshot", no_text())
     )
     ranked = (
         df.filter(F.col("source_snapshot").isNotNull())
@@ -7742,8 +7452,7 @@ def snapshot_runs(df, order):
 
 
 def expand_snapshot_runs(df, order):
-    """One row per snapshot of each run, in `source_snapshot` (rows without a
-    snapshot are dropped)."""
+    """One row per snapshot of each run, in `source_snapshot`."""
     rank = F.create_map(
         *[F.lit(part) for i, label in enumerate(order, 1) for part in (label, i)]
     )
@@ -7763,17 +7472,14 @@ def expand_snapshot_runs(df, order):
 
 
 def interval_overlap_counts(spans, features, column: str):
-    """(variant_key, `column`): the number of feature intervals that overlap each
-    variant span, from running counts per contig, so no variant x feature row is
-    built. `spans`: variant_key, contig, start_position, end_position; `features`:
-    contig, f_start, f_end (one row per interval). Only counts above 0."""
+    """(variant_key, `column`): feature intervals that overlap each variant span."""
 
     def running(feature_position, variant_position, feature_first):
         events = features.select(
             "contig",
             F.col(feature_position).alias("_position"),
             F.lit(1).alias("_feature"),
-            F.lit(None).cast("string").alias("variant_key"),
+            no_text().alias("variant_key"),
         ).unionByName(
             spans.select(
                 "contig",
@@ -7806,9 +7512,7 @@ def interval_overlap_counts(spans, features, column: str):
 
 
 def variant_spans(variants):
-    """(variant_key, contig, start_position, end_position) of the GRCh38 variants
-    that have a position. A structural variant spans to its END; a small
-    variant spans its allele."""
+    """(variant_key, contig, start_position, end_position) of the GRCh38 variants."""
     return variants.filter(
         (F.col("assembly") == "GRCh38")
         & F.col("position").isNotNull()
@@ -7825,11 +7529,7 @@ def variant_spans(variants):
 
 
 def interval_single_overlap(spans, features):
-    """(variant_key, feature_key): the variant spans that overlap exactly one
-    feature interval, from running counts and running id sums per contig (a
-    count of 1 makes the id sum the id of that feature). `spans`: variant_key,
-    contig, start_position, end_position; `features`: feature_key, contig,
-    f_start, f_end (one row per interval)."""
+    """(variant_key, feature_key): spans that overlap exactly one feature interval."""
     ids = (
         features.select("feature_key")
         .distinct()
@@ -7846,7 +7546,7 @@ def interval_single_overlap(spans, features):
             F.col(feature_position).alias("_position"),
             F.lit(1).alias("_feature"),
             F.col("_feature_id").alias("_id"),
-            F.lit(None).cast("string").alias("variant_key"),
+            no_text().alias("variant_key"),
         ).unionByName(
             spans.select(
                 "contig",
@@ -8036,8 +7736,7 @@ def _variant_id_rows(frame, dataset):
 
 
 def pharmgkb_variant_frame(rules, id_map):
-    """PharmGKB variants keyed by an exact, unique rsID of another source, else
-    by their own accession (`id_map`: unique rsID rows of the other sources)."""
+    """PharmGKB variants keyed by a unique rsID of another source, else by accession."""
     d = PHARMGKB_VARIANTS
     frame = _bronze("pharmgkb_variants").withColumn(
         "rsid_text",
@@ -8078,8 +7777,7 @@ def pharmgkb_variant_frame(rules, id_map):
 
 
 def clinvar_other_ids(rules):
-    """Crosswalk rows of the ClinVar `OtherIDs` list (`ClinGen:CA123,OMIM:...`): one
-    row per listed id, the label in lower case as the id type."""
+    """Crosswalk rows of the ClinVar `OtherIDs` list: one row per listed id."""
     item = F.explode(F.split(_clean("OtherIDs", rules, CLINVAR), r"\s*,\s*"))
     rows = (
         clinvar_frame(rules)
@@ -8100,8 +7798,7 @@ def clinvar_other_ids(rules):
 
 
 def variant_crosswalk(rules):
-    """Variant id rows (with the ClinVar `OtherIDs`); PharmGKB variants link through
-    rsIDs that one variant of the other sources holds."""
+    """Variant id rows (with the ClinVar `OtherIDs`)."""
     frames = variant_frames(rules)
     rows = _union([_variant_id_rows(frame, dataset) for dataset, frame in frames])
     # read twice: for the rsID map and for the result
@@ -8114,8 +7811,7 @@ def variant_crosswalk(rules):
 
 
 def variant_id_map(xwalk):
-    """The unique rsID rows of the variant crosswalk, without the PharmGKB rows
-    (the map the PharmGKB link was made with)."""
+    """The unique rsID rows of the variant crosswalk, without the PharmGKB rows."""
     rows = xwalk.filter(
         (F.col("entity_type") == "variant")
         & (F.col("source_dataset") != PHARMGKB_VARIANTS)
@@ -8168,10 +7864,7 @@ def variant_names(rules, id_map):
 
 
 def pharmgkb_variant_genes(rules, id_map, gene_map):
-    """(entity_key, pharmgkb_gene_key, gene_link_method): the genes of a PharmGKB
-    variant by its PharmGKB gene ids (`Gene_IDs`), else by its gene symbols
-    (`Gene_Symbols`, position by position). `gene_map` holds the unique
-    (id_type, id_value, entity_key) rows of the genes (`pharmgkb` and `symbol`)."""
+    """The genes of each PharmGKB variant (by gene id, else by symbol)."""
     frame = pharmgkb_variant_frame(rules, id_map).withColumn(
         "entity_key", F.col("variant_key")
     )
@@ -8195,9 +7888,7 @@ def pharmgkb_variant_genes(rules, id_map, gene_map):
 
 
 def variant_claims(rules, id_map, transcript_genes, gene_map):
-    """Claims of the variant fields. `transcript_genes` (transcript_key,
-    gene_key) turns the AlphaMissense transcript into a gene claim; `gene_map`
-    links the PharmGKB variant genes. ClinVar claims carry their snapshot."""
+    """Claims of the variant fields; ClinVar claims carry their snapshot."""
     base = {"entity_type": "variant", "key_col": "entity_key", "rules": rules}
     clinvar = (
         clinvar_frame(rules)
@@ -8320,8 +8011,7 @@ def entity_id_map(xwalk, entity_type):
 
 
 def term_map(names, entity_type, term_types, id_type):
-    """(id_type, id_value, entity_key) of the upper-case terms (of `term_types`)
-    that exactly one entity of the type holds."""
+    """(id_type, id_value, entity_key) of the upper-case terms that one entity holds."""
     terms = (
         names.filter(
             (F.col("entity_type") == entity_type) & F.col("term_type").isin(*term_types)
@@ -8341,9 +8031,7 @@ def term_map(names, entity_type, term_types, id_type):
 
 
 def link_entities(df, specs, id_map, key_out, method_out):
-    """Add `key_out` (the entity key of the first spec that finds one) and
-    `method_out` (its id type, `unlinked` or `no_id`). A spec is (value Column,
-    id type text or Column); `id_map` holds unique ids only, so no row is copied."""
+    """Add `key_out` (the first entity key found) and `method_out` (its id type)."""
     out = df
     keys, methods, values = [], [], []
     for index, (value, id_type) in enumerate(specs):
@@ -8383,8 +8071,7 @@ def link_entities(df, specs, id_map, key_out, method_out):
 
 
 def connected_labels(pairs) -> dict:
-    """Member -> the smallest member of its group, for (first, second) pairs that
-    connect their two members."""
+    """Member -> the smallest member of its group, for (first, second) pairs."""
     parent: dict = {}
 
     def root(member):
@@ -8419,8 +8106,7 @@ def band_expr(entries, value, default):
 
 
 def split_list(column, separators=r"[;|,]"):
-    """Array of the trimmed, non-empty parts of a list text; null for no part.
-    The array is an intermediate value: a notebook explodes it into rows."""
+    """Array of the trimmed, non-empty parts of a list text; null for no part."""
     text = F.col(column) if isinstance(column, str) else column
     parts = F.filter(
         F.transform(F.split(text, separators), lambda x: F.trim(x)), lambda x: x != ""
@@ -8547,8 +8233,7 @@ def clinvar_conditions_udf():
 
 
 def parse_distinct(df, inputs, parser, output: str):
-    """`df` with `output` = `parser(*inputs)`; the parser runs once per distinct
-    input and the result joins back null-safe."""
+    """`df` with `output` = `parser(*inputs)`, run once per distinct input."""
     keys = [f"_input_{i}" for i in range(len(inputs))]
     parsed = (
         df.select(*[F.col(c).alias(k) for c, k in zip(inputs, keys, strict=True)])
@@ -8577,8 +8262,7 @@ def faers_date(column):
 
 
 def from_band_expr(entries, value, default):
-    """Column expr: the label of the first entry (list falling by `from`) whose
-    `from` the value reaches; `default` when none."""
+    """Column expr: the label of the first entry whose `from` the value reaches."""
     expr = F.lit(default)
     for entry in reversed(entries):
         expr = F.when(value >= F.lit(entry["from"]), F.lit(entry["label"])).otherwise(
@@ -8588,8 +8272,7 @@ def from_band_expr(entries, value, default):
 
 
 def points_expr(entries, value):
-    """Column expr: the points of the first entry (list falling by `from`) whose
-    `from` the value reaches; 0 when none."""
+    """Column expr: the points of the first entry whose `from` the value reaches."""
     expr = F.lit(0)
     for entry in reversed(entries):
         expr = F.when(value >= F.lit(entry["from"]), F.lit(entry["points"])).otherwise(
@@ -8599,8 +8282,7 @@ def points_expr(entries, value):
 
 
 def any_match_expr(entries, flags, test_names, default):
-    """Column expr: the label of the first entry with any test whose flag name
-    is in the array column `flags`; `test_names` turns a test into a flag name."""
+    """Column expr: the label of the first entry with any test flag in `flags`."""
     expr = F.lit(default)
     for entry in reversed(entries):
         condition = F.lit(False)
@@ -8650,8 +8332,7 @@ def number_for(dataset, default_kind="double"):
 
 
 def shape_rows(df, columns, dataset, fixed=None, from_source=False, **given):
-    """The frame in the declared columns of a table: `fixed` literals, `given`
-    Columns, else the same-named column of `df` (when `from_source`), else null."""
+    """The frame in the declared columns of a table, from `fixed`, `given` or `df`."""
     fixed = fixed or {}
     values = []
     for name, kind in columns:
@@ -8685,7 +8366,7 @@ def rows_factory(columns, label_column=None, from_source=False):
 
 
 def mapped_rows_factory(columns, label_column):
-    """`rows(df, label, dataset, mapping)`: `mapping` gives the source column of a target column."""
+    """`rows(df, label, dataset, mapping)`; `mapping` is target -> source column."""
 
     def rows(df, label, dataset, mapping):
         values = []
@@ -8707,8 +8388,7 @@ def mapped_rows_factory(columns, label_column):
 
 
 def pair_linker(first_map, first_name, second_map, second_name):
-    """`linked(df, first_specs, second_specs)`: two entity links, each with its key
-    and its link method column."""
+    """`linked(df, first_specs, second_specs)`: two entity links with key and method."""
 
     def linked(df, first_specs, second_specs):
         df = link_entities(
@@ -8728,8 +8408,7 @@ def pair_linker(first_map, first_name, second_map, second_name):
 # COMMAND ----------
 
 # DBTITLE 1,Genomics Silver -- Entity master builder (gene, transcript, protein, disease, drug)
-# The key flags and the key-source rule of each entity type: the id types the
-# crosswalk holds decide which kind of key the master has.
+# The key flags and the key-source rule of each entity type.
 
 
 def _master_key_flags(entity_type: str) -> list:
@@ -8783,8 +8462,7 @@ CYTOBAND_PATTERNS = (
 
 
 def cytoband_parts(location):
-    """(column name, Column) of the arm, band and sub-band of a cytoband text such as
-    `19q13.43`; null when the text has no such part."""
+    """(column name, Column) of the arm, band and sub-band of a cytoband text."""
     chromosome = r"^(?:[0-9]+|X|Y|MT)"
     return [
         (name, F.nullif(F.regexp_extract(location, chromosome + pattern, 1), F.lit("")))
@@ -8793,10 +8471,7 @@ def cytoband_parts(location):
 
 
 def build_master(entity_type: str, claims, xwalk, coordinates=None):
-    """(rows, conflicts): the master rows of one entity type, shaped for
-    `conform_union(..., "entity_master")` after `add_genomics_provenance`.
-    `xwalk` is the whole crosswalk; `coordinates` (GRCh38, primary) is given for
-    the types that carry an interval (gene, transcript)."""
+    """(rows, conflicts): the master rows of one entity type for `entity_master`."""
     type_xwalk = xwalk.filter(F.col("entity_type") == entity_type)
     masters, conflicts = resolve_master(
         claims, entity_type=entity_type, fields=MASTER_FIELDS[entity_type]
@@ -8834,15 +8509,12 @@ def build_master(entity_type: str, claims, xwalk, coordinates=None):
 # COMMAND ----------
 
 # DBTITLE 1,Genomics Silver -- Sequence windows and amino acid substitution rows (plain Python)
-import math as _math
-
 DNA_BASES = "ACGT"
 PURINE_BASES = {"A", "G"}
 
 
 def _run_length(sequence: str, start: int, base: str, step: int) -> int:
-    """How many `base` follow `start` in a row, going by `step` (the start is not
-    counted)."""
+    """How many `base` follow `start` in a row, going by `step`."""
     count, at = 0, start + step
     while 0 <= at < len(sequence) and sequence[at] == base:
         count += 1
@@ -8851,11 +8523,7 @@ def _run_length(sequence: str, start: int, base: str, step: int) -> int:
 
 
 def window_features(sequence, chunk_start, flank, position, reference, alternate):
-    """The window of a variant in a staged genome chunk, and what follows from it.
-
-    `sequence` holds the bases of the chunk with `flank` bases on each side, so its
-    first base lies at position `chunk_start - flank`. Returns None when the window
-    is incomplete (the position lies beyond the contig)."""
+    """The window of a variant in a staged genome chunk, and what follows from it."""
     centre = flank + position - chunk_start
     window = sequence[centre - flank : centre + flank + 1] if centre >= flank else ""
     if len(window) != 2 * flank + 1:
@@ -8892,8 +8560,7 @@ def window_features(sequence, chunk_start, flank, position, reference, alternate
 
 
 def substitution_rows(acids: dict, grantham: dict, blosum: dict) -> list[dict]:
-    """One row per ordered pair of the amino acids: the BLOSUM62 score of the pair and
-    the Grantham distance and the property changes from the first to the second."""
+    """One row per ordered pair of amino acids: BLOSUM62, Grantham, property changes."""
     rows = []
     for first, a in acids.items():
         for second, b in acids.items():
@@ -8923,6 +8590,15 @@ def substitution_rows(acids: dict, grantham: dict, blosum: dict) -> list[dict]:
 GOLD_STAGE = "gold"
 ANALYTICS_STAGE = "analytics"
 KNOWLEDGE_STAGE = "knowledge"
+ML_STAGE = "ml"
+MODEL_RUN_PREFIX = "model"
+# The first part of a run id -> its stage; every other run id is a Gold run.
+RUN_PREFIX_STAGES = {
+    ANALYTICS_STAGE: ANALYTICS_STAGE,
+    KNOWLEDGE_STAGE: KNOWLEDGE_STAGE,
+    ML_STAGE: ML_STAGE,
+    MODEL_RUN_PREFIX: ML_STAGE,
+}
 SHARED_CONFORMED_SCHEMA = "shared_conformed"
 GENOMICS_GOLD_SCHEMA = "genomics_gold"
 ANALYTICS_SCHEMAS = {
@@ -8932,6 +8608,14 @@ ANALYTICS_SCHEMAS = {
     "literature": "literature_analytics",
     "logistics": "logistics_analytics",
 }
+# The weather columns of the logistics marts.
+WEATHER_VALUES = (
+    "mean_air_temperature_degc",
+    "min_air_temperature_degc",
+    "max_air_temperature_degc",
+    "precipitation_mm",
+    "max_wind_gust_m_per_s",
+)
 SILVER_TECHNICAL = ("_silver_loaded_at", "_silver_run_id")
 # Columns a parent join does not copy: the child keeps its own provenance.
 PARENT_SKIP = (
@@ -8954,11 +8638,8 @@ def gold_schema_for(source: str) -> str:
 
 
 def stage_of(rid: str) -> str:
-    """`analytics` or `knowledge` for a run id of that stage, else `gold`."""
-    for stage in (ANALYTICS_STAGE, KNOWLEDGE_STAGE):
-        if rid.startswith(f"{stage}-"):
-            return stage
-    return GOLD_STAGE
+    """The stage of a run id: `analytics`, `knowledge`, `ml` (also models) or `gold`."""
+    return RUN_PREFIX_STAGES.get(rid.partition("-")[0], GOLD_STAGE)
 
 
 def gold_run_id() -> str:
@@ -8972,8 +8653,7 @@ def analytics_run_id() -> str:
 def add_provenance(
     df: DataFrame, source_system: str, rid: str, ecosystem: str | None = None
 ) -> DataFrame:
-    """The load columns of the stage (`_gold_*` or `_analytics_*`). A row keeps
-    its own `source_system` and `ecosystem`; the arguments fill missing ones."""
+    """The load columns of the stage; a missing source or ecosystem is filled."""
     if "source_system" not in df.columns:
         df = df.withColumn("source_system", F.lit(source_system))
     if "ecosystem" not in df.columns:
@@ -8995,7 +8675,36 @@ def from_gold(df: DataFrame) -> DataFrame:
 
 # COMMAND ----------
 
-# DBTITLE 1,Gold -- Hard-fail gate
+# DBTITLE 1,Gold, analytics, ML and models -- Hard-fail gate
+USED_PARTITIONS = ("train", "validation", "test")
+
+
+def record_check(
+    component: str,
+    source: str,
+    metric_name: str,
+    condition: bool,
+    *,
+    detail: str = "",
+    metric_value: float | None = None,
+    rid: str,
+) -> str:
+    """Log a check without raising; only an ML or model run stores the row at once."""
+    stage = stage_of(rid)
+    status = "PASS" if condition else "FAIL"
+    audit(
+        component,
+        source,
+        metric_name,
+        metric_value,
+        status=status,
+        error=detail or None,
+        rid=rid,
+        stage=stage,
+    )
+    if stage == ML_STAGE:
+        log_now()
+    return status
 
 
 def check(
@@ -9008,17 +8717,15 @@ def check(
     metric_value: float | None = None,
     rid: str,
 ) -> None:
-    """Logs the result (Silver `audit`, stage from the run id) and RAISES when
-    `condition` is False: a failed check stops the notebook."""
-    audit(
+    """`record_check`, and raises when `condition` is False (held rows stored first)."""
+    record_check(
         component,
         source,
         metric_name,
-        metric_value,
-        status="PASS" if condition else "FAIL",
-        error=detail or None,
+        condition,
+        detail=detail,
+        metric_value=metric_value,
         rid=rid,
-        stage=stage_of(rid),
     )
     if not condition:
         flush_logs()
@@ -9029,10 +8736,24 @@ def check(
 
 
 def assert_unique_grain(
-    df: DataFrame, key_cols: list[str], *, component: str, source: str, rid: str
-) -> None:
-    """Raises via check() when a key_cols group has more than one row."""
-    dup_n = df.groupBy(*key_cols).count().filter(F.col("count") > 1).count()
+    df: DataFrame,
+    key_cols: list[str],
+    *,
+    component: str,
+    source: str,
+    rid: str,
+    partition_col: str | None = None,
+) -> int | None:
+    """Raises when a key repeats; with `partition_col` it returns the row count of the
+    used partitions."""
+    per_key_aggs = [F.count("*").alias("_rows")]
+    total_aggs = [F.sum((F.col("_rows") > 1).cast("int")).alias("dup")]
+    if partition_col:
+        used = F.col(partition_col).isin(*USED_PARTITIONS).cast("int")
+        per_key_aggs.append(F.sum(used).alias("_used"))
+        total_aggs.append(F.sum("_used").alias("used"))
+    total = df.groupBy(*key_cols).agg(*per_key_aggs).agg(*total_aggs).first()
+    dup_n = int(total["dup"] or 0)
     check(
         component,
         source,
@@ -9042,6 +8763,7 @@ def assert_unique_grain(
         metric_value=float(dup_n),
         rid=rid,
     )
+    return int(total["used"] or 0) if partition_col else None
 
 
 # COMMAND ----------
@@ -9070,9 +8792,8 @@ _PREVIOUS_VERSION = {}
 def write_tables(
     tables: dict, *, schema: str, source: str, component: str, rid: str
 ) -> None:
-    """Full overwrite of each table; prints the rollback line, writes a
-    watermark row (Silver `watermark`, stage from the run id) and keeps the
-    version before the write for `gate_tables`."""
+    """Full overwrite of each table; keeps the version before the write for
+    `gate_tables`."""
     for table, (frame, _) in tables.items():
         started = now_utc()
         full = f"{CATALOG}.{schema}.{table}"
@@ -9090,9 +8811,8 @@ def write_tables(
 def gate_tables(
     tables: dict, *, schema: str, source: str, component: str, rid: str
 ) -> None:
-    """Hard-fail grain gate on the written tables. A table with a duplicate key
-    goes back to its version before the write (a new table is dropped); the
-    notebook then stops once, after every table was checked."""
+    """A table with a repeated key goes back to its version before the write (a new one
+    is dropped); the run stops after every table was checked."""
     failed = []
     for table, (_, grain) in tables.items():
         full = f"{CATALOG}.{schema}.{table}"
@@ -9127,14 +8847,12 @@ def gate_tables(
         )
 
 
-# Findings rows that would show a data value (a minimum, a maximum, the values
-# of a category column); they are left out of the Gold and analytics findings.
+# Findings rows that show a data value: left out of the Gold and analytics findings.
 VALUE_CHECKS = tuple(f"| {prefix}" for prefix in ("min:", "max:", "value_counts:"))
 
 
 def without_values(blocks: list) -> list:
-    """The findings blocks without the rows of VALUE_CHECKS; an emptied block
-    (header lines only) is dropped."""
+    """The findings blocks without the rows of VALUE_CHECKS and without empty blocks."""
     kept = []
     for category, table in blocks:
         lines = [
@@ -9155,10 +8873,8 @@ def inspect_tables(
     rid: str,
     counted: dict | None = None,
 ) -> None:
-    """Silver `inspect_table` on each written table, without data values; the
-    section goes to `src/findings/<stage>_findings/<findings>.md` (kept local).
-    The grain was checked by `gate_tables` on the same written table. `counted`
-    (table -> column names) limits the distinct counts of a very large table."""
+    """Findings of each written table without data values; `counted` (table -> columns)
+    limits the distinct counts of a very large table."""
     for table in tables:
         full = f"{CATALOG}.{schema}.{table}"
         frame = spark.table(full)
@@ -9245,8 +8961,7 @@ def columns_to_rows(df: DataFrame, keep: list[str], rows: list) -> DataFrame:
 
 
 def check_row_counts(expected: dict, *, schema: str, source, component, rid) -> None:
-    """Hard-fail check: each written table holds the rows of its Silver frames
-    (table -> list of frames)."""
+    """Raises when a written table does not hold the rows of its Silver frames."""
     for table, frames in expected.items():
         gold_rows = spark.table(f"{CATALOG}.{schema}.{table}").count()
         silver_rows = sum(frame.count() for frame in frames)
@@ -9284,9 +8999,8 @@ STATION_DAY = ["location_key", "local_date"]
 
 
 def station_days(weather_daily, weather_observation, rules: dict) -> DataFrame:
-    """One row per DWD station and local day. A rain or sunshine sum of a day with
-    fewer hourly values than `station_day_minimum_hours` is NULL; the two
-    `*_day_is_complete` flags say it for the temperature and the gust."""
+    """One row per DWD station and local day; a sum over fewer hours than
+    `station_day_minimum_hours` is NULL."""
     minimum = rules["station_day_minimum_hours"]
     is_source = F.col("source_system") == rules["station_weather_source"]
     hourly = is_source & (
@@ -9387,8 +9101,7 @@ def home_energy_units(units, rules: dict) -> DataFrame:
 
 
 def last_complete_register_day(units, rules: dict):
-    """The last day of the last month that the unit register covers well: units are
-    registered late, so the newest months are left out; `units` as read."""
+    """Last day of the last month the unit register covers well; `units` as read."""
     newest = (
         with_register_days(units, ["registration_date"])
         .filter(F.col("unit_type").isin("solar", "electricity_storage"))
@@ -9403,8 +9116,7 @@ def last_complete_register_day(units, rules: dict):
 # DBTITLE 1,Analytics -- Experiment statistics (two independent groups)
 # Two-sided 95 percent interval of the normal distribution.
 NORMAL_QUANTILE = 1.959964
-# Chebyshev coefficients of the complementary error function (Numerical Recipes,
-# `erfcc`); the relative error is below 1.2e-7 for every argument.
+# Chebyshev coefficients (Numerical Recipes, `erfcc`), relative error below 1.2e-7
 ERFC_COEFFICIENTS = (
     -1.26551223,
     1.00002368,
@@ -9430,9 +9142,8 @@ def two_sided_p_value(z_score):
 
 
 def with_experiment_statistics(df: DataFrame) -> DataFrame:
-    """Difference, 95 percent interval, effect size and p-value of a treatment
-    against a control group. Reads `control_` and `treatment_` `count`, `mean` and
-    `variance`; unequal variances (Welch), normal distribution (large groups)."""
+    """Difference, 95 percent interval, effect size and p-value from the `control_` and
+    `treatment_` `count`, `mean` and `variance` (Welch, large groups)."""
     difference = F.col("treatment_mean") - F.col("control_mean")
     error = F.sqrt(
         ratio("control_variance", "control_count")
@@ -9453,8 +9164,7 @@ def with_experiment_statistics(df: DataFrame) -> DataFrame:
 
 
 def with_adjusted_p_value(df: DataFrame, family: list[str]) -> DataFrame:
-    """`p_value_adjusted`: the Benjamini-Hochberg value inside each `family`; a row
-    without a p-value stays NULL and does not count."""
+    """`p_value_adjusted`: the Benjamini-Hochberg value inside each `family`."""
     by_rank = Window.partitionBy(*family).orderBy(F.col("p_value").asc_nulls_last())
     from_here = by_rank.rowsBetween(Window.currentRow, Window.unboundedFollowing)
     scaled = (
@@ -9488,8 +9198,7 @@ def with_parent(
     prefix: str,
     parent_key: str | None = None,
 ) -> DataFrame:
-    """Left join of every parent column (provenance excluded), renamed
-    `<prefix><column>`; `parent_key` defaults to `on`."""
+    """Left join of every parent column but provenance, named `<prefix><column>`."""
     key = parent_key or on
     columns = [c for c in parent.columns if c != key and c not in PARENT_SKIP]
     slim = parent.select(
@@ -9511,8 +9220,7 @@ SUBSTITUTION_COLUMNS = (
 def with_substitution(
     df: DataFrame, substitution: DataFrame, reference: str, alternate: str
 ) -> DataFrame:
-    """`df` with the BLOSUM62 score and the property changes of its amino acid pair
-    (a left join on the two one letter code columns `reference` and `alternate`)."""
+    """`df` with the BLOSUM62 score and property changes of its amino acid pair."""
     pairs = substitution.select(
         F.col("from_amino_acid").alias(reference),
         F.col("to_amino_acid").alias(alternate),
@@ -9528,8 +9236,7 @@ def drop_empty_columns(df: DataFrame) -> DataFrame:
 
 
 def master_rows(master: DataFrame, entity_type: str, key: str) -> DataFrame:
-    """The `entity_master` rows of one entity type, keyed by `key`, without the
-    columns that no entity of the type fills."""
+    """The `entity_master` rows of one entity type, keyed by `key`."""
     rows = from_silver(master).filter(F.col("entity_type") == entity_type)
     return drop_empty_columns(rows.drop(key).withColumnRenamed("entity_key", key))
 
@@ -9537,10 +9244,9 @@ def master_rows(master: DataFrame, entity_type: str, key: str) -> DataFrame:
 # COMMAND ----------
 
 # DBTITLE 1,Gold -- Genomics profile rules and typed tables
-# Variant rules kept out of `variant_profile`: `structural_variant_profile` holds
-# their attributes (variant rows and variant x gene rows).
+# Variant rules kept out of `variant_profile`: `structural_variant_profile` holds them.
 STRUCTURAL_RULES = ("structural_variant_features",)
-# The widest typed table (owner, 2026-11): record kinds that would pass it stay apart.
+# The widest typed table: record kinds that would pass it stay apart.
 MAX_TYPED_COLUMNS = 140
 GENOMICS_SILVER_SCHEMAS = ("genomics_silver", "genomics_silver_reference")
 ENERGY_SILVER_SCHEMAS = ("energy_silver", "energy_silver_reference")
@@ -9559,11 +9265,7 @@ def mixed_columns(dtypes: list) -> set:
 
 
 def typed_table(parts: dict) -> tuple:
-    """One table from `parts`, kind -> (frame, key columns). The columns are the
-    union of the parts; `record_kind` names the part and `record_key` is the hash
-    of the kind and the part's key columns. A name with two types becomes text in
-    every part. Returns (frame, grain); raises when the table is wider than
-    MAX_TYPED_COLUMNS (two Gold load columns are added after this call)."""
+    """One table from `parts` (kind -> (frame, key columns)); returns (frame, grain)."""
     mixed = mixed_columns([frame.dtypes for frame, _ in parts.values()])
     out = None
     for kind, (frame, keys) in parts.items():
@@ -9584,8 +9286,7 @@ def typed_table(parts: dict) -> tuple:
 
 
 def unfed_tables(feeds: dict, catalog: set) -> list:
-    """The Silver tables of `catalog` that no Gold table of `feeds` (Gold table ->
-    its Silver tables) is built from."""
+    """The Silver tables of `catalog` that no Gold table of `feeds` is built from."""
     fed = {name for names in feeds.values() for name in names}
     return sorted(catalog - fed)
 
@@ -9600,10 +9301,7 @@ def silver_tables(schemas) -> set:
 
 
 def pick_column(df: DataFrame, attribute: str, rule: str | None = None) -> str:
-    """The column of a profile table that holds a pivoted Silver attribute: the
-    attribute name, else `<rule>__<attribute>` (the pivot name when two rules
-    share the attribute), else its one `<any rule>__<attribute>` name. Raises
-    when no column or more than one column matches."""
+    """The column of a profile table that holds a pivoted Silver attribute."""
     if attribute in df.columns:
         return attribute
     if rule and f"{rule}__{attribute}" in df.columns:
@@ -9635,9 +9333,7 @@ MULTI_VALUE_COLUMNS = (
 
 
 def multi_value_attributes(attributes: DataFrame) -> DataFrame:
-    """The attribute rows of a cell with more than one value; the profiles
-    leave such a cell empty. The cells are counted on the key columns only and
-    joined back, so no full row is shuffled."""
+    """The attribute rows of a cell with more than one value (empty in the profiles)."""
     cells = (
         attributes.groupBy(*VALUE_GROUP)
         .count()
@@ -9649,9 +9345,7 @@ def multi_value_attributes(attributes: DataFrame) -> DataFrame:
 
 
 def attribute_columns(attributes: DataFrame, entity_type: str) -> dict:
-    """(rule, attribute, value type) -> Gold column name for one entity type.
-    A name used by two rules becomes `<rule>__<attribute>`; a name with two
-    value types gets `__<type>`."""
+    """(rule, attribute, value type) -> Gold column name, unique by rule or type."""
     names = (
         attributes.filter(F.col("entity_type") == entity_type)
         .select("rule_name", "attribute", "value_type")
@@ -9687,11 +9381,7 @@ def pivot_attributes(
     rules=None,
     exclude=(),
 ) -> DataFrame:
-    """One row per entity, one column per attribute of the chosen rules (all
-    rules but `exclude` when `rules` is None); a keyword match adds
-    `<column>__matched_text`. A cell with more than one value stays empty (its
-    rows are in `multi_value_attribute`); raises when two attributes share a
-    column. A cell is counted once, by an aggregation on (entity, column)."""
+    """One row per entity, one column per attribute; a multi-value cell stays empty."""
     chosen = {
         k: name
         for k, name in columns.items()
@@ -9750,8 +9440,7 @@ def join_profile(
     how: str = "full",
     suffix: str = "__attribute",
 ) -> DataFrame:
-    """`base` joined with pivoted columns; a column named like a base column gets
-    `suffix`, so no column name repeats."""
+    """`base` joined with pivoted columns; a repeated column name gets `suffix`."""
     for column in pivot.columns:
         if column != key and column in base.columns:
             pivot = pivot.withColumnRenamed(column, f"{column}{suffix}")
@@ -9770,9 +9459,7 @@ def full_profile(
     exclude=(),
     columns: dict | None = None,
 ) -> DataFrame:
-    """`base` (one row per entity) and every attribute of the entity type but the
-    `exclude` rules; an entity in only one of the two keeps its row. `columns`
-    (from `attribute_columns`) is read once per entity type when not given."""
+    """`base` and the attributes of the entity type without the `exclude` rules."""
     pivot = pivot_attributes(
         attributes,
         entity_type,
@@ -9790,30 +9477,15 @@ def full_profile(
 
 # COMMAND ----------
 
-# DBTITLE 1,EDA -- Imports
-import contextlib
-import datetime as _dt
-import itertools as _it
-import math
-
-import matplotlib.pyplot as plt
-
-# Do NOT force a backend here -- Databricks installs its own inline backend and
-# forcing "Agg" makes plt.show() a no-op, so figures stop rendering in the
-# notebook (the PNGs still save, but the cell shows nothing).
-
-# A figure axis stays readable to about this many categorical bars; beyond it
-# the label band is unreadable, so the helpers cap and say how many were hidden.
+# DBTITLE 1,EDA -- Constants
 MAX_XTICKS = 40
-# Truncate a single category label to this width in a figure (full text stays
-# in the exported markdown tables/lists).
 LABEL_CLIP = 28
+# The parent side of a link check: the place table and its key.
+PLACE = ("shared_conformed", "dim_place", "location_key")
 
 # (GERMAN_TS_FORMATS and DE_BBOX are defined once, in the Silver cells.)
 
-# The layered modelling-risk checklist every EDA notebook answers, in a fixed
-# order so a reader can confirm each was considered. A notebook supplies one
-# entry per category -- an explicit "not applicable -- <why>" still counts.
+# Every EDA notebook gives one entry per category, also "not applicable -- <why>".
 LEAKAGE_CATEGORIES = (
     "Grain / grain drift",
     "Join multiplication (1:N / M:N expansion)",
@@ -9840,7 +9512,6 @@ SUPPORT_HINTS = ("readme", "license", "licence", "description", "citation", "not
 DELIMITERS = {"\t": "tab", ";": "semicolon", ",": "comma", "|": "pipe"}
 SEP_CHOICES = ("\t", ";", ",", "|")
 
-# Article text and link-graph sources.
 # Words per section above which a section probably exceeds a 256-token chunk.
 WORDS_PER_CHUNK_PROXY = 190
 QUANTILE_PROBS = (0.01, 0.25, 0.5, 0.75, 0.95, 0.99)
@@ -9870,8 +9541,13 @@ MARKUP_PATTERNS = {
 }
 
 # Genomics Gold tables.
-PROVENANCE_COLUMNS = ("source_system", "ecosystem", "_gold_loaded_at", "_gold_run_id")
-NUMERIC_DTYPES = ("int", "bigint", "smallint", "tinyint", "double", "float")
+GOLD_PROVENANCE_COLUMNS = (
+    "source_system",
+    "ecosystem",
+    "_gold_loaded_at",
+    "_gold_run_id",
+)
+NUMERIC_TYPES = ("double", "float", "int", "bigint", "smallint", "tinyint")
 KEY_SUFFIXES = ("_key", "_id")
 KEY_CANDIDATES = 4
 HIGH_NULL_RATE = 0.5
@@ -9888,39 +9564,11 @@ GROUP_EDGES = ((1, "1"), (2, "2"), (3, "3 to 5"), (6, "6 or more"))
 
 # COMMAND ----------
 
-# DBTITLE 1,EDA -- Repo-root discovery + profiling export path
-
-
-def _repo_root():
-    p = _os.path.abspath(_os.getcwd())
-    for _ in range(12):
-        if _os.path.isdir(_os.path.join(p, "src", "schemas")) and _os.path.isdir(
-            _os.path.join(p, "databricks", "eda")
-        ):
-            return p
-        if _os.path.dirname(p) == p:
-            break
-        p = _os.path.dirname(p)
-    with contextlib.suppress(Exception):
-        wp = (
-            dbutils.notebook.entry_point.getDbutils()
-            .notebook()
-            .getContext()
-            .notebookPath()
-            .get()
-        )
-        i = wp.rfind("/databricks/eda/")
-        if i > 0:
-            for cand in (wp[:i], "/Workspace" + wp[:i]):
-                if _os.path.isdir(_os.path.join(cand, "src", "schemas")):
-                    return cand
-    raise RuntimeError(
-        "repo root not found -- run from <repo>/databricks/eda/<folder>/"
-    )
+# DBTITLE 1,EDA -- Profiling export path
 
 
 def _profiling_dir():
-    d = _os.path.join(_repo_root(), "src", "schemas", "profiling")
+    d = _os.path.join(repo_root(), "src", "schemas", "profiling")
     _os.makedirs(d, exist_ok=True)
     return d
 
@@ -9931,43 +9579,27 @@ def _profiling_dir():
 
 
 def qcol(name):
-    # Column reference that survives names with dots / spaces / hyphens -- German
-    # government CSV headers carry them (e.g. dwd_station_geography."Geogr.Breite",
-    # dwd_parameter_unit."Zusatz-Info"). A bare F.col("a.b") is read as struct
-    # access and fails to resolve.
+    # A bare F.col("a.b") is read as struct access, so the name is quoted.
     return F.col("`" + str(name).replace("`", "``") + "`")
 
 
 def _de_number(s):
-    # Normalise a possibly German-formatted number WITHOUT regex lookaround --
-    # Photon's regex engine (RE2) has no lookahead/lookbehind, and a lookaround
-    # pattern de-photonises the whole operator (a 40x slowdown on a large agg).
-    # Rule: if the value contains a comma, '.' is a thousands separator and ','
-    # is the decimal point; otherwise leave it (already dot-decimal / integer).
+    # With a comma, '.' separates thousands and ',' is the decimal point. No regex
+    # lookaround: Photon (RE2) does not support it.
     has_comma = F.instr(s, ",") > 0
     de = F.regexp_replace(F.regexp_replace(s, r"\.", ""), ",", ".")
     return F.when(has_comma, de).otherwise(s)
 
 
 def safe_num(colname):
-    # ANSI-safe, NULL-safe string -> double. A bare `.cast("double")` THROWS
-    # CAST_INVALID_INPUT under ANSI mode (the default on this runtime) whenever a
-    # row holds a blank or non-numeric string -- Bronze is all-string, so that is
-    # a real hazard. `when(rlike, ...)` short-circuits so the cast only runs on
-    # values that are already valid numbers.
+    # A bare cast raises CAST_INVALID_INPUT on a blank or non-numeric text (ANSI mode).
     s = _de_number(F.trim(qcol(colname).cast("string")))
     return F.when(s.rlike(r"^-?\d+(\.\d+)?$"), s.cast("double"))
 
 
 def dup_key_composition(df, key_cols, hash_cols=None, conflict_cols=None):
-    # For rows that share `key_cols`: dup_groups (keys with >1 row), and of those
-    # how many are byte-identical repeats vs carry a differing value.
-    #
-    # Uses one row-hash column + approx_count_distinct (a mergeable HLL sketch,
-    # single pass). Exact `countDistinct(hash(*cols))` INSIDE a groupBy triggers
-    # an Expand + double aggregation -- two full-table shuffles on a
-    # high-cardinality key, the slowest pattern in these notebooks. HLL is exact
-    # for the tiny cardinalities that matter here (1 vs >1).
+    # Keys with more than one row: identical repeats against differing values. The
+    # approximate distinct count is exact for 1 versus more.
     hash_cols = hash_cols or df.columns
     conflict_cols = conflict_cols or hash_cols
     sel = [
@@ -10004,8 +9636,7 @@ def dup_key_composition(df, key_cols, hash_cols=None, conflict_cols=None):
 
 
 def fmt_pairs(pairs, n=25):
-    # Render (label, value) pairs as markdown list lines, capped at n with a
-    # "... (N more)" tail so the profiling .md never carries a 1000-row dump.
+    # (label, value) pairs as markdown list lines, at most n
     items = list(pairs)
     out = [f"- {lbl}: {val}" for lbl, val in items[:n]]
     if len(items) > n:
@@ -10014,9 +9645,6 @@ def fmt_pairs(pairs, n=25):
 
 
 def para(*parts):
-    # Join sentence fragments into one string. Lets the notebooks keep prose as
-    # short, comma-separated single-line literals -- no implicit string
-    # concatenation inside a list/tuple (ISC004) and nothing to re-wrap by hand.
     return " ".join(str(p).strip() for p in parts if p is not None and str(p).strip())
 
 
@@ -10051,11 +9679,8 @@ def _apply_xlabels(ax, labels, rot):
 
 
 def _save_and_show(fig, filename=None):
-    # Render the figure inline and close it; a figure is never written to a file,
-    # so no data reaches the repository (`filename` is accepted and ignored). Prefer Databricks' display() -- it
-    # serialises the figure to PNG itself, so it renders regardless of the
-    # matplotlib backend (plt.show() is a silent no-op if the session's backend is
-    # non-interactive, e.g. left on "Agg" by an earlier run in the same session).
+    # A figure is never written to a file (`filename` is ignored). display() works with
+    # every matplotlib backend, plt.show() does not.
     try:
         display(fig)
     except NameError:
@@ -10073,8 +9698,7 @@ def barplot(
     logy=False,
     filename=None,
 ):
-    # Returns True only if a figure with data was shown. `filename` only labels the
-    # "no data" message: a figure is shown in the notebook and never stored.
+    # True only if a figure with data was shown; `filename` labels the "no data" message.
     pairs = [p for p in pairs if p is not None]
     if not pairs:
         print(f"  barplot: no data -> {filename} (figure not written)")
@@ -10147,9 +9771,7 @@ def facet_bars(groups, suptitle, filename, rot=45, ncols=3, logy=False):
 
 
 def write_profiling(source, notebook_key, section_title, blocks, figures=None):
-    # One <source>.md per source; each notebook owns one marker-delimited
-    # `## ` section, re-run replaces its own, others preserved, order by key.
-    # `figures` is accepted and ignored: figures are shown in the notebook only.
+    # A re-run replaces only its own `## ` section; `figures` is ignored.
     d = _profiling_dir()
     md = _os.path.join(d, source + ".md")
     lines = [f"<!-- BEGIN {source}:{notebook_key} -->", f"## {section_title}", ""]
@@ -10189,9 +9811,7 @@ def write_profiling(source, notebook_key, section_title, blocks, figures=None):
 
 
 def ml_readiness_block(entries):
-    # entries: list of (category, text). Renders one bullet per category in
-    # LEAKAGE_CATEGORIES order so every notebook's coverage of the checklist is
-    # auditable; a category with no entry is shown as an explicit gap.
+    # entries: (category, text); a category without an entry is shown as a gap
     by_cat = {}
     for cat, text in entries:
         by_cat.setdefault(cat, []).append(text)
@@ -10214,10 +9834,7 @@ def ml_readiness_block(entries):
 
 
 def exact_uniqueness(df, cols):
-    # Exact distinct count, null count and distinct/row ratio for a handful of
-    # key-candidate columns in ONE pass. approx_count_distinct is an HLL
-    # estimate that routinely lands a few percent either side of the true value
-    # (and above the row count), so it cannot decide primary-key uniqueness.
+    # Exact counts: an approximate distinct count cannot decide key uniqueness.
     cols = [c for c in cols if c in df.columns]
     if not cols:
         return {}
@@ -10242,8 +9859,7 @@ def exact_uniqueness(df, cols):
 
 
 def pick_entity_key(uniq, candidates, prefer=()):
-    # Given exact_uniqueness() output, choose the own-entity key: highest
-    # distinct/row ratio, then `prefer` name order, then shortest name.
+    # Highest distinct/row ratio, then `prefer` order, then shortest name.
     cand = [c for c in candidates if c in uniq]
     if not cand:
         return None, None
@@ -10275,10 +9891,7 @@ def parse_ts_multi(colname, formats=GERMAN_TS_FORMATS):
 def timestamp_semantics(
     df, colname, formats=GERMAN_TS_FORMATS, valid_from="1990-01-01", tz="unspecified"
 ):
-    # Multi-format parse + evidence: parse yield, per-format contribution,
-    # observed range, implausible (pre-`valid_from` / future) rows, sub-day
-    # granularity, and a timezone/DST note. One aggregation pass for the
-    # summary + one for the per-format counts + a tiny sample of unparsed text.
+    # Parse yield, yield per format, range, implausible rows and sub-day granularity.
     s = qcol(colname).cast("string")
     present = s.isNotNull() & (F.trim(s) != "")
     parsed = parse_ts_multi(colname, formats)
@@ -10390,13 +10003,8 @@ def _step_seconds(step):
 
 
 def continuity_grid(df, ts_col, step, entity_col=None, grid_start=None, grid_end=None):
-    # Coverage of a fixed-step series measured against an INDEPENDENT expected
-    # grid: expected = floor((max_ts - min_ts) / step) + 1, NOT the observed
-    # distinct-timestamp count (which makes coverage tautologically 100%).
-    # `step` is a label / seconds int, OR a {entity_value: label|seconds} dict
-    # when one call covers several fixed steps (e.g. a table holding 1min +
-    # 15min + 1h partitions). grid_start/grid_end (ISO strings) measure against
-    # a known collection window instead of the series' own first/last row.
+    # expected = floor((max_ts - min_ts) / step) + 1. `step`: label, seconds or a dict
+    # {entity_value: step}. grid_start/grid_end: a known collection window (ISO).
     if isinstance(step, dict):
         if entity_col is None:
             raise ValueError("a per-entity step dict needs entity_col")
@@ -10431,11 +10039,8 @@ def continuity_grid(df, ts_col, step, entity_col=None, grid_start=None, grid_end
         if grid_end
         else None
     )
-    # Gap profile from consecutive DISTINCT timestamps (one window pass): the
-    # largest gap in steps, and the share of intervals that are exactly one step.
-    from pyspark.sql import Window as _W
-
-    win = _W.partitionBy(*gkeys).orderBy("e") if gkeys else _W.orderBy("e")
+    # Largest gap in steps, and the share of intervals of exactly one step.
+    win = Window.partitionBy(*gkeys).orderBy("e") if gkeys else Window.orderBy("e")
     # Every figure comes from the distinct timestamps, so the series is read once.
     dist = base.select(*gkeys, "e").distinct().withColumn("ss", step_s_col)
     dist = dist.withColumn("d", F.col("e") - F.lag("e").over(win))
@@ -10530,8 +10135,7 @@ def spatial_validity(df, lat_col, lon_col, bbox=DE_BBOX, name="coords"):
 
 
 def coverage_bias(counts):
-    # counts: {entity: n}. Concentration + zero-coverage summary for a coverage
-    # / survivorship-bias read.
+    # counts: {entity: n}
     vals = sorted((float(v) for v in counts.values()), reverse=True)
     if not vals:
         return {"entities": 0}
@@ -10553,11 +10157,8 @@ def coverage_bias(counts):
 
 
 def regime_population_shift(df, date_col, cols, cut_iso, formats=GERMAN_TS_FORMATS):
-    # Split rows on a documented date cut (e.g. the 2019 MaStR migration bulk
-    # load) and measure, per column, the null-rate and distinct-value count on
-    # each side -- so a "the 2019 records are structurally different" claim is
-    # backed by numbers, not narrative. `flipped` lists columns whose null-rate
-    # moves by >= 50 points across the cut.
+    # Null rate and distinct count per column on each side of a date cut; `flipped`:
+    # columns whose null rate moves by 50 points or more.
     d = parse_ts_multi(date_col, formats)
     cut = F.lit(cut_iso).cast("timestamp")
     side = F.when(d.isNull(), "undated").when(d < cut, "pre").otherwise("post")
@@ -10567,9 +10168,6 @@ def regime_population_shift(df, date_col, cols, cut_iso, formats=GERMAN_TS_FORMA
         miss = qcol(c).isNull() | (F.trim(qcol(c).cast("string")) == "")
         aggs += [
             F.sum(miss.cast("long")).alias(c + "__m"),
-            # approx (HLL) -- exact countDistinct per column here means an Expand
-            # union of the whole table once per column (crippling on 10^8 rows);
-            # the distinct count is only used to characterise the two cohorts.
             F.approx_count_distinct(qcol(c)).alias(c + "__d"),
         ]
     rows = {
@@ -10608,10 +10206,7 @@ def regime_population_shift(df, date_col, cols, cut_iso, formats=GERMAN_TS_FORMA
 
 
 def group_attribute_spread(df, group_col, value_col, transform=None):
-    # For each distinct `group_col`, how many distinct `value_col` (optionally
-    # transformed) does it carry -- an internal geographic / attribute
-    # consistency probe that needs no external reference. `inconsistent_groups`
-    # is the count with more than one, i.e. a contradiction within the entity.
+    # `inconsistent_groups`: groups with more than one distinct `value_col`
     g = qcol(group_col).cast("string")
     v = qcol(value_col).cast("string")
     if transform == "prefix2":
@@ -10638,8 +10233,7 @@ def group_attribute_spread(df, group_col, value_col, transform=None):
 
 
 def numeric_order_check(df, smaller_col, larger_col):
-    # Count rows where a value that must not exceed another one does. Both cast to
-    # double; only rows where BOTH parse are comparable.
+    # Rows where `smaller_col` exceeds the other one; only rows where both parse count.
     a = safe_num(smaller_col)
     b = safe_num(larger_col)
     both = a.isNotNull() & b.isNotNull()
@@ -10664,18 +10258,13 @@ def numeric_order_check(df, smaller_col, larger_col):
 
 
 def population_by_group(df, group_col, cols):
-    # Per distinct `group_col`: row count and, per column, null-rate + distinct
-    # count. The categorical-cut analogue of regime_population_shift -- use it
-    # when the regime boundary is a label (archive vintage, month, record type),
-    # not a date.
+    # Like regime_population_shift, but the cut is a label and not a date.
     cols = [c for c in cols if c in df.columns and c != group_col]
     aggs = [F.count(F.lit(1)).alias("__n")]
     for c in cols:
         miss = qcol(c).isNull() | (F.trim(qcol(c).cast("string")) == "")
         aggs += [
             F.sum(miss.cast("long")).alias(c + "__m"),
-            # approx (HLL): exact per-column countDistinct here is an Expand
-            # union of the full table once per column.
             F.approx_count_distinct(qcol(c)).alias(c + "__d"),
         ]
     rows = (
@@ -10702,9 +10291,7 @@ def population_by_group(df, group_col, cols):
 
 
 def parse_ts_py(x):
-    # Best-effort Python parse of an ISO-ish timestamp string (a Spark
-    # F.min/F.max on a Bronze string column returns a STRING, not a datetime).
-    # Tolerates a space or 'T' separator, a trailing 'Z', and date-only input.
+    # Accepts a space or 'T' separator, a trailing 'Z' and a date without a time.
     if x is None:
         return None
     if isinstance(x, _dt.datetime):
@@ -10727,9 +10314,7 @@ def parse_ts_py(x):
 
 
 def cross_source_overlap(spans):
-    # spans: {source: (min_iso, max_iso)}. Returns the common window shared by
-    # ALL sources (empty if any pair is disjoint) plus each pairwise overlap in
-    # days -- the ceiling on any study that joins these sources on time.
+    # spans: {source: (min_iso, max_iso)} -> window of all sources, overlap days per pair
     def _d(x):
         p = parse_ts_py(x)
         return p.date() if p else None
@@ -10776,8 +10361,7 @@ AREAS = (
 
 
 def area_block(evidence):
-    # One line per area. Each entry lists only what the data showed; an area
-    # with nothing to report says so instead of being left out or assumed.
+    # One line per area; an area with nothing to report says so.
     lines = []
     for a in AREAS:
         items = [str(e) for e in evidence.get(a, []) if e]
@@ -10798,8 +10382,6 @@ def area_block(evidence):
 
 
 def list_tree(root, max_depth=3, cap=400):
-    # Recursive dbutils.fs.ls, depth- and count-capped so an unexpectedly large
-    # Volume directory cannot flood the notebook.
     out = []
     stack = [(root.rstrip("/"), 0)]
     while stack and len(out) < cap:
@@ -10848,8 +10430,7 @@ def sniff_sep(line):
 
 
 def group_delimited(entries):
-    # One group per distinct header line, so files with different columns are
-    # never read through a single header.
+    # One group per distinct header line: columns can differ between files.
     groups = {}
     for e in entries:
         lines = head_lines(e["path"], 1)
@@ -10886,11 +10467,7 @@ def looks_delimited(path):
 
 
 def load_volume_frames(root, max_depth=3, cap=400):
-    # Lists a Volume directory and returns (entries, kinds, frames). One frame
-    # per distinct delimited header (or per JSON / Parquet file set), each with
-    # a `__file` column so multi-file datasets stay separable. When no file has
-    # a recognised extension, extensionless / unknown files whose first line
-    # holds a separator are read as delimited text.
+    # Returns (entries, kinds, frames): one frame per header or file set, with `__file`.
     entries = list_tree(root, max_depth, cap)
     kinds = classify_files(entries)
     delim = kinds.get("delimited", [])
@@ -10916,8 +10493,6 @@ def load_volume_frames(root, max_depth=3, cap=400):
 
 
 def require_frames(frames, root, kinds):
-    # Fail fast with the file-kind counts instead of letting every later loop
-    # run over nothing.
     if not frames:
         counts = {k: len(v) for k, v in kinds.items()}
         raise RuntimeError(
@@ -10955,8 +10530,7 @@ def to_double(name):
 
 
 def profile_frame(df, extra=None):
-    # Rows, per-column missingness and approx distinct in ONE aggregation. extra
-    # maps a name to a further aggregate expression of the same pass.
+    # extra: name -> further aggregate expression of the same pass
     cols = df.columns
     exprs = [F.count(F.lit(1)).alias("__rows")]
     for i, c in enumerate(cols):
@@ -11022,8 +10596,7 @@ def numeric_result(cols, r):
 
 
 def constant_exprs(cols):
-    # {name: aggregate}: true when a column has at most one value. The smallest and
-    # the largest value are equal then; no exact distinct count is needed.
+    # {name: aggregate}: true when a column has at most one value (minimum = maximum)
     return {
         f"same{i}": F.min(qcol(c)).eqNullSafe(F.max(qcol(c)))
         for i, c in enumerate(cols)
@@ -11044,13 +10617,6 @@ def quantiles(df, name, probs=(0.01, 0.25, 0.5, 0.75, 0.99)):
     v = to_double(name)
     q = df.select(v.alias("__v")).where(F.col("__v").isNotNull())
     return dict(zip(probs, q.approxQuantile("__v", list(probs), 0.001), strict=False))
-
-
-def md_table(header, rows):
-    out = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
-    for row in rows:
-        out.append("| " + " | ".join(str(x) for x in row) + " |")
-    return "\n".join(out)
 
 
 def fmt_num(x, nd=4):
@@ -11075,8 +10641,7 @@ def resolve_roles(columns, hints):
 
 
 def longest_text_col(df, cols, n=500):
-    # Fallback when no name hint matches: the string column with the longest
-    # average value in the first n rows.
+    # The string column with the longest average value in the first n rows.
     str_cols = [c for c in cols if dict(df.dtypes).get(c) == "string"]
     if not str_cols:
         return None
@@ -11126,8 +10691,7 @@ def text_stats(df, col):
 
 
 def section_stats(df, col, fraction=1.0, seed=7):
-    # Sections are the pieces between inline heading markers. Computed on a row
-    # sample when fraction < 1.
+    # Sections are the pieces between inline heading markers.
     src = df.select(as_str(col).alias("__t"))
     if fraction < 1.0:
         src = src.sample(fraction=fraction, seed=seed)
@@ -11209,8 +10773,7 @@ def cleaned_length_stats(df, col, fraction=1.0, seed=7):
 
 
 def key_duplicate_profile(df, key_col, vary):
-    # vary: name -> Column expression. For each repeated key, whether the rows
-    # differ in that expression (HLL distinct count, exact for 1 versus more).
+    # vary: name -> expression; does it differ between the rows of a repeated key?
     per = df.groupBy(as_str(key_col).alias("__k")).agg(
         F.count(F.lit(1)).alias("__n"),
         *[F.approx_count_distinct(e).alias(f"__v_{n}") for n, e in vary.items()],
@@ -11503,11 +11066,11 @@ def column_kinds(df):
         "other": [],
     }
     for name, dtype in df.dtypes:
-        if name in PROVENANCE_COLUMNS:
+        if name in GOLD_PROVENANCE_COLUMNS:
             kind = "provenance"
         elif dtype == "boolean":
             kind = "boolean"
-        elif dtype in NUMERIC_DTYPES or dtype.startswith("decimal"):
+        elif dtype in NUMERIC_TYPES or dtype.startswith("decimal"):
             kind = "numeric"
         elif dtype == "string":
             kind = "text"
@@ -11520,9 +11083,7 @@ def column_kinds(df):
 
 
 def table_profile(df):
-    """The profile, the boolean rates and the numeric scan of a table. One query does
-    every check of a column; a wide table takes one query per PROFILE_COLUMN_BATCH
-    columns, so each column is read once."""
+    """The profile, boolean rates and numeric scan of a table, in column batches."""
     kinds = column_kinds(df)
     total, missing, distinct, same = 0, {}, {}, []
     booleans, numerics = {}, {}
@@ -11645,8 +11206,7 @@ def with_target(df, positive_col, negative_col):
 
 
 def flag_vs_label(df, flag_cols):
-    # df has __pos. Per flag: how often the flag is true, how often the positive
-    # class holds when it is true and when it is not (rates only).
+    # df has __pos. Per flag: how often it is true; positive rate when true or not.
     if not flag_cols:
         return {}
     pos = F.col("__pos")
@@ -11680,8 +11240,7 @@ def flag_vs_label(df, flag_cols):
 
 
 def score_vs_label(df, num_cols):
-    # df has __pos. Per numeric column: correlation with the class and the
-    # difference between the missing rate in each class.
+    # df has __pos. Per numeric column: correlation with the class and missing-rate gap.
     if not num_cols:
         return {}
     pos = F.col("__pos")
@@ -11701,7 +11260,7 @@ def score_vs_label(df, num_cols):
     out = {}
     for i, c in enumerate(num_cols):
         corr = r[f"c{i}"]
-        if corr is not None and math.isnan(corr):
+        if corr is not None and _math.isnan(corr):
             corr = None
         miss_pos = (r[f"mp{i}"] or 0.0) / p if p else None
         miss_neg = (r[f"mq{i}"] or 0.0) / q if q else None
@@ -11733,7 +11292,7 @@ def pair_correlations(df, num_cols, threshold=LEAK_CORRELATION):
         (a, b, round(r[f"r{i}"], 4))
         for i, (a, b) in enumerate(pairs)
         if r[f"r{i}"] is not None
-        and not math.isnan(r[f"r{i}"])
+        and not _math.isnan(r[f"r{i}"])
         and abs(r[f"r{i}"]) >= threshold
     ]
     return sorted(found, key=lambda t: -abs(t[2]))
@@ -11746,8 +11305,7 @@ def top_by(table, field, limit=LIST_LIMIT):
 
 
 def coverage_by_source(df, prof, group_col="source_system", limit=40):
-    # Null rate and distinct count of the columns that are partly filled, per
-    # group; a group with one value only gives one row.
+    # Null rate and distinct count of partly filled columns, per group.
     if group_col not in df.columns:
         return {}
     partly = [
@@ -11775,8 +11333,7 @@ def coverage_by_source(df, prof, group_col="source_system", limit=40):
 
 
 def coverage_block(coverage):
-    # Per table: source groups and the columns whose null rate differs between
-    # the groups by the missing gap or more.
+    # Per table: source groups and the columns whose null rate differs between groups.
     lines = []
     for name, groups in coverage.items():
         columns = next(iter(groups.values()))["columns"] if groups else {}
@@ -11824,8 +11381,7 @@ def fill_lines(fill):
 
 
 def share_in_several_groups(df, key_col, group_col):
-    # Keys that appear in more than one group (for example a split), as a count
-    # and as a share of the distinct keys.
+    # Keys that appear in more than one group (for example a split): count and share.
     per_key = (
         df.where(qcol(key_col).isNotNull())
         .groupBy(qcol(key_col))
@@ -11871,7 +11427,7 @@ def profile_block(profiles):
         "empty",
         "const",
     )
-    return md_table(header, rows)
+    return markdown_table(header, rows)
 
 
 def quality_block(profiles):
@@ -11913,7 +11469,7 @@ def key_block(keys):
             )
         )
     header = ("table", "key", "unique", "distinct/rows", "nulls", "dups", "conflicting")
-    return md_table(header, rows)
+    return markdown_table(header, rows)
 
 
 def shape_lists(profile, kinds):
@@ -11996,18 +11552,12 @@ def association_lines(label, flags, scores):
     return "\n".join(lines)
 
 
-# (table, Delta version) -> the profile and the key report of this session, so a table
-# that two sections of a notebook use is read once.
+# (table, Delta version) -> the profile and key report of this session.
 _PROFILED = {}
 
 
 def profile_standard(frames, tables, coverage=True, skip_keys=(), versions=None):
-    """The standard profile of a table group: column kinds, profiles, keys, boolean
-    and numeric rates and, when asked, coverage by source. One line per table. A table
-    in `skip_keys` gets no key report: the exact distinct count of its key candidates
-    reads a table of hundreds of millions of rows again, and the grain gate of the
-    layer has already proved its key. `versions` (table -> name and Delta version)
-    lets a later section use the profile of an earlier one again."""
+    """The standard profile of a table group: kinds, profiles, keys, rates, coverage."""
     kinds = {name: column_kinds(frame) for name, frame in frames.items()}
     profiles, keys, booleans, numerics = {}, {}, {}, {}
     for name, frame in frames.items():
@@ -12054,15 +11604,12 @@ def profile_standard(frames, tables, coverage=True, skip_keys=(), versions=None)
     return kinds, profiles, keys, booleans, numerics, covered
 
 
-def table_version(full):
-    """The name and the current Delta version of a table."""
-    return full, spark.sql(f"DESCRIBE HISTORY {full} LIMIT 1").first()["version"]
-
-
 def open_group(catalog, schema, tables, coverage=True, skip_keys=()):
-    """Read a table group and run the standard profile. Returns the frames and the six
-    profile results (kinds, profiles, keys, booleans, numerics, coverage)."""
-    versions = {name: table_version(f"{catalog}.{schema}.{name}") for name in tables}
+    """Read a table group and run the standard profile; returns frames and results."""
+    full_names = {name: f"{catalog}.{schema}.{name}" for name in tables}
+    versions = {
+        n: (full, delta_version_or_none(full)) for n, full in full_names.items()
+    }
     frames = read_tables(catalog, schema, tables)
     return (
         frames,
@@ -12084,9 +11631,7 @@ def leaking_columns(flags, scores):
 
 
 def class_association(frames, tables, kinds, key_col, label, skip=()):
-    """Flag and numeric association with a class slice (`label` holds `key_col` and
-    `__pos`) for every table whose unique key is `key_col`; the columns in `skip` are
-    left out. Returns the association and the leaking columns per table."""
+    """Flag and numeric association with a class slice, per table keyed by `key_col`."""
     assoc = {}
     for name in tables:
         check = exact_uniqueness(frames[name], [key_col]).get(key_col)
@@ -12153,11 +11698,7 @@ def leak_entries(leaking, prefix="", noun=""):
     ]
 
 
-# Marks in a column name that the standard readiness entries below read; a mark counts
-# only at the start of a word of the name. A column named after a later event cannot be
-# known when the first event happens; a point-in-time column states which version of a
-# row holds; a process column records a decision of the pipeline, not a measured value;
-# a unit suffix tells the same measure twice.
+# Marks in a column name that the standard readiness entries read, at a word start.
 LATER_EVENT_WORDS = (
     "changed",
     "delay",
@@ -12222,16 +11763,12 @@ NO_LABEL_HERE = (
 
 
 def marked_columns(columns, words):
-    """The columns with one of the words at the start of a word of the name, so
-    `version` marks `latest_version` and not `conversion`."""
+    """The columns with one of the words at the start of a word of the name."""
     return [c for c in columns if any(f"_{w}" in f"_{c.lower()}" for w in words)]
 
 
 def profile_readiness(kinds, profiles, numerics, covered):
-    """The readiness entries of the standard profile. Measured: how often a key value
-    repeats, near-unique text, negative values, null rates per source group. Read from
-    the column names only: later-event, point-in-time, process and unit columns. One
-    entry per category; a section's own entry of the same name replaces it."""
+    """The readiness entries of the standard profile; one entry per category."""
 
     def _names(found):
         return ", ".join(f"`{c}`" for c in sorted(found)[:LIST_LIMIT]) or "none"
@@ -12241,7 +11778,7 @@ def profile_readiness(kinds, profiles, numerics, covered):
     for name, p in profiles.items():
         rows = p["rows"] or 0
         distinct = p["distinct"]
-        columns = [c for c in p["null_rate"] if c not in PROVENANCE_COLUMNS]
+        columns = [c for c in p["null_rate"] if c not in GOLD_PROVENANCE_COLUMNS]
         key_cols = [c for c in columns if c.endswith(KEY_SUFFIXES)]
         # rows with a value per distinct value; an empty key repeats nothing
         per_value = {
@@ -12366,10 +11903,7 @@ def export_group(
     figures=None,
     links=True,
 ):
-    """The findings export of a table group: the standard blocks, the readiness and
-    area evidence of the profile, and the extra blocks, readiness entries and evidence
-    a section adds (an extra entry of the same name replaces the standard one).
-    `std` is the profile result of `open_group`."""
+    """The findings export of a table group: standard and extra blocks."""
     kinds, profiles, keys, booleans, numerics, covered = std
     fills = link_fill(profiles) if links else {}
     for name, fill in fills.items():
@@ -12379,7 +11913,7 @@ def export_group(
         names = kinds[name]["timestamp"] + [
             c for c in kinds[name]["text"] if "date" in c.lower()
         ]
-        names = [c for c in names if c not in PROVENANCE_COLUMNS]
+        names = [c for c in names if c not in GOLD_PROVENANCE_COLUMNS]
         date_columns[name] = {c: p["null_rate"][c] for c in names}
         print(name, len(names), "date-like columns")
     if figures is None:
@@ -12462,9 +11996,7 @@ def export_group(
 
 
 def run_groups(catalog, source, sections):
-    """The standard EDA of every plain table group of a notebook: read, profile and
-    export. A section is a dict with `schema`, `nb_key`, `title` and `tables`, and may
-    set `coverage`, `links` and `skip_keys`."""
+    """The standard EDA of every plain table group: read, profile and export."""
     for s in sections:
         print("=" * 90, f"\n{s['nb_key']}: {s['title']}")
         _, *std = open_group(
@@ -12478,8 +12010,7 @@ def run_groups(catalog, source, sections):
 
 
 def link_bias_blocks(catalog, links, bias, links_title, bias_title):
-    """Run the link checks and the spread of rows per key; return the two findings
-    blocks. `bias` is a list of (label, schema, table, key column)."""
+    """Run the link checks and the row spread per key; return two findings blocks."""
     link_results = link_checks(catalog, links)
     print(links_block(link_results))
     spread = {
@@ -12498,9 +12029,7 @@ def link_bias_blocks(catalog, links, bias, links_title, bias_title):
 def frame_intake(
     root, hints, preferred, cap=None, text_fallback=False, raw_lines=0, profile=True
 ):
-    """Read a Samples Volume directory as one frame: file inventory, README texts,
-    the first raw lines, the preferred frame, its column roles and nesting and, when
-    asked, the missingness profile and the constant columns."""
+    """Read a Samples Volume directory as one frame, with inventory and raw lines."""
     entries, kinds, frames = (
         load_volume_frames(root, cap=cap) if cap else load_volume_frames(root)
     )
@@ -12554,8 +12083,7 @@ def frame_intake(
 
 
 def intake_blocks(info, root, unit):
-    """The profile, provenance and structure blocks of a frame read by `frame_intake`,
-    and the missingness line of its data quality block."""
+    """The profile, provenance and structure blocks of a `frame_intake` frame."""
     prof, nested, struct = info["prof"], info["nested"], info["struct"]
     entries, kinds, support = info["entries"], info["kinds"], info["support"]
     paths = len(info["frames"][info["frame"]]["paths"])
@@ -12664,9 +12192,7 @@ def rows_per_table_figure(profiles, filename):
 
 
 def link_integrity(child_df, child_col, parent_df, parent_col, child, parent):
-    """Link check by joins, with no key set on the driver: child keys without a parent
-    key and the rows they hold, parent keys never referenced, and the child rows per
-    parent key."""
+    """Link check by joins: orphan child keys, unused parent keys, rows per parent."""
     ckey = qcol(child_col).cast("string")
     pkey = qcol(parent_col).cast("string")
     per_key = (
@@ -12717,8 +12243,7 @@ def link_integrity(child_df, child_col, parent_df, parent_col, child, parent):
 
 
 def series_continuity(df, table, ts_col, entity_col="location_key"):
-    """continuity_grid of a Gold series table for each source system and step (the
-    `interval_seconds` column); label -> result."""
+    """continuity_grid of a Gold series table for each source system and step."""
     results = {}
     pairs = df.select("source_system", "interval_seconds").distinct().collect()
     for pair in pairs:
@@ -12735,8 +12260,7 @@ def series_continuity(df, table, ts_col, entity_col="location_key"):
 
 
 def link_checks(catalog, checks):
-    """link_integrity for each (child schema, child table, child column, parent schema,
-    parent table, parent column); the list of results."""
+    """link_integrity for each (child, parent) column pair; the list of results."""
     results = []
     for c_schema, c_table, c_col, p_schema, p_table, p_col in checks:
         results.append(
@@ -12758,12 +12282,6 @@ def rows_per_key(df, key_col):
     return {row[key_col]: row["count"] for row in grouped.collect()}
 
 
-def _table(header, rows):
-    lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
-    lines += ["| " + " | ".join(str(c) for c in row) + " |" for row in rows]
-    return "\n".join(lines)
-
-
 def continuity_block(results):
     """Markdown of continuity_grid results: counts and rates only, no series key."""
     rows = []
@@ -12773,7 +12291,8 @@ def continuity_block(results):
         gap = max((v["longest_gap_steps"] for v in per), default=0)
         rows.append((label, len(per), r["coverage_min"], r["coverage_max"], below, gap))
     header = ("series", "series count", "coverage min %", "coverage max %")
-    return _table(header + ("series below 95 %", "longest gap (steps)"), rows)
+    header += ("series below 95 %", "longest gap (steps)")
+    return markdown_table(header, rows)
 
 
 def spatial_block(results):
@@ -12797,7 +12316,7 @@ def spatial_block(results):
         )
         for label, r in results.items()
     ]
-    return _table(header, rows)
+    return markdown_table(header, rows)
 
 
 def order_block(results):
@@ -12807,7 +12326,7 @@ def order_block(results):
         (r["label"], r["comparable_rows"], r["violations"], r["violation_pct"])
         for r in results
     ]
-    return _table(header, rows)
+    return markdown_table(header, rows)
 
 
 def overlap_block(results):
@@ -12841,7 +12360,7 @@ def bias_block(results):
         )
         for label, r in results.items()
     ]
-    return _table(header, rows)
+    return markdown_table(header, rows)
 
 
 def links_block(results):
@@ -12864,14 +12383,13 @@ def links_block(results):
         )
         for r in results
     ]
-    return _table(header, rows)
+    return markdown_table(header, rows)
 
 
 # COMMAND ----------
 
 # DBTITLE 1,EDA -- ML datasets -- limits and pure helpers
-ML_CATALOG = "energy_commerce_retail_media"
-ML_SHARED = "ml_datasets_shared"
+ML_SHARED_SCHEMA = "ml_datasets_shared"
 ML_FIT_STATES = ("fitted", "frozen")
 ML_COLUMN_BATCH = 100
 ML_NEAR_CONSTANT = 0.999
@@ -12882,14 +12400,13 @@ ML_WIKIPEDIA_PREFIX = "wikipedia_lead_component_"
 
 
 def batches(items, size=ML_COLUMN_BATCH):
-    # Lists of at most `size` items: one wide aggregation per list, so that no
-    # single query carries hundreds of expressions.
+    # Lists of at most `size` items, so no query carries hundreds of expressions.
     items = list(items)
     return [items[i : i + size] for i in range(0, len(items), size)]
 
 
 def is_number_type(dtype):
-    return dtype == "boolean" or dtype in NUMERIC_DTYPES or dtype.startswith("decimal")
+    return dtype == "boolean" or dtype in NUMERIC_TYPES or dtype.startswith("decimal")
 
 
 def ml_roles(rows):
@@ -12901,8 +12418,7 @@ def ml_roles(rows):
 
 
 def ml_target_kind(dtype, low, high, distinct):
-    """binary, numeric, text or other: from the column type and, for a number, its
-    smallest and largest value and the number of distinct values."""
+    """binary, numeric, text or other"""
     if dtype == "boolean":
         return "binary"
     if dtype == "string":
@@ -12914,9 +12430,7 @@ def ml_target_kind(dtype, low, high, distinct):
 
 
 def date_gaps(dates):
-    """For {partition: dates}: the number of dates, the usual step in days (the most
-    frequent one), the steps missing (every gap wider than ML_STEP_FACTOR steps) and
-    the longest gap in days."""
+    """Per partition: number of dates, usual step, missing steps, longest gap."""
     out = {}
     for part, values in dates.items():
         days = sorted(set(values))
@@ -12948,13 +12462,12 @@ def ml_number(name):
     return F.expr(f"try_cast(`{name}` AS DOUBLE)")
 
 
-def _finite(x):
-    return x is not None and not math.isnan(x)
+def _is_finite(x):
+    return x is not None and not _math.isnan(x)
 
 
 def ml_target_stats(frame, target, kind):
-    """Per partition: rows, labelled rows, mean (the positive rate of a flag),
-    standard deviation and share of zero; the number of levels of a text target."""
+    """Per partition: rows, labelled rows, mean, deviation, share of zero, levels."""
     value = ml_number(target)
     if kind == "text":
         extra = [F.countDistinct(qcol(target)).alias("levels")]
@@ -12975,8 +12488,7 @@ def ml_target_stats(frame, target, kind):
 
 
 def ml_text_levels(frame, target):
-    """Text target: the share of the top level in train, and for validation and test
-    the share of labelled rows whose level train does not have."""
+    """Text target: share of the top level in train, share of new levels after it."""
     train = frame.where((F.col("partition") == "train") & qcol(target).isNotNull())
     levels = train.groupBy(qcol(target).alias("__level")).count()
     top = levels.agg(F.max("count"), F.sum("count")).first()
@@ -13042,14 +12554,13 @@ def ml_train_edges(train, cols):
 
 
 def ml_feature_shift(frame, edges):
-    """{column: {partition: (mean difference to train in train standard deviations,
-    share of rows outside the train 1st to 99th percentile range)}} for validation
-    and test."""
+    """{column: {partition: (mean shift in train standard deviations, share of rows
+    outside the train 1st to 99th percentile)}}"""
     later = frame.where(F.col("partition").isin("validation", "test"))
     usable = [
         c
         for c, e in edges.items()
-        if _finite(e["std"]) and e["std"] > 0 and e["low"] is not None
+        if _is_finite(e["std"]) and e["std"] > 0 and e["low"] is not None
     ]
     out = {c: {} for c in edges}
     for group in batches(usable):
@@ -13081,7 +12592,7 @@ def ml_target_association(train, cols, target):
         ]
         r = train.agg(*exprs).first().asDict()
         for i, c in enumerate(group):
-            if _finite(r[f"c{i}"]):
+            if _is_finite(r[f"c{i}"]):
                 out[c] = round(r[f"c{i}"], 4)
     return out
 
@@ -13101,8 +12612,7 @@ def ml_date_gaps(frame, time_col):
 
 
 def ml_group_sizes(frame):
-    """Per partition: groups, rows, rows per group (median, 99th percentile, largest)
-    and the share of the rows that the largest group holds."""
+    """Per partition: groups, rows, rows per group and share of the largest group."""
     sizes = (
         frame.where(F.col("group_key").isNotNull())
         .groupBy("partition", "group_key")
@@ -13166,10 +12676,7 @@ def ml_wikipedia_profile(frame, cols, target, kind):
 
 
 def ml_profile_dataset(frame, roles):
-    """The ML EDA results of one dataset frame: target by partition and fold, train
-    columns with one dominant value, shift of the numeric features, correlation with
-    the target, redundant feature pairs, gaps of the time axis and group sizes.
-    `roles` is {role: [columns]} of the feature contract."""
+    """The ML EDA results of one dataset frame; `roles` is {role: [columns]}."""
     dtypes = dict(frame.dtypes)
     targets = [c for c in roles.get("target", []) if c in dtypes]
     target = targets[0] if targets else None
@@ -13232,8 +12739,6 @@ def ml_profile_dataset(frame, roles):
 
 
 def _worst_shifts(shift):
-    # Per column the partition with the largest shift, then the columns with the
-    # largest shifts.
     worst = {
         c: max(parts.items(), key=lambda kv: abs(kv[1][0]))
         for c, parts in shift.items()
@@ -13244,8 +12749,7 @@ def _worst_shifts(shift):
 
 
 def ml_eda_blocks(results):
-    """The findings blocks of {dataset: ml_profile_dataset result}: counts, rates
-    and column names only."""
+    """The findings blocks per dataset: counts, rates and column names only."""
     rows = {k: [] for k in ("target", "text", "folds", "shift", "dominant")}
     rows.update({k: [] for k in ("association", "pairs", "gaps", "groups")})
     rows.update({k: [] for k in ("lead_rows", "lead_effect")})
@@ -13338,7 +12842,9 @@ def ml_eda_blocks(results):
         "lead_rows": "Wikipedia lead components: rows with a lead",
         "lead_effect": "Wikipedia lead components: correlation and shift",
     }
-    blocks = [(titles[k], md_table(headers[k], rows[k])) for k in titles if rows[k]]
+    blocks = [
+        (titles[k], markdown_table(headers[k], rows[k])) for k in titles if rows[k]
+    ]
     contaminated = [f"{r[0]}: {r[2]}" for r in rows["association"] if r[2]]
     gapped = sorted({r[0] for r in rows["gaps"] if r[4]})
     unstable, lagged, misaligned = [], [], []
@@ -13402,16 +12908,15 @@ def ml_eda_blocks(results):
 
 
 def run_ml_eda(eco):
-    """The ML EDA of every fitted dataset of one ecosystem, written to
-    `src/schemas/profiling/ml.md` under the key of the ecosystem."""
+    """The ML EDA of every fitted dataset of one ecosystem, written to `ml.md`."""
     manifest = (
-        spark.table(f"{ML_CATALOG}.{ML_SHARED}.dataset_manifest")
+        spark.table(f"{CATALOG}.{ML_SHARED_SCHEMA}.dataset_manifest")
         .where((F.col("ecosystem") == eco) & F.col("status").isin(*ML_FIT_STATES))
         .collect()
     )
     contract = {}
     for r in (
-        spark.table(f"{ML_CATALOG}.{ML_SHARED}.feature_contract")
+        spark.table(f"{CATALOG}.{ML_SHARED_SCHEMA}.feature_contract")
         .where(F.col("ecosystem") == eco)
         .select("dataset_id", "column_name", "role")
         .collect()
@@ -13420,7 +12925,7 @@ def run_ml_eda(eco):
     results = {}
     for row in sorted(manifest, key=lambda r: r["dataset_id"]):
         ds = row["dataset_id"]
-        frame = spark.table(f"{ML_CATALOG}.{eco}_ml_datasets.dataset_{row['family']}")
+        frame = spark.table(f"{CATALOG}.{eco}_ml_datasets.dataset_{row['family']}")
         frame = frame.where(F.col("dataset_id") == ds)
         results[ds] = ml_profile_dataset(frame, ml_roles(sorted(contract.get(ds, []))))
         r = results[ds]
@@ -13440,17 +12945,16 @@ LANDING_SCHEMA = "bronze"
 LANDING_VOLUME = "landing"
 BRONZE_VOLUME = "datasets"  # Bronze = zstd Parquet folders: <ecosystem>/<table>/<part>/
 BRONZE_ECOSYSTEMS = ("energy", "commerce", "genomics", "literature", "logistics")
-MERGES_PATH = "src/schemas/mappings/bronze_merges.yml"
 
 # The standard gate reports duplicate rows only up to this many rows.
 GATE_DUPLICATE_ROW_LIMIT = 50_000_000
-GATE_DATE_COLUMN = re.compile(
-    r"(^|_)(date|datum|time|timestamp|year|day|month|snapshot)($|_)", re.IGNORECASE
+GATE_DATE_COLUMN = _re.compile(
+    r"(^|_)(date|datum|time|timestamp|year|day|month|snapshot)($|_)", _re.IGNORECASE
 )
 GATE_DATE_TYPES = ("string", "date", "timestamp", "int", "bigint")
 
 # Characters Delta rejects in a column name.
-ILLEGAL_COLUMN_CHARS = re.compile(r"[ ,;{}()\[\]\n\t=.]")
+ILLEGAL_COLUMN_CHARS = _re.compile(r"[ ,;{}()\[\]\n\t=.]")
 
 # COMMAND ----------
 
@@ -13478,8 +12982,7 @@ def remove_files(paths: list[str]) -> None:
 
 
 def landing_files() -> list[str]:
-    """Every file under the landing root, in any folder. A file name that
-    appears twice stops the run (the copy would load twice)."""
+    """Every file under the landing root; a repeated file name stops the run."""
     paths = list_files(landing_root())
     names: dict[str, list[str]] = {}
     for path in paths:
@@ -13491,8 +12994,7 @@ def landing_files() -> list[str]:
 
 
 def claim_files(plan: dict[str, dict[str, list[str]]], seen: set[str]) -> None:
-    """Fail when one file matches two sources; report how many landing files
-    match no dataset of this notebook."""
+    """Fail when one file matches two sources; report the files that match none."""
     owners: dict[str, list[str]] = {}
     for source, datasets in plan.items():
         for path in {p for files in datasets.values() for p in files}:
@@ -13570,9 +13072,7 @@ def bronze_ecosystem(table: str) -> str:
 
 
 def read_bronze_folder(*paths: str) -> DataFrame:
-    """Every Parquet file under the folders. Part folders are plain folders: a file
-    in one is read like a file in the table folder, and no type is taken from a
-    folder name."""
+    """Every Parquet file under the folders; no column is taken from a folder name."""
     return (
         spark.read.option("recursiveFileLookup", "true")
         .option("mergeSchema", "true")
@@ -13587,13 +13087,11 @@ def read_bronze_folder(*paths: str) -> DataFrame:
 
 def load_merges() -> list[dict]:
     """The merged Bronze tables of `bronze_merges.yml`."""
-    with open(os.path.join(repo_root(), MERGES_PATH), encoding="utf-8") as fh:
-        return yaml.safe_load(fh)["merges"]
+    return load_yaml(BRONZE_MERGES_PATH)["merges"]
 
 
 def load_groups(schema: str) -> dict[str, tuple[str, str | None, str]]:
-    """Staged dataset table -> (merged table, discriminator, value) for the
-    merges that a loader builds from the landing files."""
+    """Staged table -> (merged table, discriminator, value) of the merges at load."""
     return {
         part: (m["table"], m["discriminator"], value)
         for m in load_merges()
@@ -13611,7 +13109,7 @@ def sanitize_columns(df):
     """Replace the characters Delta rejects in a column name; values stay."""
     renames: dict[str, str] = {}
     for name in df.columns:
-        clean = re.sub(r"_+", "_", ILLEGAL_COLUMN_CHARS.sub("_", name)).strip("_")
+        clean = _re.sub(r"_+", "_", ILLEGAL_COLUMN_CHARS.sub("_", name)).strip("_")
         if clean != name:
             renames[name] = clean
     final = [renames.get(name, name) for name in df.columns]
@@ -13623,8 +13121,7 @@ def sanitize_columns(df):
 
 
 def stage_parquet(df, staged: str, final: str, expected_rows, keys=()) -> int:
-    """Write the frame as zstd Parquet to the staging folder and return its rows;
-    fail when they are not `expected_rows`."""
+    """Write the frame to the staging folder; fail when the row count is wrong."""
     dbutils.fs.rm(staged, True)
     writer = df.write.mode("overwrite").option("compression", "zstd")
     (writer.partitionBy(*keys) if keys else writer).parquet(staged)
@@ -13642,10 +13139,8 @@ def write_bronze(
     part: str | None = None,
     expected_rows: int | None = None,
 ) -> int:
-    """Write the frame as zstd Parquet to the folder of a table, or of one part of it,
-    and return the row count. The files go to a staging folder first. The folder of
-    the table (or part) is replaced only when the staged rows are above zero and
-    equal `expected_rows`; a repeat load replaces the same folder, never adds."""
+    """Replace the folder of a table or of one part and return the row count; the old
+    folder stays when the staged rows are zero or differ from `expected_rows`."""
     final = bronze_folder(ecosystem, table, part)
     staged = bronze_folder(ecosystem, table, part, staging=True)
     rows = stage_parquet(df, staged, final, expected_rows)
@@ -13660,8 +13155,7 @@ def write_bronze(
 
 
 def loaded_files(folder: str) -> dict[str, list[str]]:
-    """Source file name -> the folders that hold its rows, under an existing folder
-    (`.../load_file=<name>/`, written by `write_bronze_files`)."""
+    """Source file name -> its folders `load_file=<name>` under an existing folder."""
     found: dict[str, list[str]] = {}
     for item in dbutils.fs.ls(folder):
         if not item.isDir():
@@ -13676,8 +13170,7 @@ def loaded_files(folder: str) -> dict[str, list[str]]:
 
 
 def bronze_files(ecosystem: str, table: str, part: str | None = None) -> dict:
-    """`loaded_files` of a table or one part of it; empty when there is no folder.
-    A folder with an entry was written by the loader."""
+    """`loaded_files` of a table or one part of it; empty when there is no folder."""
     if table not in bronze_tables():
         return {}
     if part and part not in sub_folders(bronze_folder(ecosystem, table)):
@@ -13697,12 +13190,8 @@ def write_bronze_files(
     expected_rows: int,
     stale: frozenset = frozenset(),
 ) -> list[tuple[str, int]]:
-    """Add or replace by source file name. `df` has the column `load_file` and, for
-    a table with part folders, `part_dir`. The rows of each file go to their own
-    folder `<table>[/<part>]/load_file=<name>/`: a new name is added, a known name
-    is replaced, other names stay, `stale` names are removed. Loose files in a
-    written folder (the earlier layout) are removed, so no row is there twice.
-    Returns (folder, rows now in it)."""
+    """Add or replace by source file name (`load_file`): other files stay, `stale` names
+    are removed. Returns (folder, rows now in it)."""
     final = bronze_folder(ecosystem, table)
     staged = bronze_folder(ecosystem, table, staging=True)
     keys = [c for c in ("part_dir", "load_file") if c in df.columns]
@@ -13756,10 +13245,8 @@ def write_bronze_files(
 
 
 def bronze_gate(path: str, source_rows: int | None = None) -> dict:
-    """The standard gate over one written folder, whole folder and no sample: row
-    count against the source count, date range, null rate per column, duplicate rows
-    (up to GATE_DUPLICATE_ROW_LIMIT rows). `error` is set for zero rows, a row count
-    that differs from the source, or a `_corrupt_record` value."""
+    """The standard gate over one written folder; `error` is set for zero rows, a row
+    count that differs from the source, or a `_corrupt_record` value."""
     df = read_bronze_folder(path)
     columns = df.columns
     dates = [

@@ -40,7 +40,7 @@ REBUILD = ()
 
 # DBTITLE 1,Run identity and session time zone
 rid = ml_run_id()
-set_utc_session()
+ensure_utc_session()
 
 # COMMAND ----------
 

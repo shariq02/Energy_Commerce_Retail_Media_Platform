@@ -12,23 +12,8 @@
 # MAGIC
 # MAGIC **Date:** September 2026
 # MAGIC
-# MAGIC **Purpose:** the reusable ML-dataset plumbing, the build of a dataset, the post-
-# MAGIC build inspection and the zone-weather computations, pulled into every ML notebook
-# MAGIC with `%run ../_ml_lib` (the path follows the folder of the notebook). Definitions
-# MAGIC only; the one read at import is the dataset spec file. The caller owns `spark`.
-# MAGIC
-# MAGIC Covers the spec file, family dataset tables, date lags, causal gap fill, fitted
-# MAGIC imputers, split rules, registry tables and the hard-fail gate. The build of a
-# MAGIC dataset: check the spec against the frames, write the assembled rows with their
-# MAGIC partition columns once, declare the contract, store the partition manifest, drop
-# MAGIC columns by the null rule, fit the imputers of the final fit and of every fold on the
-# MAGIC training rows only, apply the final fit, record the fitted parameters and write the
-# MAGIC final rows. A run builds only the datasets that are out of date: the manifest holds
-# MAGIC the build fingerprint of each dataset (`build_fingerprint`, `stale_datasets`).
-# MAGIC The inspection of a built table (`inspect_ml_table`,
-# MAGIC `write_ml_findings`) with the label-proxy checks. The cell, unit-weight and zone-day
-# MAGIC computations of the zone weather (ERA5 wind cells and DWD radiation stations). Gold
-# MAGIC is read, never changed.
+# MAGIC **Purpose:** shared functions of the ML dataset notebooks: spec file, splits,
+# MAGIC imputers, dataset build, inspection and zone weather. Definitions only.
 
 # COMMAND ----------
 
@@ -38,15 +23,13 @@
 # COMMAND ----------
 
 # DBTITLE 1,Imports
+# the names of `_common` are here already
 import copy as _copy
-import datetime as _dt
 import hashlib as _hashlib
 import json as _json
-import re as _re
 
-from pyspark.sql import DataFrame
-from pyspark.sql import functions as F
-from pyspark.sql.window import Window
+import numpy as np
+import pandas as pd
 
 # COMMAND ----------
 
@@ -60,9 +43,8 @@ def apply_defaults(
     merged_keys: tuple = (),
     skip: str | None = None,
 ) -> None:
-    """Put the default keys under each entry of a spec file; the entry's own value wins.
-    A key in `merged_keys` holds a dict that merges one level. An entry with a true
-    value under the key `skip` gets nothing."""
+    """Put the default keys under each entry (its own value wins); `merged_keys` merge
+    one level, an entry with a true `skip` key gets nothing."""
     for entry in entries.values():
         if skip and entry.get(skip):
             continue
@@ -76,7 +58,6 @@ def apply_defaults(
 # COMMAND ----------
 
 # DBTITLE 1,Configuration constants
-ML_STAGE = "ml"
 ML_SCHEMAS = {
     "energy": "energy_ml_datasets",
     "commerce": "commerce_ml_datasets",
@@ -84,7 +65,7 @@ ML_SCHEMAS = {
     "logistics": "logistics_ml_datasets",
     "literature": "literature_ml_datasets",
 }
-ML_SHARED_SCHEMA = "ml_datasets_shared"
+ECOSYSTEMS = tuple(ML_SCHEMAS)
 ML_SHARED_TABLES = (
     "dataset_manifest",
     "partition_manifest",
@@ -108,9 +89,7 @@ SCHEMA_OBJECT_QUOTA = 100
 SCHEMA_OBJECT_WARN = 80
 SCHEMA_OBJECT_STOP = 95
 DATASET_VERSION = "v1"
-# Raise it in the change that alters what the build writes into a dataset (the fit,
-# the null rule, the split, the contract). Every build fingerprint holds it, so the
-# next run builds all datasets again; a test names the functions that decide it.
+# raise it when the build writes other values: all datasets are then built again
 BUILD_LOGIC_VERSION = 1
 # `REBUILD = (REBUILD_ALL,)` in a build notebook builds all of its datasets
 REBUILD_ALL = "all"
@@ -121,10 +100,9 @@ CATEGORY_MAX_LEVELS = 2000
 PARTITION_COLUMNS = ("partition", "fold_id", "group_key", "diagnostic_group")
 FIT_KEYS = ("group_cols", "fold_mode", "calendar_key", "date_col", "impute")
 MIN_REALISED_LAG_DAYS = 2
-PROJECT_TIMEZONE = "Europe/Berlin"
+# the four transmission zones of Germany
+TRANSMISSION_ZONES = ("fifty_hertz", "amprion", "tennet_de", "transnetbw")
 
-# Null classes: structural, declared gap, missing static attribute, absent by
-# definition, pipeline defect, target or label.
 NULL_CLASSES = ("A", "B", "C", "D", "E", "F")
 
 # Columns that are entirely null in Gold (pipeline defects); never an input.
@@ -134,8 +112,7 @@ CLASS_E_COLUMNS = (
     "forecast_issue_timestamp",
 )
 
-# Upper bound in hours for a causal gap fill; the final limits come from the gap
-# limit evaluation and are stored as rows of imputer_parameters (dataset gap_limits).
+# upper bound in hours; the final limits are in imputer_parameters (gap_limits)
 GAP_LIMIT_CAPS_HOURS = {
     "air_temperature": 3,
     "dew_point_temperature": 3,
@@ -149,8 +126,6 @@ GAP_LIMIT_CAPS_HOURS = {
     "soil_temperature": 6,
     "smard_quarter_hour": 1,
 }
-# Never filled: precipitation, radiation, sunshine duration, gusts, present
-# weather codes and Honda increments.
 NEVER_FILLED = (
     "precipitation",
     "global_radiation",
@@ -162,10 +137,8 @@ NEVER_FILLED = (
     "honda_increment",
 )
 
-# Split calendars: (start, end) per partition; end None means open. All values come
-# from the spec file. `dataset_calendars` holds calendars that one dataset owns: only
-# that dataset hashes them into its build fingerprint (`build_fingerprint`), so a
-# change there rebuilds no other dataset. The block `calendars` is hashed by all.
+# (start, end) per partition, end None is open; a change in `dataset_calendars`
+# rebuilds only the dataset that owns the calendar
 _DATASET_CALENDARS = ML_SPEC.get("dataset_calendars", {})
 _ALL_CALENDARS = {**ML_SPEC["calendars"], **_DATASET_CALENDARS}
 SPLIT_CALENDARS = {
@@ -260,9 +233,7 @@ def with_ecosystem(df: DataFrame, ecosystem: str) -> DataFrame:
 
 
 def create_ml_registry_table(name: str, ddl: str, ecosystem: str) -> str:
-    """Create a registry table if it is missing and add the columns of its DDL that
-    the stored table lacks (a column added to `REGISTRY_DDL` reaches the tables of
-    earlier runs here); returns its full name."""
+    """Create a registry table or add its missing DDL columns; returns its full name."""
     full = ml_fqn(name, ecosystem)
     table_ddl = ddl_with_ecosystem(ddl) if name in ML_SHARED_TABLES else ddl
     spark.sql(f"CREATE TABLE IF NOT EXISTS {full} ({table_ddl}) USING delta")
@@ -279,8 +250,7 @@ def create_ml_registry_table(name: str, ddl: str, ecosystem: str) -> str:
 
 
 def ensure_registry_columns() -> None:
-    """The registry tables exist with every column of `REGISTRY_DDL`; the build and the
-    gate call it first, so no run of the setup notebook is needed after a new column."""
+    """Create the registry tables and their missing columns."""
     for name, ddl in REGISTRY_DDL.items():
         create_ml_registry_table(name, ddl, "energy")
 
@@ -293,9 +263,7 @@ def ml_run_id() -> str:
 
 # DBTITLE 1,Registry table definitions (created by 00_ml_setup)
 REGISTRY_DDL = {
-    # one row per dataset: the identity, the family table, the freeze and the split
-    # specification (split_family, split_rule, the calendar and the fold scheme) and
-    # the fingerprint of the build that wrote its rows (empty until the build ends)
+    # one row per dataset; the build fingerprint is empty until the build ends
     "dataset_manifest": (
         "dataset_id string, dataset_version string, ecosystem string, "
         "family string, capability string, grain_key array<string>, "
@@ -338,8 +306,7 @@ REGISTRY_DDL = {
         "detail string, run_id string, run_at timestamp"
     ),
 }
-# Column roles and the clocks a feature may declare. A load clock is never a
-# feature; realised observations need lag_days >= MIN_REALISED_LAG_DAYS.
+# a realised observation needs lag_days >= MIN_REALISED_LAG_DAYS
 CONTRACT_ROLES = (
     "key",
     "time",
@@ -388,108 +355,15 @@ def grain_key(*cols: str):
 # COMMAND ----------
 
 # DBTITLE 1,Hard-fail gate
-
-
-# The audit and watermark rows go through the Silver buffers: one commit each, or one
-# per table inside `batched_logs()` (`start_log_batch`, `flush_log_batch`,
-# `stop_log_batch` and `batched_logs` are in the Silver library). The Silver writers
-# are kept under their own names here: the gate notebook defines its own `audit`.
-_silver_audit = audit
-_silver_watermark = watermark
+# `record_check`, `check` and `assert_unique_grain` are in `_common`.
 
 
 def log_watermark(
     rid: str, source: str, component: str, rows_written: int | None, started
 ) -> None:
     """One COMPLETE row for a finished write."""
-    _silver_watermark(
-        component, source, rows_written, "COMPLETE", rid, started, stage=ML_STAGE
-    )
+    watermark(component, source, rows_written, "COMPLETE", rid, started, stage=ML_STAGE)
     log_now()
-
-
-def record_check(
-    component: str,
-    source: str,
-    metric_name: str,
-    condition: bool,
-    *,
-    detail: str = "",
-    metric_value: float | None = None,
-    rid: str,
-) -> str:
-    """Log a check to the audit table with stage='ml' without raising."""
-    status = "PASS" if condition else "FAIL"
-    _silver_audit(
-        component,
-        source,
-        metric_name,
-        metric_value,
-        status=status,
-        error=detail or None,
-        rid=rid,
-        stage=ML_STAGE,
-    )
-    log_now()
-    return status
-
-
-def check(
-    component: str,
-    source: str,
-    metric_name: str,
-    condition: bool,
-    *,
-    detail: str = "",
-    metric_value: float | None = None,
-    rid: str,
-) -> None:
-    """Same mechanism as Gold's check(), logged with stage='ml'."""
-    record_check(
-        component,
-        source,
-        metric_name,
-        condition,
-        detail=detail,
-        metric_value=metric_value,
-        rid=rid,
-    )
-    if not condition:
-        flush_log_batch()  # the held rows are stored before the failure stops the run
-        raise RuntimeError(
-            f"ML GATE FAILED: {component}.{metric_name} -- {detail or 'no detail given'}"
-        )
-
-
-def assert_unique_grain(
-    df: DataFrame,
-    key_cols: list[str],
-    *,
-    component: str,
-    source: str,
-    rid: str,
-    partition_col: str | None = None,
-) -> int | None:
-    """Fail on a repeated grain key. With `partition_col` the same pass also counts
-    the rows of the used partitions and returns that count."""
-    per_key_aggs = [F.count("*").alias("_rows")]
-    total_aggs = [F.sum((F.col("_rows") > 1).cast("int")).alias("dup")]
-    if partition_col:
-        used = F.col(partition_col).isin(*USED_PARTITIONS).cast("int")
-        per_key_aggs.append(F.sum(used).alias("_used"))
-        total_aggs.append(F.sum("_used").alias("used"))
-    total = df.groupBy(*key_cols).agg(*per_key_aggs).agg(*total_aggs).first()
-    dup_n = int(total["dup"] or 0)
-    check(
-        component,
-        source,
-        "grain_duplicate_keys",
-        dup_n == 0,
-        detail=f"key_cols={key_cols} duplicate_groups={dup_n}",
-        metric_value=float(dup_n),
-        rid=rid,
-    )
-    return int(total["used"] or 0) if partition_col else None
 
 
 def assert_no_forbidden_columns(
@@ -552,9 +426,7 @@ def _quota_guard(full: str, ecosystem: str) -> None:
 
 
 def reopen_family(dataset_id: str) -> None:
-    """Make the family table of a dataset writable again: every manifest row of the
-    family leaves the frozen state. The gate freezes the family again at its next
-    Delta version."""
+    """Take every manifest row of the family out of the frozen state."""
     spec = dataset_spec(dataset_id)
     eco = spec["ecosystem"]
     where = ecosystem_predicate(eco, f"family = '{spec['family']}'")
@@ -600,13 +472,6 @@ def _ml_delta_rows(table: str) -> int | None:
         return None
 
 
-def delta_version_or_none(full: str) -> int | None:
-    """The current Delta version of a table; None for a table that does not exist."""
-    if not spark.catalog.tableExists(full):
-        return None
-    return spark.sql(f"DESCRIBE HISTORY {full} LIMIT 1").first()["version"]
-
-
 def write_ml(
     df: DataFrame,
     table: str,
@@ -642,9 +507,8 @@ def write_dataset_rows(
     component: str,
     rid: str,
 ) -> int | None:
-    """Replace the rows of one dataset in its family table; the other datasets of
-    the family are untouched. The first write creates the table; a later write may
-    add columns (mergeSchema). The caller adds the provenance columns."""
+    """Replace only the rows of one dataset in its family table; the caller adds the
+    provenance columns."""
     ecosystem = dataset_spec(dataset_id)["ecosystem"]
     table = dataset_table(dataset_id)
     full = ml_fqn(table, ecosystem)
@@ -670,8 +534,7 @@ def write_dataset_rows(
 
 
 def read_dataset(dataset_id: str) -> DataFrame:
-    """The rows of one dataset from its family table (the other datasets of the
-    family are filtered out)."""
+    """The rows of one dataset from its family table."""
     spec = dataset_spec(dataset_id)
     return spark.table(ml_fqn(dataset_table(dataset_id), spec["ecosystem"])).filter(
         F.col("dataset_id") == dataset_id
@@ -690,16 +553,14 @@ _REGISTRY_COLUMNS = {}
 
 
 def registry_columns(full: str) -> list[str]:
-    """The columns of a registry table, read once for each table in a session: only
-    `create_ml_registry_table` changes them, and it clears the stored list."""
+    """The columns of a registry table, read once per session."""
     if full not in _REGISTRY_COLUMNS:
         _REGISTRY_COLUMNS[full] = spark.table(full).columns
     return _REGISTRY_COLUMNS[full]
 
 
 def replace_rows(df: DataFrame, table: str, *, ecosystem: str, predicate: str) -> None:
-    """Replace only the registry rows matching the predicate (of this ecosystem in a
-    shared table)."""
+    """Replace only the registry rows of the predicate (and of this ecosystem)."""
     full = ml_fqn(table, ecosystem)
     cols = registry_columns(full)
     where = predicate
@@ -722,8 +583,7 @@ def replace_rows(df: DataFrame, table: str, *, ecosystem: str, predicate: str) -
 
 
 def split_columns(dataset_id: str) -> tuple:
-    """The split part of a manifest row, from the spec file: split family, rule,
-    the six calendar dates, embargo days, hash seed, fold scheme and notes."""
+    """The split part of a manifest row, from the spec file."""
     spec = dataset_spec(dataset_id)
     split = spec.get("split")
     if not split:
@@ -746,8 +606,7 @@ def split_columns(dataset_id: str) -> tuple:
 
 
 def register_dataset(dataset_id: str, status: str | None = None) -> None:
-    """The manifest row of a dataset from the spec file: identity, family, grain,
-    declared status, split specification. The freeze columns start unfrozen."""
+    """The manifest row of a dataset from the spec file, not frozen."""
     spec = dataset_spec(dataset_id)
     row = spark.createDataFrame(
         [
@@ -783,9 +642,8 @@ def register_dataset(dataset_id: str, status: str | None = None) -> None:
 def set_dataset_statuses(
     changes: list[tuple[str, str, str]], fingerprints: dict | None = None
 ) -> None:
-    """changes: (dataset_id, ecosystem, status). One UPDATE of the manifest for each
-    ecosystem and status; `fingerprints` (dataset id -> build fingerprint) go into the
-    same UPDATE."""
+    """One manifest UPDATE per ecosystem and status; changes: (dataset_id, ecosystem,
+    status), `fingerprints`: dataset id -> build fingerprint."""
     by_target = {}
     for dataset_id, ecosystem, status in changes:
         by_target.setdefault((ecosystem, status), []).append(dataset_id)
@@ -801,8 +659,7 @@ def set_dataset_statuses(
 
 
 def _canonical(value):
-    """The value with every dict sorted by the text of its keys (a key that the file
-    reader made a number or a flag does not stop the sort)."""
+    """The value with every dict sorted by the text of its keys."""
     if isinstance(value, dict):
         items = sorted(value.items(), key=lambda item: str(item[0]))
         return {str(k): _canonical(v) for k, v in items}
@@ -818,13 +675,8 @@ def _short_hash(value) -> str:
 
 
 def build_fingerprint(dataset_id: str, frame: DataFrame | None = None) -> str:
-    """What the stored build of a dataset depends on: its entry in the spec file (the
-    notes are text only), the calendars and cutoffs, the constants of the fit and
-    `BUILD_LOGIC_VERSION`. With the assembled frame, a hash of its column names and
-    types follows after a dot: a feature added in a notebook changes the fingerprint
-    although the spec file does not change. A notebook change that alters only values
-    is not seen: raise `build_revision` of the dataset in the spec file. A calendar of
-    `dataset_calendars` is hashed with the dataset that names it, and with no other."""
+    """Hash of what the build of a dataset depends on, with the frame also its columns.
+    A notebook change of values only is not seen: raise `build_revision` in the spec."""
     spec = {k: v for k, v in dataset_spec(dataset_id).items() if k != "notes"}
     named = {(spec.get("split") or {}).get("calendar")}
     named.add((spec.get("fit") or {}).get("calendar_key"))
@@ -852,8 +704,7 @@ def build_fingerprint(dataset_id: str, frame: DataFrame | None = None) -> str:
 
 
 def stale_datasets(current: dict) -> list[str]:
-    """The datasets of `current` (dataset id -> build fingerprint) whose manifest row
-    holds another fingerprint or none, in the order of `current`."""
+    """The datasets of `current` whose stored fingerprint is another one or none."""
     stored = {}
     for ecosystem in sorted({dataset_spec(d)["ecosystem"] for d in current}):
         rows = (
@@ -866,9 +717,7 @@ def stale_datasets(current: dict) -> list[str]:
 
 
 def selected_by_rebuild(dataset_id: str, rebuild: tuple) -> bool:
-    """True when the REBUILD tuple of a notebook leaves the dataset to the build: the
-    tuple is empty (the build picks the datasets that are out of date), or it names
-    the dataset, or it holds `REBUILD_ALL`."""
+    """True when REBUILD is empty, names the dataset or holds `REBUILD_ALL`."""
     return not rebuild or REBUILD_ALL in rebuild or dataset_id in rebuild
 
 
@@ -878,9 +727,8 @@ def register_null_classes(
     rows: list[tuple],
     rates: dict | None = None,
 ) -> None:
-    """rows: (column_name, null_class, method, parameters_dict_or_None). rates, when
-    given: column_name -> (null rate of the training rows, decision); a column
-    without an entry keeps both empty. The rates go into the same write."""
+    """rows: (column_name, null_class, method, parameters or None); rates: column_name
+    -> (null rate of the training rows, decision)."""
     evaluated = now_utc() if rates is not None else None
     rates = rates or {}
     data = [
@@ -966,8 +814,7 @@ def record_imputers(
     fit_partition: str = "train",
     split_version: str = SPLIT_VERSION,
 ) -> None:
-    """folds: (fold_id, rows, fit_rows) per fold, rows as in `record_imputer`. All
-    folds go into one write; only the listed fold ids are replaced."""
+    """folds: (fold_id, rows, fit_rows), rows as in `record_imputer`; one write."""
     data = [
         (
             dataset_id,
@@ -1031,8 +878,7 @@ def partition_manifest_rows(
 
 
 def write_partition_manifests(manifests: dict[str, DataFrame], ecosystem: str) -> None:
-    """manifests: id -> rows of `partition_manifest_rows`. All ids go into one write;
-    only these ids at this split version are replaced."""
+    """manifests: id -> rows of `partition_manifest_rows`; one write."""
     frames = list(manifests.values())
     rows = frames[0]
     for frame in frames[1:]:
@@ -1058,8 +904,7 @@ def read_partition_manifest(dataset_id: str, ecosystem: str) -> DataFrame:
 
 
 def calendar_partition(date_col: str, calendar_key: str):
-    """train / embargo / validation / embargo / test / excluded by local date. A row
-    without a date is excluded: no date means no place on the calendar."""
+    """The partition by local date; a row without a date is excluded."""
     cal = SPLIT_CALENDARS[calendar_key]
     emb = EMBARGO_DAYS[calendar_key]
     d = F.col(date_col).cast("date")
@@ -1145,8 +990,7 @@ def partition_for_date_py(date_iso: str, calendar_key: str) -> str:
 
 
 def rolling_train_condition(date_col: str, calendar_key: str, k: int):
-    """The training rows of rolling fold k: the train partition before the block
-    start, less the embargo."""
+    """The training rows of rolling fold k: before the block start, less the embargo."""
     a, _b = ROLLING_BLOCKS[calendar_key][k]
     emb = EMBARGO_DAYS[calendar_key]
     d = F.col(date_col).cast("date")
@@ -1169,8 +1013,7 @@ def _calendar_columns(df: DataFrame, split: dict, date_col: str, calendar_key: s
 
 
 def _user_cutoff_partition(base, split: dict):
-    """Train users before the evaluation start, other users from it; the rest is
-    excluded. A cutoff name refers to the spec cutoffs."""
+    """Train users before the evaluation start, other users from it, rest excluded."""
     temporal = split.get("temporal") or {}
     group_cols = split["group_cols"]
     p = user_partition(group_cols)
@@ -1293,8 +1136,7 @@ def _partition_source_defined(df: DataFrame, split: dict) -> DataFrame:
     )
     share = split.get("validation_percent")
     if share:
-        # the source gives no validation rows: a hash share of its train rows,
-        # chosen by whole groups (a gene or a protein) when the spec names them
+        # no validation rows in the source: a hash share of train, by whole groups
         bucket = user_hash_bucket(
             split.get("validation_group_cols", split["group_cols"])
         )
@@ -1320,9 +1162,7 @@ _PARTITION_RULES = {
 
 
 def partition_frame(df: DataFrame, dataset_id: str) -> DataFrame:
-    """The frame with `partition`, `fold_id`, `group_key` and `diagnostic_group`,
-    from the split rule of the dataset in the spec file. The frame holds the grain
-    columns and every column the rule names."""
+    """Add the partition, fold and group columns by the split rule of the dataset."""
     split = dataset_spec(dataset_id)["split"]
     rule = split["rule"]
     if rule not in _PARTITION_RULES:
@@ -1376,9 +1216,7 @@ REQUIRED_SPEC_KEYS = (
 
 
 def spec_problems(dataset_id: str, columns) -> list[str]:
-    """What the spec file declares for a dataset that its frame cannot serve: a
-    missing key, an unknown rule or calendar, a column that a rule reads and the
-    frame lacks. Nothing is read from Spark."""
+    """The problems between the spec entry of a dataset and the columns of its frame."""
     spec = ML_SPEC["datasets"].get(dataset_id)
     if spec is None:
         return [f"{dataset_id}: not in the spec file"]
@@ -1448,8 +1286,7 @@ def spec_problems(dataset_id: str, columns) -> list[str]:
 
 
 def dropped_feature_problems(columns_by_dataset: dict) -> list[str]:
-    """The features that a model task leaves out (`drop` of its fit specification) and
-    that the frame of its dataset lacks: a wrong name would leave out nothing."""
+    """The names under `drop` of a model task that its dataset frame lacks."""
     tasks = load_yaml("src/schemas/mappings/model_tasks.yml")["tasks"]
     return [
         f"{task_id}: {name} is no column of {task['dataset_id']}"
@@ -1468,9 +1305,7 @@ def require_dropped_features(frames: dict) -> None:
 
 
 def write_dataset_partitions(assembled: DataFrame, dataset_id: str) -> None:
-    """Store the partition manifest of a dataset from its partitioned frame, with the
-    diagnostic manifests of the dataset (held-out zone runs, by calendar), in one
-    write."""
+    """Store the partition manifest and the diagnostic manifests of a dataset."""
     spec = dataset_spec(dataset_id)
     split = spec["split"]
     manifests = {
@@ -1555,8 +1390,7 @@ def add_timestamp_lags(
 
 
 def require_unique_rows(df: DataFrame, keys: list[str], what: str) -> None:
-    """Stop when two rows of `df` share a key: a join or a pivot that reads them would
-    pick one of the rows at random."""
+    """Stop when two rows of `df` share a key."""
     repeated = df.groupBy(*keys).count().filter(F.col("count") > 1).limit(1).count()
     if repeated:
         raise RuntimeError(f"{what}: more than one row for a key of {keys}")
@@ -1570,10 +1404,8 @@ def asof_join_before_day(
     left_date: str,
     right_date: str,
 ) -> DataFrame:
-    """Every left row gets the columns of the latest right row of the same keys on a
-    day before its own date (never the same day); a left row without an earlier right
-    row keeps them null. The right rows of one key and day must be unique; the call
-    stops when they are not."""
+    """Every left row gets the latest right row of its keys from an earlier day, never
+    the same day; stops when a right key and day repeats."""
     require_unique_rows(right, [*keys, right_date], "as-of join, right rows")
     values = [c for c in right.columns if c not in (*keys, right_date)]
     day, marker, carried = "_asof_day", "_asof_is_left", "_asof_values"
@@ -1600,9 +1432,8 @@ def asof_join_before_day(
 
 
 def weather_daily_wide(daily: DataFrame, pairs: list[tuple[str, str]]) -> DataFrame:
-    """The long rows of `weather_daily` of one source as one row per place and local
-    date, one column `weather_<variable>_<statistic>` per (variable, statistic) pair.
-    The call stops when two rows share place, date, variable and statistic."""
+    """`weather_daily` of one source as one row per place and local date, with columns
+    `weather_<variable>_<statistic>`; stops when a key repeats."""
     wanted = daily.filter(
         F.col("variable").isin(*{variable for variable, _ in pairs})
         & F.col("statistic").isin(*{statistic for _, statistic in pairs})
@@ -1658,8 +1489,7 @@ OVERDUE_STATUSES = ("shipped", "invoiced", "processing", "approved", "created")
 
 
 def overdue_order(orders: DataFrame):
-    """True for an order that was never delivered, is still on its way and has an
-    estimated date before the end of the data (the last delivery in the table)."""
+    """True for an order on its way with an estimated date before the last delivery."""
     data_end = orders.agg(
         F.max(F.to_date("delivered_to_customer_timestamp_local"))
     ).first()[0]
@@ -1699,10 +1529,8 @@ def causal_fill(
     method: str = "locf",
     climatology: DataFrame | None = None,
 ) -> DataFrame:
-    """Fill a null with earlier values only, up to cap_hours after the last
-    observation. Adds `<v>_filled` and `<v>_gap_hours`; original in `<v>_raw`.
-    Methods: locf, locf_diurnal (needs climatology keys + hour_of_day, month,
-    climatology_value), linear_extrapolation."""
+    """Fill a null from earlier values only, up to cap_hours; adds `<v>_filled`,
+    `<v>_gap_hours` and `<v>_raw`. Methods: locf, locf_diurnal, linear_extrapolation."""
     v = value_col
     w = Window.partitionBy(*keys).orderBy(ts_col)
     wc = w.rowsBetween(Window.unboundedPreceding, 0)
@@ -1796,8 +1624,7 @@ GAP_LIMIT_DATASET = "gap_limits"
 
 
 def load_gap_limits(ecosystem: str = "energy") -> dict:
-    """Final limits from the evaluation rows of imputer_parameters when present,
-    else the caps. A row holds the cap, the final limit and the scores as JSON."""
+    """The final gap limits of imputer_parameters when present, else the caps."""
     limits = dict(GAP_LIMIT_CAPS_HOURS)
     full = ml_fqn("imputer_parameters", ecosystem)
     if spark.catalog.tableExists(full):
@@ -1830,8 +1657,7 @@ def null_rates(df: DataFrame, cols: list[str] | None = None) -> dict:
 
 
 def count_rows(frame: DataFrame, **conditions) -> dict:
-    """The rows of a frame and, for each named condition, the rows that meet it, in one
-    pass: {"rows": n, name: n_of_name}. A row whose condition is null does not meet it."""
+    """{"rows": n, name: rows that meet the named condition}, in one pass."""
     row = frame.agg(
         F.count(F.lit(1)).alias("rows"),
         *[
@@ -1879,12 +1705,6 @@ def apply_category_levels(
     )
 
 
-def _np():
-    import numpy as np
-
-    return np
-
-
 def static_impute_scores(
     pdf,
     target: str,
@@ -1895,9 +1715,7 @@ def static_impute_scores(
     mask_fraction: float = 0.2,
     k: int = 5,
 ) -> dict:
-    """Mask known values, refill with each method, return MAE per method.
-    pdf is a small pandas frame (driver side, guarded by size)."""
-    np = _np()
+    """Mask known values, refill with each method, return the MAE per method."""
     if len(pdf) > 1_000_000:
         raise RuntimeError("static imputation is for small entity tables only")
     known = pdf[pdf[target].notna()].reset_index(drop=True)
@@ -1925,15 +1743,14 @@ def static_impute_scores(
 
 
 def _standardise(train, test, features):
-    np = _np()
     a = train[features].astype(float).fillna(train[features].astype(float).median())
     b = test[features].astype(float).fillna(train[features].astype(float).median())
     mu, sd = a.mean(), a.std().replace(0, 1.0)
-    return ((a - mu) / sd).values, ((b - mu) / sd).values, np
+    return ((a - mu) / sd).values, ((b - mu) / sd).values
 
 
 def _knn_predict(train, test, target, features, k):
-    a, b, np = _standardise(train, test, features)
+    a, b = _standardise(train, test, features)
     y = train[target].values
     out = np.empty(len(b))
     for i in range(0, len(b), 2000):
@@ -1944,7 +1761,7 @@ def _knn_predict(train, test, target, features, k):
 
 
 def _ols_predict(train, test, target, features):
-    a, b, np = _standardise(train, test, features)
+    a, b = _standardise(train, test, features)
     a1 = np.hstack([a, np.ones((len(a), 1))])
     b1 = np.hstack([b, np.ones((len(b), 1))])
     coef, *_ = np.linalg.lstsq(a1, train[target].values, rcond=None)
@@ -1961,7 +1778,6 @@ def static_impute_predict(
     k: int = 5,
 ):
     """Predictions for target_frame rows using a method fitted on train rows."""
-    np = _np()
     if method == "group_median":
         med = train.groupby(group_cols)[target].median()
         overall = float(train[target].median())
@@ -2038,9 +1854,7 @@ HOLIDAY_RULES = {
         ],
         "easter": [0, 1, 49, 60],
     },
-    # Brazil: national days only. Carnival Monday and Tuesday are optional days (see
-    # CARNIVAL_EASTER_OFFSETS), Corpus Christi is left out (sources disagree), and 20
-    # November is not a national day before 2024.
+    # Brazil: national days only; 20 November is not a national day before 2024
     "BR": {
         "fixed": [
             (1, 1),
@@ -2081,9 +1895,7 @@ def black_friday(year: int) -> _dt.date:
 
 
 def country_calendar(country: str, date_from: str, date_to: str) -> DataFrame:
-    """One row per local date of a country with the weekday (Sunday is 1), the weekend,
-    month, holiday, bridge-day, Carnival and Black Friday week (three days either side)
-    flags. Every flag follows from the date alone, so the calendar clock holds."""
+    """One row per local date of a country with calendar flags; Sunday is weekday 1."""
     first, last = (_dt.date.fromisoformat(d) for d in (date_from, date_to))
     years = range(first.year - 1, last.year + 2)
     holidays = {d for y in years for d in holiday_dates(country, y)}
@@ -2149,9 +1961,8 @@ def zone_code_frame() -> DataFrame:
 
 
 def unit_zone_map(units: DataFrame, connection_points: DataFrame, zone_map: DataFrame):
-    """unit_id -> market_area_code through location -> connection point ->
-    control zone. Multi-zone locations and units without a location or zone are
-    kept with a status and no zone."""
+    """unit_id -> market_area_code through location and connection point; a unit without
+    one clear zone keeps a status and no zone."""
     cp = connection_points.filter(
         F.col("location_id").isNotNull() & F.col("control_zone").isNotNull()
     )
@@ -2182,24 +1993,12 @@ def unit_zone_map(units: DataFrame, connection_points: DataFrame, zone_map: Data
 
 # COMMAND ----------
 
-# DBTITLE 1,Session time zone and local-day timestamps
-
-
-def set_utc_session() -> None:
-    spark.conf.set("spark.sql.session.timeZone", "UTC")
+# DBTITLE 1,Local-day timestamps
 
 
 def local_day_start_utc(date_col: str):
     """UTC instant of local midnight (Europe/Berlin) for a local date column."""
-    return F.to_utc_timestamp(F.col(date_col).cast("timestamp"), PROJECT_TIMEZONE)
-
-
-def local_day_hours(date_col: str):
-    """23, 24 or 25 for a local date."""
-    nxt = F.to_utc_timestamp(
-        F.date_add(F.col(date_col), 1).cast("timestamp"), PROJECT_TIMEZONE
-    )
-    return (nxt.cast("long") - local_day_start_utc(date_col).cast("long")) / 3600.0
+    return F.to_utc_timestamp(F.col(date_col).cast("timestamp"), PROJECT_TZ)
 
 
 # COMMAND ----------
@@ -2235,8 +2034,7 @@ BIOLOGICAL_TARGET_PREFIXES = ("target_class",)
 
 
 def is_target_column(column: str) -> bool:
-    """A column that holds a label: its name starts with `target_`, and it is no
-    column of a biological target class."""
+    """True for a `target_` column that is no biological target class."""
     return column.startswith("target_") and not column.startswith(
         BIOLOGICAL_TARGET_PREFIXES
     )
@@ -2249,10 +2047,8 @@ def assembled_frame(
     drop: list[str] | None = None,
     extra: dict | None = None,
 ) -> DataFrame:
-    """The target rows plus feature frames joined at the dataset grain, in memory
-    (no view is stored). joins: (frame, keys) or (frame, keys, columns_to_drop);
-    provenance columns of every side are dropped; `extra` adds derived columns
-    (name -> expression); `drop` removes columns of the target frame."""
+    """The target rows joined with feature frames, without provenance columns; joins:
+    (frame, keys) or (frame, keys, columns_to_drop), `extra`: name -> expression."""
     out = target.drop(*PROVENANCE_COLUMNS, *(drop or []))
     for join in joins:
         frame, keys, *rest = join
@@ -2266,9 +2062,7 @@ def assembled_frame(
 
 
 def is_label_derived(column: str, declared=(), like=()) -> bool:
-    """A column the spec declares label-derived: listed by name, or named by a part
-    of its name (`label_derived_like`, for families of columns such as the
-    population frequency columns of one source)."""
+    """True for a declared label-derived column, by name or by a part of its name."""
     return column in declared or any(part in column for part in like)
 
 
@@ -2287,10 +2081,8 @@ def derive_contract(
     label_derived_like: tuple = (),
     default_clock: str = "derived_from_earlier",
 ) -> tuple[list, list, list]:
-    """(contract rows, null-class rows, defaulted columns) from column names.
-    contract row: (column, role, clock, lag_days, source_table, notes);
-    null-class row: (column, class, method, parameters). A declared label-derived
-    column gets the role label_derived and is no feature."""
+    """(contract rows (column, role, clock, lag_days, source_table, notes), null-class
+    rows (column, class, method, parameters), defaulted columns)"""
     overrides = overrides or {}
     contract, classes, defaulted = [], [], []
     for c in columns:
@@ -2359,8 +2151,6 @@ def derive_contract(
 # COMMAND ----------
 
 # DBTITLE 1,Configuration constants
-USED_PARTITIONS = ("train", "validation", "test")
-NUMERIC_TYPES = ("double", "float", "int", "bigint", "smallint", "tinyint")
 FIT_BATCH_AGGREGATES = 400
 FIT_BATCH_TEXT_COLUMNS = 25
 
@@ -2370,8 +2160,7 @@ FIT_BATCH_TEXT_COLUMNS = 25
 
 
 def load_partitioned(assembled: DataFrame) -> DataFrame:
-    """The assembled rows of the used partitions; embargo and excluded rows are
-    dropped. The partition, fold and group columns are stored with the rows."""
+    """The assembled rows of the used partitions (no embargo, no excluded rows)."""
     return assembled.drop("diagnostic_group").filter(
         F.col("partition").isin(*USED_PARTITIONS)
     )
@@ -2388,8 +2177,7 @@ def contract_names(contract: list[tuple], role: str) -> list[str]:
 
 
 def fit_memberships(mode: str, calendar_key: str | None, date_col: str | None) -> dict:
-    """Fit id -> the condition that selects its training rows; -1 is the final fit
-    (the whole train partition), 0 and up are the folds of the scheme."""
+    """Fit id -> condition of its training rows; -1 is the final fit, 0 and up folds."""
     train = F.col("partition") == "train"
     fits = {-1: train}
     if mode == "rolling":
@@ -2408,9 +2196,7 @@ def _member(condition):
 def fit_medians(
     df: DataFrame, cols: list[str], group_cols: list[str], fits: dict
 ) -> tuple[dict, dict]:
-    """Median per column, overall and per group, for every fit, in one pass per
-    batch of columns. A fit reads only its own training rows. Returns the
-    parameters and the number of training rows per fit id."""
+    """(medians per column, overall and per group, training rows) per fit id."""
     ids = list(fits)
     df = df.filter(fits[-1])
     counts = [F.sum(_member(fits[j])).alias(f"n{i}") for i, j in enumerate(ids)]
@@ -2445,9 +2231,7 @@ def fit_medians(
 
 
 def fit_levels(df: DataFrame, cols: list[str], fits: dict) -> dict:
-    """Most frequent levels of every text column for every fit (at least
-    CATEGORY_MIN_COUNT training rows, at most CATEGORY_MAX_LEVELS); everything else
-    becomes the rare level when applied. One pass per batch of columns."""
+    """The kept levels of every text column per fit; others become the rare level."""
     ids = list(fits)
     levels = {j: {c: [] for c in cols} for j in ids}
     members = [_member(fits[j]).alias(f"m{i}") for i, j in enumerate(ids)]
@@ -2543,9 +2327,7 @@ def merge_null_classes(
     updates: list[tuple],
     rates: dict | None = None,
 ) -> None:
-    """Write the null classes of a dataset in one write: the declared classes of the
-    contract, with the fitted `updates` on top; `rates` (see
-    `register_null_classes`) go into the same write."""
+    """Write the declared null classes with the fitted `updates` on top."""
     merged = {c: (c, k, m, p) for c, k, m, p in declared}
     for c, k, m, p in updates:
         merged[c] = (c, k, m, p)
@@ -2613,14 +2395,11 @@ def fit_transform(
     rid: str,
     source: str,
 ) -> DataFrame:
-    """Apply the null rule, fit imputers on the training partition only, apply
-    them to every partition and record final and per-fold parameters. `features` and
-    `classes` are the feature columns and the declared null classes of the contract;
-    the null classes are written once, here, with the decisions of the fit."""
+    """Apply the null rule, fit the imputers on training rows only, apply them to every
+    partition and record the parameters and the null classes."""
     df = load_partitioned(assembled)
     if not impute:
-        # no imputation, but a feature with no value in any row is dropped like in
-        # the fitted path; a column with some values stays as the source has it
+        # no imputation; only a feature with no value in any row is dropped
         feats = [c for c in features if c in df.columns]
         classed = {c for c, k, _m, _p in classes if k in ("D", "F")}
         rates = null_rates(df, feats) if feats else {}
@@ -2693,10 +2472,8 @@ def fit_transform(
 def declare_dataset(
     dataset_id: str, columns: list[str]
 ) -> tuple[list[str], list[tuple], list[tuple]]:
-    """Register the manifest row and the feature contract of a dataset from the spec
-    file and the columns of its frame. Returns the columns that got the default
-    clock, the contract rows and the declared null classes; the fit writes the null
-    classes once, with its decisions."""
+    """Register the manifest row and the contract; returns (columns with the default
+    clock, contract rows, declared null classes)."""
     spec = dataset_spec(dataset_id)
     eco = spec["ecosystem"]
     rules = spec.get("contract", {})
@@ -2740,11 +2517,8 @@ def build_dataset(
     fitted: list,
     blocks: list | None = None,
 ) -> None:
-    """The whole build of one dataset from its assembled frame: the heavy frame is
-    computed once and written with its partition, fold and group columns (stage 1),
-    the contract, the split manifest and the fit read those rows, and the final rows
-    replace them in the family table. `fitted` collects (dataset id, ecosystem,
-    status) for the one manifest update of the caller."""
+    """Build one dataset from its assembled frame; `fitted` collects (dataset id,
+    ecosystem, status) for the manifest update of the caller."""
     spec = dataset_spec(dataset_id)
     eco = spec["ecosystem"]
     component = f"ml/{eco}/{dataset_id}"
@@ -2759,9 +2533,7 @@ def build_dataset(
         rid=rid,
     )
     assembled = read_dataset(dataset_id).select(*columns, *PARTITION_COLUMNS)
-    # the same pass counts the rows of the used partitions: the fit drops the embargo
-    # and excluded rows, so the fitted rows are compared with these rows, and the
-    # grain stays unique when they are equal (no second scan of the fitted plan)
+    # equal row counts before and after the fit prove that the grain stays unique
     used_rows = assert_unique_grain(
         assembled,
         grain,
@@ -2832,17 +2604,9 @@ def build_datasets(
     blocks: dict | None = None,
     rebuild: tuple = (),
 ):
-    """Build the datasets of `frames` (dataset id -> assembled frame) that are out of
-    date, in order: those whose stored build fingerprint differs from the current one
-    (see `build_fingerprint`), and those that were never built. `rebuild` overrides
-    it: dataset ids build exactly those, `(REBUILD_ALL,)` builds all of `frames`
-    (needed after a change of the Gold data, which the fingerprint does not see).
-    `blocks` holds extra findings blocks per dataset (the dropped target rows). The
-    spec is checked against every chosen frame first; one problem stops the run before
-    any write. The family of each dataset is reopened once, so a rerun after a freeze
-    works; the gate freezes the family again at its next Delta version. The manifest
-    status and fingerprint of the fitted datasets are updated once at the end, also
-    after a failure."""
+    """Build the datasets of `frames` (id -> assembled frame) that are out of date, or
+    those of `rebuild`; `(REBUILD_ALL,)` is needed after a change of the Gold data.
+    A spec problem stops the run before any write."""
     unknown = [d for d in rebuild if d != REBUILD_ALL and d not in frames]
     if unknown:
         raise RuntimeError(
@@ -2918,8 +2682,7 @@ def write_stored_table(
     target_col: str | None = None,
     blocks: list | None = None,
 ) -> None:
-    """One table that is kept (a shared target, a shared feature, a helper): the
-    provenance, the grain and forbidden-column gates, the write, the findings."""
+    """Check, write and inspect one shared table (target, feature or helper)."""
     out = add_ml_provenance(df, table, ecosystem, rid)
     assert_unique_grain(out, key_cols, component=component, source=source, rid=rid)
     assert_no_forbidden_columns(out, component=component, source=source, rid=rid)
@@ -2971,9 +2734,7 @@ def inspect_ml_table(
     partition_col: str | None = None,
     target_col: str | None = None,
 ) -> list:
-    """Schema, volume, per-column null rate, forbidden columns and, when the frame
-    carries a partition, rows and target coverage per partition. One pass over the
-    frame; the grain is proved by the writers before the write."""
+    """Schema, volume, null rates, forbidden columns, rows and targets per partition."""
     rows: list[tuple] = []
     full = ml_fqn(table, ecosystem)
     cols = df_after.columns
@@ -3052,8 +2813,7 @@ def inspect_ml_table(
 # a group of fewer rows than this counts at the base error: a key is pure by size
 PROXY_MIN_GROUP = 50
 PROXY_BUCKETS = 50
-# a column, or a tree of this depth, that makes at most this share of the errors of
-# the best constant guess gives the label away
+# at most this share of the errors of the best constant guess gives the label away
 PROXY_ERROR_SHARE = 0.02
 # the listed (not failing) tier: a column that halves the errors of the best constant
 PROXY_LISTED_ERROR_SHARE = 0.5
@@ -3061,10 +2821,7 @@ PROXY_TREE_DEPTH = 3
 
 
 def _group_codes(series):
-    """Group number of every row: quantile bucket of a number, level of a text; the
-    null rows form their own group (-1)."""
-    import pandas as pd
-
+    """Group of every row: quantile bucket or text level; null rows are group -1."""
     if pd.api.types.is_bool_dtype(series):
         series = series.astype("float64")
     if pd.api.types.is_numeric_dtype(series):
@@ -3078,9 +2835,6 @@ def _group_codes(series):
 
 def _tree_column(series):
     """The column as floats for a tree; a null row is the lowest value."""
-    import numpy as np
-    import pandas as pd
-
     if pd.api.types.is_bool_dtype(series):
         series = series.astype("float64")
     if pd.api.types.is_numeric_dtype(series):
@@ -3092,10 +2846,8 @@ def _tree_column(series):
 
 
 def _group_error_share(codes, y) -> float:
-    """Share of the rows a guess by group gets wrong, relative to the best constant
-    guess. A group of fewer than PROXY_MIN_GROUP rows is counted at the base error."""
-    import pandas as pd
-
+    """Error of a guess by group relative to the best constant guess; a group below
+    PROXY_MIN_GROUP rows counts at the base error."""
     n = len(y)
     base = min(y.mean(), 1.0 - y.mean())
     if n == 0 or base == 0:
@@ -3112,8 +2864,7 @@ def _group_error_share(codes, y) -> float:
 
 
 def _binary_labels(frame, target: str):
-    """The 0/1 labels of a pandas frame as an array; None when the label has a null,
-    is not binary or has one class only."""
+    """The 0/1 labels as an array; None with a null, one class or more than two."""
     y = frame[target]
     if y.isna().any() or set(y.unique()) - {0, 1}:
         return None
@@ -3122,9 +2873,8 @@ def _binary_labels(frame, target: str):
 
 
 def single_column_proxies(frame, target: str, columns, share: float) -> list:
-    """(column, error share) of the columns whose groups (null rows included) make at
-    most `share` of the errors of the best constant guess, sorted by the share. A
-    label that is not binary, or that has one class only, returns an empty list."""
+    """(column, error share), sorted, of the columns with an error share up to `share`;
+    empty when the label is not binary."""
     labels = _binary_labels(frame, target)
     if labels is None:
         return []
@@ -3137,12 +2887,8 @@ def single_column_proxies(frame, target: str, columns, share: float) -> list:
 
 
 def label_proxy_columns(frame, target: str, columns) -> list:
-    """(column, how) of the columns that give a binary label away: one column whose
-    groups (null rows included) predict it almost exactly, or the columns used by a
-    shallow tree that does. `frame` is a pandas frame of train rows. A label that is
-    not binary, or that has one class only, returns an empty list."""
-    import numpy as np
-
+    """(column, how) of the columns that give a binary label away, alone or in a shallow
+    tree; `frame` is a pandas frame of train rows."""
     labels = _binary_labels(frame, target)
     if labels is None:
         return []
@@ -3152,8 +2898,8 @@ def label_proxy_columns(frame, target: str, columns) -> list:
         for c, _error in single_column_proxies(frame, target, names, PROXY_ERROR_SHARE)
     ]
     try:
-        from sklearn.model_selection import train_test_split
-        from sklearn.tree import DecisionTreeClassifier
+        train_test_split = library_module("sklearn.model_selection").train_test_split
+        trees = library_module("sklearn.tree")
     except ImportError:
         return found
     # a number keeps its order, a text its level number; a null row is the lowest
@@ -3161,7 +2907,7 @@ def label_proxy_columns(frame, target: str, columns) -> list:
     x_fit, x_test, y_fit, y_test = train_test_split(
         matrix, labels, test_size=0.3, random_state=43, stratify=labels
     )
-    tree = DecisionTreeClassifier(max_depth=PROXY_TREE_DEPTH, random_state=43)
+    tree = trees.DecisionTreeClassifier(max_depth=PROXY_TREE_DEPTH, random_state=43)
     tree.fit(x_fit, y_fit)
     base = min(y_test.mean(), 1.0 - y_test.mean())
     wrong = float((tree.predict(x_test) != y_test).mean())
@@ -3179,11 +2925,8 @@ PROXY_MAX_CLASSES = 30
 
 
 def label_kind(frame, target: str):
-    """'binary', 'multiclass' or 'regression' for the labelled rows of a pandas frame;
-    None when fewer than two values are left. A text that is all numbers (a decimal
-    column read by Spark) counts as a number."""
-    import pandas as pd
-
+    """'binary', 'multiclass', 'regression', or None below two values; a text of numbers
+    counts as a number."""
     y = frame[target].dropna()
     if y.nunique() < 2:
         return None
@@ -3198,20 +2941,15 @@ def label_kind(frame, target: str):
 
 
 def tree_error_share(frame, target: str, columns, depth: int = PROXY_TREE_DEPTH):
-    """(share, used columns) of a shallow tree on `columns`: its held-out error relative
-    to the error of the best constant guess (the majority class, or the median for a
-    number). Rows without a label are left out. (None, []) when no label kind, no column
-    or no scikit-learn is there. Works for binary, multiclass and number labels."""
-    import numpy as np
-    import pandas as pd
-
+    """(held-out error relative to the best constant guess, used columns) of a shallow
+    tree on `columns`; (None, []) without a label kind, a column or scikit-learn."""
     names = [c for c in columns if c in frame.columns and c != target]
     kind = label_kind(frame, target)
     if kind is None or not names:
         return None, []
     try:
-        from sklearn.model_selection import train_test_split
-        from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
+        train_test_split = library_module("sklearn.model_selection").train_test_split
+        trees = library_module("sklearn.tree")
     except ImportError:
         return None, []
     rows = frame[frame[target].notna()]
@@ -3221,7 +2959,9 @@ def tree_error_share(frame, target: str, columns, depth: int = PROXY_TREE_DEPTH)
         x_fit, x_test, y_fit, y_test = train_test_split(
             matrix, y, test_size=0.3, random_state=43
         )
-        tree = DecisionTreeRegressor(max_depth=depth, random_state=43).fit(x_fit, y_fit)
+        tree = trees.DecisionTreeRegressor(max_depth=depth, random_state=43).fit(
+            x_fit, y_fit
+        )
         base = float(np.abs(y_test - np.median(y_fit)).mean())
         wrong = float(np.abs(tree.predict(x_test) - y_test).mean())
     else:
@@ -3233,7 +2973,7 @@ def tree_error_share(frame, target: str, columns, depth: int = PROXY_TREE_DEPTH)
         except ValueError:
             parts = train_test_split(matrix, y, test_size=0.3, random_state=43)
         x_fit, x_test, y_fit, y_test = parts
-        tree = DecisionTreeClassifier(max_depth=depth, random_state=43).fit(
+        tree = trees.DecisionTreeClassifier(max_depth=depth, random_state=43).fit(
             x_fit, y_fit
         )
         base = float((y_test != np.bincount(y_fit).argmax()).mean())
@@ -3249,20 +2989,6 @@ def tree_error_share(frame, target: str, columns, depth: int = PROXY_TREE_DEPTH)
 
 # DBTITLE 1,Configuration constants
 ERA5_HEIGHT_M = 100.0  # the height of the ERA5 wind speed
-EARTH_RADIUS_KM = 6371.0
-
-# COMMAND ----------
-
-# DBTITLE 1,Distance
-
-
-def haversine_km(lat1, lon1, lat2, lon2):
-    p1, p2 = F.radians(lat1), F.radians(lat2)
-    dphi = F.radians(lat2 - lat1)
-    dlmb = F.radians(lon2 - lon1)
-    a = F.sin(dphi / 2) ** 2 + F.cos(p1) * F.cos(p2) * F.sin(dlmb / 2) ** 2
-    return F.lit(2 * EARTH_RADIUS_KM) * F.asin(F.sqrt(a))
-
 
 # COMMAND ----------
 
@@ -3270,8 +2996,7 @@ def haversine_km(lat1, lon1, lat2, lon2):
 
 
 def era5_cells(dim_place: DataFrame) -> DataFrame:
-    """One row per ERA5 grid cell with its coordinates and the 100 m height. The ERA5
-    city places of the logistics weather share the source and are no grid cells."""
+    """One row per ERA5 grid cell (city places left out) with its coordinates."""
     return dim_place.filter(
         (F.col("source_system") == "era5")
         & (F.col("location_role") == "grid_cell")
@@ -3287,8 +3012,7 @@ def era5_cells(dim_place: DataFrame) -> DataFrame:
 
 
 def cell_day_wind(daily: DataFrame, date_from: str, date_to: str) -> DataFrame:
-    """Mean wind speed and mean speed cubed per ERA5 cell and local date (the long
-    rows of `weather_daily` as two columns), with the height of the reanalysis."""
+    """Mean wind speed and mean speed cubed per ERA5 cell and local date."""
     return (
         daily.filter(
             (F.col("source_system") == "era5")
@@ -3318,8 +3042,8 @@ def cell_day_wind(daily: DataFrame, date_from: str, date_to: str) -> DataFrame:
 def unit_station_weights(
     units: DataFrame, stations: DataFrame, *, k: int, cap_km: float, decay_km=None
 ):
-    """Weight of each of a unit's k nearest stations within cap_km; weights sum
-    to one per unit. Inverse distance, or exp(-d/decay_km) when decay_km is set."""
+    """Weights (sum one per unit) of the k nearest stations within cap_km: inverse
+    distance, or exp(-d/decay_km) when decay_km is set."""
     s = stations.select(
         F.col("place_key"),
         F.col("latitude").alias("s_lat"),
@@ -3328,7 +3052,7 @@ def unit_station_weights(
     d = units.select("unit_id", "latitude", "longitude").crossJoin(F.broadcast(s))
     d = d.withColumn(
         "distance_km",
-        haversine_km(
+        great_circle_km(
             F.col("latitude"), F.col("longitude"), F.col("s_lat"), F.col("s_lon")
         ),
     ).filter(F.col("distance_km") <= cap_km)
@@ -3347,8 +3071,7 @@ def unit_station_weights(
 
 
 def unit_months(units: DataFrame, date_from: str, date_to: str) -> DataFrame:
-    """Units alive at the start of each month (commissioned, not yet decommissioned).
-    The two dates of `units` are local days (`with_register_days`)."""
+    """Units in operation at the start of each month; the dates are local days."""
     months = units.select(
         "unit_id",
         "market_area_code",
@@ -3376,8 +3099,7 @@ def unit_months(units: DataFrame, date_from: str, date_to: str) -> DataFrame:
 def zone_station_weights(
     umonths: DataFrame, weights: DataFrame, heights: DataFrame, alpha: float
 ) -> DataFrame:
-    """Per zone, station, sensor height and month: capacity weight (w0), shear
-    adjusted weight (w1) and cubed adjusted weight (w3)."""
+    """Per zone, station, height and month: capacity (w0), shear (w1), cube (w3)."""
     h = heights.select("place_key", "sensor_height_m").distinct()
     j = (
         umonths.join(weights, "unit_id", "inner")
@@ -3402,8 +3124,7 @@ def zone_station_weights(
 def zone_wind_daily(
     sday: DataFrame, zw: DataFrame, *, min_covered: float = 0.5
 ) -> DataFrame:
-    """Capacity-weighted, shear-adjusted zone wind per local date. Weights are
-    renormalised over the stations that reported that day (zone level)."""
+    """Capacity-weighted, shear-adjusted zone wind per local date."""
     total = (
         zw.groupBy("market_area_code", "place_key", "month")
         .agg(F.max("w0").alias("w0"))
@@ -3452,8 +3173,7 @@ def station_day_radiation(radiation: DataFrame, date_from: str, date_to: str):
 def zone_radiation_daily(
     rday: DataFrame, centroids: DataFrame, stations: DataFrame, *, k: int, cap_km: float
 ):
-    """Zone radiation per local date from the k nearest stations of the zone
-    centroid, weights renormalised over the stations present that day."""
+    """Zone radiation per local date from the k stations nearest to the centroid."""
     s = stations.select(
         "place_key",
         F.col("latitude").alias("s_lat"),
@@ -3461,7 +3181,7 @@ def zone_radiation_daily(
     )
     d = centroids.crossJoin(F.broadcast(s)).withColumn(
         "distance_km",
-        haversine_km(
+        great_circle_km(
             F.col("centroid_lat"), F.col("centroid_lon"), F.col("s_lat"), F.col("s_lon")
         ),
     )

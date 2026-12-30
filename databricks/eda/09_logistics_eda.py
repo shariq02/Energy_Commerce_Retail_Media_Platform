@@ -12,11 +12,8 @@
 # MAGIC
 # MAGIC **Date:** December 2026
 # MAGIC
-# MAGIC **Purpose:** exploratory analysis of the logistics data on the Gold tables, run
-# MAGIC after Gold and before ML. Each section profiles one group of tables and writes
-# MAGIC its findings to `src/schemas/profiling/logistics.md` (one section key per group).
-# MAGIC The movement and train tables hold 144, 225 and 635 million rows: their sections
-# MAGIC read the table several times, so they take the longest.
+# MAGIC **Purpose:** explore the logistics Gold tables before ML and write the findings to
+# MAGIC `src/schemas/profiling/logistics.md`.
 
 # COMMAND ----------
 
@@ -27,19 +24,14 @@
 # MAGIC %md
 # MAGIC ## EDA -- LOGISTICS TABLE GROUPS
 # MAGIC
-# MAGIC **Purpose:** Profile the logistics Gold tables in five groups: deliveries and
-# MAGIC movements, train stops, train stop messages, rail safety and freight, and places
-# MAGIC and companies: nulls, constant columns, key, rates per column kind, coverage by
-# MAGIC source, the fill of the link columns and the date-like columns -- as evidence.
-# MAGIC The key of `movement_record`, `train_stop` and `train_stop_message` is not tested
-# MAGIC again here: the grain gate of the Gold run proved it, and an exact distinct count
-# MAGIC would read the table again.
+# MAGIC **Purpose:** Profile the logistics Gold tables: nulls, constants, keys and coverage.
+# MAGIC The keys of the three largest tables are tested in the Gold run only.
 
 # COMMAND ----------
 
 # DBTITLE 1,Standard EDA of the table groups
 run_groups(
-    "energy_commerce_retail_media",
+    CATALOG,
     "logistics",
     [
         {
@@ -85,15 +77,12 @@ run_groups(
 # MAGIC %md
 # MAGIC ## EDA -- DELAYS, CANCELLATIONS AND REPEATED REPORTS
 # MAGIC
-# MAGIC **Purpose:** The delay columns carry the signal of every transport study, so
-# MAGIC measure them before ML: how many movements have a promised time at all, how
-# MAGIC often a value is negative (early) or outside the plausible range, and how many
-# MAGIC rows one rail incident identifier has.
+# MAGIC **Purpose:** Measure the delay columns (fill, early and implausible values) and the
+# MAGIC rows per rail incident identifier.
 
 # COMMAND ----------
 
 # DBTITLE 1,Configuration and the delay columns of the three transport types
-CATALOG = "energy_commerce_retail_media"
 GOLD = "logistics_gold"
 RULES = load_yaml("src/schemas/mappings/analytics_rules.yml")
 LOW, HIGH = RULES["train_plausible_delay_minutes"]
@@ -136,7 +125,6 @@ TRAIN_FLAGS = (
     "is_additional_stop",
     "is_replacement_train",
 )
-# one query for both delay columns and the flags of the train stops
 TRAIN_STOPS = TRAIN.agg(
     ALL_ROWS,
     *delay_exprs("arrival_delay_minutes", LOW, HIGH),
@@ -181,7 +169,7 @@ delay_rows = [
     )
     for r in DELAYS
 ]
-delay_table = md_table(
+delay_table = markdown_table(
     ("column", "rows", "rows with a value", "zero", "negative", "outside the range"),
     delay_rows,
 )
@@ -258,14 +246,11 @@ write_profiling(
 # MAGIC %md
 # MAGIC ## EDA -- CONTINUITY, LINKS AND COVERAGE BIAS
 # MAGIC
-# MAGIC **Purpose:** Measure the train stops against a daily grid per station, check
-# MAGIC that the place and weather keys resolve to a place row, and measure how the rows
-# MAGIC spread over the stations and the cities.
+# MAGIC **Purpose:** Measure the train stops against a daily grid and check the place keys.
 
 # COMMAND ----------
 
 # DBTITLE 1,Continuity, link checks, rows per place and export
-PLACE = ("shared_conformed", "dim_place", "location_key")
 CONTINUITY = {
     "train_stop / station / 86400 s": continuity_grid(
         TRAIN, "local_date", 86400, entity_col="railway_station_number"

@@ -12,22 +12,13 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** the checks of the energy Silver tables in one notebook: weather
-# MAGIC (keys, grain, places, time, value ranges, daily rows), energy (grain, places, the
-# MAGIC balance identities, Honda power against meter increments) and the MaStR
-# MAGIC registers (unit keys, link coverage). The result table goes to the energy
-# MAGIC findings file. It also writes `energy_carrier_map` (every carrier value of the
-# MAGIC energy tables with its carrier key).
+# MAGIC **Purpose:** check the weather, energy and MaStR Silver tables, write the results to
+# MAGIC the energy findings file, and write `energy_carrier_map` (carrier value to key).
 
 # COMMAND ----------
 
 # DBTITLE 1,Common library
 # MAGIC %run ../../_common
-
-# COMMAND ----------
-
-# DBTITLE 1,Imports
-from pyspark.sql import functions as F
 
 # COMMAND ----------
 
@@ -532,10 +523,8 @@ report(
 # COMMAND ----------
 
 # DBTITLE 1,Build, write and check -- unit_weather_station_link (nearest DWD station)
-# A unit with its own coordinates takes the DWD station with the shortest great-circle
-# distance (haversine, Earth radius 6371.0088 km). A unit without coordinates uses the
-# VG250 point of its municipality (`source_municipality_key` is the 8-digit AGS).
-EARTH_RADIUS_KM = 6371.0088
+# Nearest DWD station; a unit without coordinates uses the VG250 point of its
+# municipality (8-digit AGS).
 FAR_STATION_KM = 100.0
 LINK_UNIT = "unit_coordinates"
 LINK_MUNICIPALITY = "municipality_point"
@@ -567,8 +556,7 @@ coordinate_units = units.filter(has_coordinates).select(
     F.col("longitude").cast("double").alias("unit_longitude"),
     F.lit(LINK_UNIT).alias("link_basis"),
 )
-# One point per municipality key; a key with several points takes the smallest
-# (longitude, latitude), and the count of such keys is reported.
+# A key with several points takes the smallest (longitude, latitude).
 municipality_points = (
     read_bronze("vg250_municipality_point")
     .select(
@@ -594,20 +582,18 @@ municipality_units = units_with_key.join(
     F.lit(LINK_MUNICIPALITY).alias("link_basis"),
 )
 located_units = coordinate_units.unionByName(municipality_units)
-half_sines = F.pow(
-    F.sin(F.radians(F.col("station_latitude") - F.col("unit_latitude")) / 2), 2
-) + F.cos(F.radians("unit_latitude")) * F.cos(F.radians("station_latitude")) * F.pow(
-    F.sin(F.radians(F.col("station_longitude") - F.col("unit_longitude")) / 2), 2
+station_distance = great_circle_km(
+    F.col("unit_latitude"),
+    F.col("unit_longitude"),
+    F.col("station_latitude"),
+    F.col("station_longitude"),
 )
 nearest = (
     located_units.crossJoin(F.broadcast(stations))
     .groupBy("unit_type", "unit_id", "link_basis")
     .agg(
         F.min(
-            F.struct(
-                (2 * EARTH_RADIUS_KM * F.asin(F.sqrt(half_sines))).alias("distance"),
-                "weather_station_key",
-            )
+            F.struct(station_distance.alias("distance"), "weather_station_key")
         ).alias("best")
     )
     .select(

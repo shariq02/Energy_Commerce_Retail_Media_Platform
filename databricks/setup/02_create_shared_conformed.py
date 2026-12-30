@@ -13,12 +13,8 @@
 # MAGIC **Date:** September 2026
 # MAGIC
 # MAGIC **Purpose:** create the `shared_conformed` schema and its five conformed
-# MAGIC dimension tables. Seeded here: `dim_date`, `dim_time` and `dim_geography`
-# MAGIC (Nation and 16 Bundeslaender; finer levels need an acquired boundary dataset).
-# MAGIC Structure only: `geo_plz_gemeinde_xref` and `dim_weather_context`.
-# MAGIC
-# MAGIC Safe to re-run: `IF NOT EXISTS`, and the seeded tables are overwritten. Key
-# MAGIC intent is in each table `COMMENT`.
+# MAGIC dimension tables, and fill `dim_date`, `dim_time` and `dim_geography` (Nation and
+# MAGIC 16 Bundeslaender). Safe to run again.
 
 # COMMAND ----------
 
@@ -33,8 +29,6 @@ CATALOG = "energy_commerce_retail_media"
 SCHEMA = "shared_conformed"
 FQ = f"{CATALOG}.{SCHEMA}"
 
-# dim_date range: wide enough for every wave's history plus a planning horizon,
-# without an unbounded table.
 DATE_RANGE_START = _dt.date(2016, 1, 1)
 DATE_RANGE_END = _dt.date(2031, 12, 31)
 
@@ -62,8 +56,7 @@ _DAY_NAMES = [
     "Sunday",
 ]
 
-# The 16 German Bundeslaender -- official AGS 2-digit "Land" codes and NUTS 1 codes.
-# A fixed, unchanging public administrative fact, not ecosystem evidence.
+# The 16 German Bundeslaender: AGS 2-digit codes and NUTS 1 codes.
 _BUNDESLAENDER = [
     ("01", "Schleswig-Holstein", "DEF"),
     ("02", "Hamburg", "DE6"),

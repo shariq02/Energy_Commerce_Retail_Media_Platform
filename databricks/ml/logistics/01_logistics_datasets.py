@@ -12,12 +12,9 @@
 # MAGIC
 # MAGIC **Date:** December 2026
 # MAGIC
-# MAGIC **Purpose:** build the eight datasets with one row per order, stop, task,
-# MAGIC accident, waybill or track: an Olist order is late; a train stop arrives late
-# MAGIC (yes or no, and the minutes) or is canceled; a LaDe pickup misses its time
-# MAGIC window; the minutes of a parcel task; a rail accident has casualties; the
-# MAGIC revenue per ton of a rail waybill; the next position of an inland vessel. Each
-# MAGIC dataset gets its features, the contract, the split, the fit and the family rows.
+# MAGIC **Purpose:** build the eight logistics datasets: late orders, train delay (two) and
+# MAGIC cancellation, parcel tasks (two), rail accidents, waybill revenue and vessel
+# MAGIC tracks.
 
 # COMMAND ----------
 
@@ -42,20 +39,17 @@ DELIVERY_FLAGS = (
 # the first day of the wider station set of the railway data (the train calendar)
 TRAIN_START = SPLIT_CALENDARS["train_delay"]["train"][0]
 RULES = load_yaml("src/schemas/mappings/analytics_rules.yml")
-# a vessel track holds this many known positions, 30 seconds apart, and as many later
-# positions; the target is the last later one, five minutes after the last known one
+# known positions of a vessel track, 30 s apart; the target is five minutes later
 TRACK_POSITIONS = 10
 FRAMES, BLOCKS = {}, {}
-# Empty: build the datasets that are out of date (their stored build fingerprint is not
-# the current one). Dataset ids: build only these. ("all",): build every dataset, as
-# after a change of the Gold data.
+# (): out-of-date datasets; ids: only these; ("all",): every one (after a Gold change)
 REBUILD = ()
 
 # COMMAND ----------
 
 # DBTITLE 1,Run identity and session time zone
 rid = ml_run_id()
-set_utc_session()
+ensure_utc_session()
 
 # COMMAND ----------
 
@@ -94,8 +88,7 @@ def lagged_weather(source, pairs):
 # COMMAND ----------
 
 # DBTITLE 1,Olist order features -- items and payments of the order
-# Order and detail rows come from one table, so both sides hold `customer_state_code`;
-# the order side gets its own name.
+# Both sides hold `customer_state_code`: the order side gets its own name.
 _items = order_details.filter(F.col("detail_type") == "item").join(
     orders.select(
         "order_id", F.col("customer_state_code").alias("order_customer_state_code")
@@ -139,10 +132,7 @@ payment_features = (
 # COMMAND ----------
 
 # DBTITLE 1,Olist late delivery -- target, calendars and weather
-# Every column is known when the payment is approved. The delivery dates, the carrier
-# hand-over, the review and the order status come after it and stay out.
-# The label is the delivery flag of the Gold table. An overdue order that was never
-# delivered is late: leaving these orders out would drop the worst cases.
+# Only columns known at the payment approval. An order never delivered is late.
 _purchase = F.to_date("purchase_timestamp_local")
 _overdue = overdue_order(orders)
 _late = F.coalesce(F.col("is_delivered_late"), F.when(_overdue, F.lit(True)))
@@ -220,9 +210,7 @@ BLOCKS["late_delivery_order"] = [
 # COMMAND ----------
 
 # DBTITLE 1,Train stops -- the used stops and the reasons without a label
-# A stop with a cancelled arrival, and a stop without an arrival delay (the first stop
-# of a ride), have no arrival label. The stops start with the wider station set
-# (TRAIN_START) and end on the last day with weather.
+# A cancelled arrival and the first stop of a ride have no arrival label.
 LAST_WEATHER_DAY = daily_weather("dwd").agg(F.max("local_date")).first()[0]
 _stops = train_stops.filter(F.col("local_date") >= TRAIN_START)
 _stop_use = (
@@ -255,7 +243,6 @@ BLOCKS["train_arrival_delay"] = [
     )
 ]
 _used_stops = _stops.filter(F.col("local_date") <= F.lit(LAST_WEATHER_DAY))
-# the timetable and the station: known before the day
 STOP_FEATURES = [
     "train_stop_id",
     "local_date",
@@ -307,9 +294,7 @@ STOP_JOINS = [
 # COMMAND ----------
 
 # DBTITLE 1,Train arrival delay -- the delay at the stop before
-# The minutes are predicted when the train leaves the last stop with a known delay. The
-# ride is the stop id without its last number; its stops are read from one day before
-# the start, because a ride can cross midnight. The first stop of a ride has no value.
+# Ride = stop id without its last number; read from one day before (midnight rides).
 _least, _greatest = RULES["train_plausible_delay_minutes"]
 
 
@@ -404,9 +389,7 @@ FRAMES["train_cancellation"] = assembled_frame(
 # COMMAND ----------
 
 # DBTITLE 1,LaDe pickup tasks -- completed after the time window
-# Only pickup tasks have a time window. The columns of the completion (time, position,
-# distance) come after the label and stay out; the window and the acceptance are known
-# when the courier takes the task.
+# Only pickups have a time window; the completion columns come after the label.
 FRAMES["parcel_late_completion"] = movements.filter(
     (F.col("record_kind") == "parcel_task")
     & (F.col("task_type") == "pickup")
@@ -430,8 +413,7 @@ FRAMES["parcel_late_completion"] = movements.filter(
 # COMMAND ----------
 
 # DBTITLE 1,LaDe parcel tasks -- minutes from the acceptance to the completion
-# Deliveries and pickups. A task that is completed before it is accepted has a wrong
-# source time and is left out.
+# A task completed before it is accepted has a wrong source time and is left out.
 _parcel_tasks = movements.filter(F.col("record_kind") == "parcel_task")
 _has_duration = F.col("accept_to_completion_minutes") >= 0
 FRAMES["parcel_duration"] = _parcel_tasks.filter(_has_duration).select(
@@ -460,10 +442,8 @@ BLOCKS["parcel_duration"] = [
 # COMMAND ----------
 
 # DBTITLE 1,Rail accidents -- at least one person is killed or injured
-# One row per accident: a train accident has one report row per train. The text columns
-# come from the first report row, the speeds and the tonnage are the largest values. The
-# casualties, the damage, the derailed cars, the evacuated persons, the test results,
-# the cause and the narrative come after the accident and stay out.
+# A train accident has one report row per train. Casualties, damage, cause and narrative
+# come after the accident and stay out.
 ACCIDENT_TEXTS = [
     "state_name",
     "track_type",
@@ -508,8 +488,7 @@ FRAMES["rail_accident_severity"] = (
 # COMMAND ----------
 
 # DBTITLE 1,Rail waybills -- revenue per ton
-# The diesel price is the price of the week before the waybill. A waybill without a
-# weight or without a revenue has no price.
+# The diesel price is the price of the week before the waybill.
 _diesel = RULES["us_goods_flow"]["diesel"]
 diesel_before = (
     freight.filter(
@@ -561,9 +540,7 @@ BLOCKS["rail_waybill_revenue"] = [
 # COMMAND ----------
 
 # DBTITLE 1,Inland vessel tracks -- the ten known positions and the target position
-# A track id names one window of one vessel. The part of the object id before the
-# underscore is the vessel: the source split puts one vessel in several parts, so the
-# split is by vessel.
+# The part of the object id before the underscore is the vessel; the split is by vessel.
 _position = F.struct(
     "position_timestamp_utc",
     F.col("projected_x").alias("east"),
@@ -594,8 +571,7 @@ vessel_tracks = (
 # COMMAND ----------
 
 # DBTITLE 1,Vessel next position -- movement to the east and to the north
-# The positions are metres from the last known position. The constant-speed movement
-# goes on as in the last 30 seconds; it is the baseline.
+# Metres from the last known position; baseline = the speed of the last 30 seconds.
 _last = F.col("_known")[TRACK_POSITIONS - 1]
 _one_before = F.col("_known")[TRACK_POSITIONS - 2]
 track_features = {}

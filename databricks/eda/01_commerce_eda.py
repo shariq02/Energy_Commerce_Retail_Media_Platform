@@ -12,9 +12,8 @@
 # MAGIC
 # MAGIC **Date:** August 2026
 # MAGIC
-# MAGIC **Purpose:** exploratory analysis of the commerce data on the Gold tables, run
-# MAGIC after Gold and before ML. Each section profiles one group of tables and writes
-# MAGIC its findings to `src/schemas/profiling/<source>.md` (one section key per group).
+# MAGIC **Purpose:** explore the commerce Gold tables before ML and write the findings to
+# MAGIC `src/schemas/profiling/<source>.md`.
 
 # COMMAND ----------
 
@@ -25,17 +24,13 @@
 # MAGIC %md
 # MAGIC ## EDA -- EVENT, SESSION, PRODUCT, STATISTIC AND EXPERIMENT TABLES
 # MAGIC
-# MAGIC **Purpose:** Profile the commerce Gold tables in two groups: the event tables
-# MAGIC (`commerce_event`, `commerce_event_item`) and `commerce_session`,
-# MAGIC `commerce_product`, `economic_statistic` and `experiment_record`: nulls, constant
-# MAGIC columns, key, rates per column kind, coverage by source (GA4 and REES46), the
-# MAGIC fill of the link columns and the date-like columns -- as evidence.
+# MAGIC **Purpose:** Profile the commerce Gold tables: nulls, constants, keys and coverage.
 
 # COMMAND ----------
 
 # DBTITLE 1,Standard EDA of the table groups
 run_groups(
-    "energy_commerce_retail_media",
+    CATALOG,
     "commerce",
     [
         {
@@ -63,13 +58,11 @@ run_groups(
 # MAGIC %md
 # MAGIC ## EDA -- COMMERCE LINKS AND COVERAGE BIAS
 # MAGIC
-# MAGIC **Purpose:** Check that the session, product and event keys between the commerce
-# MAGIC tables resolve, and measure how the item rows spread over the products.
+# MAGIC **Purpose:** Check the keys between the tables and the spread over the products.
 
 # COMMAND ----------
 
 # DBTITLE 1,Link checks, item rows per product and export
-CATALOG = "energy_commerce_retail_media"
 GOLD = "commerce_gold"
 LINKS = [
     (GOLD, "commerce_event", "session_key", GOLD, "commerce_session", "session_key"),

@@ -13,21 +13,13 @@
 # MAGIC **Date:** November 2026
 # MAGIC
 # MAGIC **Purpose:** the weather places (DWD stations, AccuWeather cities, the Honda site and
-# MAGIC Seattle), the station periods (coordinates, names, instruments and parameters of
-# MAGIC one table, one `period_kind` per kind), the missing-value periods that DWD
-# MAGIC reports, the reconciliation of those reports with the gaps in the hourly data, and
-# MAGIC the DWD parameter rows of `reference_code_list`.
+# MAGIC Seattle), the station periods, the missing-value periods that DWD reports with
+# MAGIC their reconciliation, and the DWD rows of `reference_code_list`.
 
 # COMMAND ----------
 
 # DBTITLE 1,Common library
 # MAGIC %run ../../_common
-
-# COMMAND ----------
-
-# DBTITLE 1,Imports
-from pyspark.sql import functions as F
-from pyspark.sql.window import Window
 
 # COMMAND ----------
 
@@ -46,7 +38,6 @@ _stations = CONTRACT["conventions"]["station_set"]
 STATION_IDS = [str(s) for s in _stations["ids"]]
 STATION_CITY = dict(zip(STATION_IDS, _stations["cities"], strict=True))
 DAY = ("yyyyMMdd",)
-NO_TEXT = F.lit(None).cast("string")
 
 # DWD station city to Bundesland (curated, 28 stations).
 CITY_REGION = {
@@ -79,8 +70,6 @@ CITY_REGION = {
     "goerlitz": "Sachsen",
     "braunschweig": "Niedersachsen",
 }
-ERA5_TABLE = "era5_wind_100m_daily"
-ERA5_CITY_TABLE = "era5_city_daily"
 # city group of the ERA5 city rows -> country
 ERA5_CITY_COUNTRY = {"lade": "CN", "olist": "BR"}
 MEASUREMENT_TABLES = (
@@ -417,7 +406,7 @@ parameter_codes = (
     catalog_names.join(catalog_units, "code_id", "left")
     .withColumn("unit", F.coalesce("parameter_unit", "mapped_unit"))
     .withColumn("catalog_kind", F.lit("dwd_parameter"))
-    .withColumn("parent_id", NO_TEXT)
+    .withColumn("parent_id", no_text())
     .withColumn("catalog_vintage", F.lit("dwd_hourly_historical_20260904"))
     .withColumn("_srid", sha_key("catalog_kind", "code_id"))
 )
@@ -506,8 +495,7 @@ write_inspect_export(
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- coverage of the hourly data and its observed gaps (from Bronze)
-# Bronze column names are the DWD parameter codes the reports use. One aggregate per
-# table holds every column; `observed` = the column has an empty value (a gap).
+# `observed` = the column has an empty value (a gap)
 _coverage_parts = []
 for _t in MEASUREMENT_TABLES:
     _df = read_bronze(_t)
@@ -543,8 +531,7 @@ for _t in MEASUREMENT_TABLES:
 _coverage_union = None
 for _p in _coverage_parts:
     _coverage_union = _p if _coverage_union is None else _coverage_union.unionByName(_p)
-# A few codes are reported by more than one Bronze table (the shared quality
-# column, V_N/V_N_I in cloudiness and cloud type): one row per (station, code).
+# Several Bronze tables report the same code: one row per (station, code).
 coverage = _coverage_union.groupBy("source_location_id", "parameter_source_code").agg(
     F.sum("observed_count").alias("observed_count"),
     F.min("time_span_start_utc").alias("time_span_start_utc"),

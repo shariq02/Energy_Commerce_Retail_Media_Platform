@@ -12,9 +12,9 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** the entity master (gene, transcript, protein, disease and drug in one
-# MAGIC table), the protein-gene links, the protein features, the cell lines, the genetic
-# MAGIC tests and the ontology relations.
+# MAGIC **Purpose:** the entity master (gene, transcript, protein, disease, drug), the
+# MAGIC protein-gene links, protein features, cell lines, genetic tests and ontology
+# MAGIC relations.
 
 # COMMAND ----------
 
@@ -24,7 +24,6 @@
 # COMMAND ----------
 
 # DBTITLE 1,Configuration
-from pyspark.sql import functions as F
 
 SOURCE = "genomics"
 COMPONENT = "silver/genomics/02_entities"
@@ -36,14 +35,12 @@ RULES = load_genomics_rules()
 # COMMAND ----------
 
 # DBTITLE 1,Build -- entity_master
-# -- Read Silver -- claims, crosswalk and the primary GRCh38 intervals
 claims = read_silver("entity_claim")
 xwalk = read_silver("entity_id_crosswalk")
 coordinates = read_silver("entity_coordinate").filter(
     (F.col("assembly") == "GRCh38") & F.col("is_primary")
 )
 
-# -- Transform -- one frame per entity type, then one union
 frames = []
 conflict_frames = []
 for entity_type in MASTER_FIELDS:
@@ -110,11 +107,9 @@ write_inspect_export(
 # COMMAND ----------
 
 # DBTITLE 1,Build -- protein_gene_link
-# -- Read Silver -- claims and names
 claims = read_silver("entity_claim")
 names = read_silver("entity_name")
 
-# -- Transform -- exact links through transcripts
 tx_claims = claims.filter(F.col("entity_type") == "transcript")
 genes = tx_claims.filter(F.col("field") == "gene_key").select(
     "entity_key",
@@ -134,7 +129,6 @@ exact = genes.join(proteins, ["entity_key", "source_dataset"]).select(
     "source_field",
 )
 
-# -- Transform -- links by gene symbol
 symbols = (
     names.filter(
         (F.col("entity_type") == "gene")
@@ -171,7 +165,6 @@ by_symbol = (
     )
 )
 
-# -- Transform -- union and provenance
 links = (
     exact.unionByName(by_symbol)
     .distinct()
@@ -215,10 +208,8 @@ write_inspect_export(
 # COMMAND ----------
 
 # DBTITLE 1,Build -- protein_feature
-# -- Read Silver -- id crosswalk
 xwalk = read_silver("entity_id_crosswalk").filter(F.col("entity_type") == "protein")
 
-# -- Transform -- parse the feature records
 features = with_entity_key(
     read_genomics_bronze("uniprot_features"),
     "accession",
@@ -250,7 +241,6 @@ parsed = (
     )
 )
 
-# -- Transform -- one row per feature and reference (evidence code, PubMed id, dbSNP id)
 REFERENCE_PATTERNS = {
     "evidence_code": "(ECO:[0-9]+)",
     "pubmed_id": "PubMed:([0-9]+)",
@@ -311,13 +301,11 @@ write_inspect_export(
 # COMMAND ----------
 
 # DBTITLE 1,Build -- cell_line
-# -- Read Bronze -- Tahoe cell lines
 DATASET = "tahoe.cell_line_metadata"
 cells = read_genomics_bronze("tahoe_cell_line_metadata")
 clean = text_for(DATASET)
 keyed = cells.filter(clean("Cell_ID_DepMap").isNotNull())
 
-# -- Transform -- one row per Tahoe cell line and driver
 tahoe = keyed.groupBy(
     clean("Cell_ID_DepMap").alias("cell_line_key"),
     clean("Driver_Gene_Symbol").alias("driver_gene_symbol"),
@@ -332,7 +320,6 @@ tahoe = keyed.groupBy(
     F.min(clean("Organ")).alias("organ"),
 )
 
-# -- Read Bronze -- DepMap models (one row per model; the model id is the key)
 MODELS = "depmap.models"
 model_text = text_for(MODELS)
 models = read_genomics_bronze("depmap_models").select(
@@ -345,7 +332,6 @@ models = models.filter(F.col("cell_line_key").isNotNull()).dropDuplicates(
     ["cell_line_key"]
 )
 
-# -- Transform -- every cell line: the Tahoe driver rows and the DepMap models
 cell_line = (
     tahoe.withColumn("in_tahoe", F.lit(True))
     .join(models.withColumn("in_depmap", F.lit(True)), "cell_line_key", "full")
@@ -402,7 +388,6 @@ write_inspect_export(
 # COMMAND ----------
 
 # DBTITLE 1,Build -- genetic_test
-# -- Read Silver -- gene and disease ids
 xwalk = read_silver("entity_id_crosswalk")
 gene_ids = (
     xwalk.filter((F.col("entity_type") == "gene") & (F.col("id_type") == "ncbi_gene"))
@@ -415,7 +400,6 @@ disease_ids = (
     .distinct()
 )
 
-# -- Transform -- latest version of each test
 DATASET = "gtr.test_condition_gene"
 clean = text_for(DATASET)
 rows = (
@@ -441,7 +425,6 @@ heads = current.groupBy("test_key").agg(
     F.min(clean("test_type")).alias("test_type"),
 )
 
-# -- Transform -- one row per test and gene, one per test and condition
 gene_rows = (
     current.filter(F.col("kind") == "gene")
     .join(gene_ids, clean("gene_or_SNOMED_CT_ID") == F.col("_gene_id"), "left")
@@ -468,7 +451,6 @@ condition_rows = (
 )
 linked = gene_rows.unionByName(condition_rows, allowMissingColumns=True)
 
-# -- Transform -- a test without any link keeps one row
 tests = heads.join(linked, "test_key", "left").withColumn(
     "_srid",
     sha_key(
@@ -521,7 +503,6 @@ write_inspect_export(
 # COMMAND ----------
 
 # DBTITLE 1,Build -- ontology_relation
-# -- Read Silver -- id crosswalk
 xwalk = read_silver("entity_id_crosswalk")
 disease_keys = (
     xwalk.filter(
@@ -532,14 +513,12 @@ disease_keys = (
     .distinct()
 )
 
-# -- Transform -- Open Targets disease parents (one row per parent)
 terms = (
     read_genomics_bronze("opentargets_disease")
     .withColumn("curie", curie_expr("id"))
     .withColumn("ontology", F.regexp_extract("curie", r"^([A-Za-z]+):", 1))
 )
-# parents, children, ancestors and descendants: (field, relation, the term is the
-# child of the listed id)
+# (field, relation, the term is the child of the listed id)
 HIERARCHY = [
     ("parents", "parent", True),
     ("children", "child", False),
@@ -595,7 +574,6 @@ opentargets = (
     )
 )
 
-# -- Transform -- HPO and Reactome
 hpo = read_genomics_bronze("hpo_term_relations").select(
     F.lit("HP").alias("ontology"),
     F.when(F.col("pred") == "is_a", curie_expr("obj"))
@@ -621,7 +599,6 @@ reactome = read_genomics_bronze("reactome_pathway_relations").select(
     F.lit("parent_pathway_id,child_pathway_id").alias("source_field"),
 )
 
-# -- Transform -- MedGen relations: a relation reads "CUI2 is the REL (RELA) of CUI1"
 SECOND_IS_PARENT = ("PAR", "inverse_isa", "has_ctcae_5_parent")
 SECOND_IS_CHILD = ("CHD", "isa", "ctcae_5_parent_of")
 medgen_relation = F.coalesce(F.nullif(F.col("RELA"), F.lit("")), F.col("REL"))
@@ -655,7 +632,6 @@ medgen = (
     )
 )
 
-# -- Transform -- union and provenance
 relations = (
     opentargets.unionByName(hpo, allowMissingColumns=True)
     .unionByName(reactome, allowMissingColumns=True)

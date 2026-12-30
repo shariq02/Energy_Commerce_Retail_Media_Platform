@@ -12,28 +12,14 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** the REES46 shop events and the GA4 web analytics events in one table
-# MAGIC (`commerce_event`, one row per event), and the GA4 event items as rows
-# MAGIC (`ga4_event_item`, one row per item of an event). The REES46 category path is
-# MAGIC three columns. The GA4 event parameters and transaction fields are columns.
-# MAGIC The sessions, users and products (`commerce_session`, `commerce_user`,
-# MAGIC `commerce_product`) carry their counts, sums and first and last event. The
-# MAGIC German retail trade volume index is `retail_trade_index` (one row per month). The
-# MAGIC e-mail experiment is `email_experiment_customer` (one row per customer), the
-# MAGIC product experiments are `product_experiment_result` (one row per test, variant,
-# MAGIC metric and time), the regional statistics are `region_statistic` (one row per
-# MAGIC region, unit and year).
+# MAGIC **Purpose:** the REES46 and GA4 events with their items, sessions, users and
+# MAGIC products, the German retail trade index, the e-mail and product experiments and the
+# MAGIC regional statistics.
 
 # COMMAND ----------
 
 # DBTITLE 1,Common library
 # MAGIC %run ../../_common
-
-# COMMAND ----------
-
-# DBTITLE 1,Imports
-from pyspark.sql import functions as F
-from pyspark.sql.window import Window
 
 # COMMAND ----------
 
@@ -84,7 +70,6 @@ _kept, _q = resolve_conflicts(
     _typed, REES46_KEY, REES46_CONTENT, bronze_table=REES46_BT
 )
 write_quarantine(_q.withColumn("source_system", F.lit(REES46)), RID, REES46_BT)
-# The kept rows are read three times below: store them once.
 _kept = store_temporary(_kept, f"{REES46_BT}_deduplicated")
 _q = spark.table(QUARANTINE_TABLE).filter(quarantine_filter(REES46_BT))
 rees46_reconciliation = reconciliation_stats(rees46_bronze, _kept, _q)
@@ -359,7 +344,7 @@ sessions = (
     )
     .withColumn(
         "mean_event_gap_seconds",
-        F.col("duration_seconds") / F.nullif(F.col("event_count") - 1, F.lit(0)),
+        ratio("duration_seconds", F.col("event_count") - 1),
     )
     .withColumn(
         "session_key", sha_key("source_system", "source_user_id", "source_session_id")
@@ -389,8 +374,7 @@ written_sessions = write_inspect_export(
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- commerce_user and commerce_product (REES46 events, GA4 items)
-# The mean gap between the starts of the sessions of a user is (last start - first
-# start) / (sessions - 1); the data end is the last event of the source.
+# mean gap = (last start - first start) / (sessions - 1)
 session_starts = written_sessions.groupBy("user_key").agg(
     F.min("first_event_utc").alias("_first_start"),
     F.max("first_event_utc").alias("_last_start"),
@@ -410,9 +394,10 @@ users = (
     .join(F.broadcast(data_end), "source_system", "left")
     .withColumn(
         "mean_session_gap_hours",
-        (F.col("_last_start").cast("double") - F.col("_first_start").cast("double"))
-        / 3600
-        / F.nullif(F.col("session_count") - 1, F.lit(0)),
+        ratio(
+            (as_number("_last_start") - as_number("_first_start")) / 3600,
+            F.col("session_count") - 1,
+        ),
     )
     .withColumn(
         "days_before_data_end",
@@ -443,12 +428,9 @@ category_median = (
 def with_stage_rates(df, view, cart):
     """The share of the viewers that cart, and of the carts that purchase."""
     return df.withColumn(
-        "view_to_cart_rate",
-        F.col(f"{cart}_event_count") / F.nullif(F.col(f"{view}_event_count"), F.lit(0)),
+        "view_to_cart_rate", ratio(f"{cart}_event_count", f"{view}_event_count")
     ).withColumn(
-        "cart_to_purchase_rate",
-        F.col("purchase_event_count")
-        / F.nullif(F.col(f"{cart}_event_count"), F.lit(0)),
+        "cart_to_purchase_rate", ratio("purchase_event_count", f"{cart}_event_count")
     )
 
 
@@ -505,8 +487,7 @@ rees46_products = with_stage_rates(
     "view",
     "cart",
 ).withColumn(
-    "price_relative_to_category_median",
-    F.col("mean_price") / F.nullif(F.col("_category_median"), F.lit(0)),
+    "price_relative_to_category_median", ratio("mean_price", "_category_median")
 )
 ga4_products = with_stage_rates(ga4_products, "view_item", "add_to_cart")
 products = (
@@ -671,8 +652,6 @@ written_customers = write_inspect_export(
 # DBTITLE 1,Transform -- product_experiment_result (one row per test, variant, metric, time)
 EXPERIMENT = "asos_experiments"
 EXPERIMENT_BT = "asos_experiments_experiment_results"
-# two-sided 95 percent interval of the normal distribution
-NORMAL_QUANTILE_95 = 1.959964
 EXPERIMENT_KEY = ["experiment_id", "variant_id", "metric_id", "time_since_start_days"]
 experiment_bronze = read_bronze(EXPERIMENT_BT)
 experiments = experiment_bronze.select(
@@ -702,26 +681,21 @@ experiments = experiment_bronze.select(
 mean_difference = treatment_mean - control_mean
 # the standard error of two groups with unequal variances (Welch)
 standard_error = F.sqrt(
-    control_variance / F.nullif(control_count, F.lit(0.0))
-    + treatment_variance / F.nullif(treatment_count, F.lit(0.0))
+    ratio(control_variance, control_count) + ratio(treatment_variance, treatment_count)
 )
 # the difference in units of the mean standard deviation of the two groups
 common_deviation = F.sqrt((control_variance + treatment_variance) / 2)
 experiments = experiments.withColumns(
     {
         "mean_difference": mean_difference,
-        "relative_mean_difference": (
-            mean_difference / F.nullif(F.abs(control_mean), F.lit(0.0))
-        ),
-        "standardized_effect_size": (
-            mean_difference / F.nullif(common_deviation, F.lit(0.0))
-        ),
+        "relative_mean_difference": ratio(mean_difference, F.abs(control_mean)),
+        "standardized_effect_size": ratio(mean_difference, common_deviation),
         "difference_standard_error": standard_error,
         "difference_confidence_lower": (
-            mean_difference - NORMAL_QUANTILE_95 * standard_error
+            mean_difference - NORMAL_QUANTILE * standard_error
         ),
         "difference_confidence_upper": (
-            mean_difference + NORMAL_QUANTILE_95 * standard_error
+            mean_difference + NORMAL_QUANTILE * standard_error
         ),
     }
 )

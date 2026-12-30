@@ -12,13 +12,9 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** exploratory analysis of the ML datasets, run after the ML gate. It
-# MAGIC reads the fitted and frozen datasets of the five ecosystems and writes its
-# MAGIC findings to `src/schemas/profiling/ml.md` (one section per ecosystem). It adds
-# MAGIC what the gate does not give: the target by partition and fold, the shift of
-# MAGIC the features from train, columns with one dominant value, the correlation with
-# MAGIC the target, redundant feature pairs, gaps of the time axis, group sizes and,
-# MAGIC for the gene datasets, the share of rows with a Wikipedia lead.
+# MAGIC **Purpose:** explore the fitted and frozen ML datasets after the ML gate: target,
+# MAGIC feature shift, correlation, gaps and group sizes. The findings go to
+# MAGIC `src/schemas/profiling/ml.md`.
 
 # COMMAND ----------
 

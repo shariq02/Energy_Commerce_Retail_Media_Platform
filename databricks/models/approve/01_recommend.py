@@ -74,7 +74,7 @@ for eco in ECOSYSTEMS:
         .collect()
     ]
     context = (
-        read_model(APPROVAL_CONTEXT_TABLE, ecosystem=eco)
+        read_model(EVAL_CONTEXT_TABLE, ecosystem=eco)
         .filter(~F.col("smoke"))
         .select("task_id", "run_id")
         .distinct()

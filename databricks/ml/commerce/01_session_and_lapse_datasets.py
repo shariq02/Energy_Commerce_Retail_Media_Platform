@@ -12,11 +12,8 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** build the REES46 and GA4 datasets of the families `session_purchase`
-# MAGIC and `lapse`, the retail demand dataset and the Hillstrom email dataset: the
-# MAGIC product as-of counts (kept tables), the session prefix, the user history and the
-# MAGIC lapse features, the targets, and for each dataset the contract, the split, the
-# MAGIC fit and the family rows.
+# MAGIC **Purpose:** build the REES46 and GA4 session and lapse datasets, the retail demand
+# MAGIC dataset and the Hillstrom email dataset.
 
 # COMMAND ----------
 
@@ -36,9 +33,7 @@ GA4_CUTOFFS = [GA4_LAPSE_TRAIN_CUTOFF, GA4_LAPSE_EVALUATION_CUTOFF]
 # GA4 events next to a purchase leave the prefix features
 ADJACENT = ("begin_checkout", "add_shipping_info", "add_payment_info", "purchase")
 FRAMES, BLOCKS = {}, {}
-# Empty: build the datasets that are out of date (their stored build fingerprint is not
-# the current one). Dataset ids: build only these. ("all",): build every dataset, as
-# after a change of the Gold data.
+# (): out-of-date datasets; ids: only these; ("all",): every one (after a Gold change)
 REBUILD = ()
 
 
@@ -63,7 +58,7 @@ def rees46_prefix_aggregates():
 
 # DBTITLE 1,Run identity and session time zone
 rid = ml_run_id()
-set_utc_session()
+ensure_utc_session()
 
 # COMMAND ----------
 
@@ -187,7 +182,7 @@ _prefix = (
         F.avg("price").alias("prefix_mean_price"),
     )
 )
-_local = F.from_utc_timestamp("session_start_utc", PROJECT_TIMEZONE)
+_local = F.from_utc_timestamp("session_start_utc", PROJECT_TZ)
 # the counts of the latest earlier day of the product, not only of the day before
 prefix_rees46 = asof_join_before_day(
     _prefix.filter(F.col("prefix_event_count") == K_REES46)
@@ -242,7 +237,7 @@ _prefix_g = (
         ).alias("prefix_span_seconds"),
     )
 )
-_local_g = F.from_utc_timestamp("session_start_utc", PROJECT_TIMEZONE)
+_local_g = F.from_utc_timestamp("session_start_utc", PROJECT_TZ)
 prefix_ga4 = (
     _prefix_g.filter(F.col("prefix_event_count") == K_GA4)
     .withColumn("session_date", F.to_date(_local_g))
@@ -341,9 +336,9 @@ for _name, _events, _k, _type_col in (
         .select(
             "session_key",
             "user_id",
-            F.to_date(
-                F.from_utc_timestamp("session_start_utc", PROJECT_TIMEZONE)
-            ).alias("session_date"),
+            F.to_date(F.from_utc_timestamp("session_start_utc", PROJECT_TZ)).alias(
+                "session_date"
+            ),
             (F.col("purchase_after_prefix") == 1).alias("target_purchase_after_prefix"),
         )
         .withColumn("provenance_tier", F.lit("constructed"))
@@ -489,7 +484,7 @@ _cart_prefix = (
         F.max_by("price", "rn").alias("prefix_cart_price"),
     )
 )
-_local_cart = F.from_utc_timestamp("session_start_utc", PROJECT_TIMEZONE)
+_local_cart = F.from_utc_timestamp("session_start_utc", PROJECT_TZ)
 cart_features = asof_join_before_day(
     _cart_prefix.withColumn("session_date", F.to_date(_local_cart))
     .withColumn("prefix_hour_of_day", F.hour(_local_cart))
@@ -521,8 +516,7 @@ target_cart = (
     )
     .withColumn("provenance_tier", F.lit("constructed"))
 )
-# revenue: GA4 sessions with a purchase and a full prefix of ten events; a purchase
-# inside the prefix would show the revenue, so those sessions are left out
+# revenue: GA4 sessions with a purchase after a full prefix of ten events
 target_revenue = (
     ga4_sessions.filter(
         (F.col("transaction_count") > 0) & F.col("total_revenue").isNotNull()
@@ -531,15 +525,14 @@ target_revenue = (
     .select(
         "session_key",
         "user_id",
-        F.to_date(F.from_utc_timestamp("session_start_utc", PROJECT_TIMEZONE)).alias(
+        F.to_date(F.from_utc_timestamp("session_start_utc", PROJECT_TZ)).alias(
             "session_date"
         ),
         F.col("total_revenue").alias("target_session_revenue"),
     )
     .withColumn("provenance_tier", F.lit("constructed"))
 )
-# retail demand: the monthly change of the German retail volume, features of the
-# month before (31 days)
+# retail demand: monthly change of the German retail volume, features 31 days older
 _retail = spark.table(f"{CATALOG}.commerce_analytics.retail_energy_monthly").filter(
     (F.col("country_code") == "DE") & F.col("retail_trade_volume_index").isNotNull()
 )
@@ -563,8 +556,7 @@ target_retail = (
 # COMMAND ----------
 
 # DBTITLE 1,Email experiment -- who buys after a randomised email (Hillstrom)
-# The email group was drawn at random, so every column of the customer is known before
-# the email; the visit and the spend after it belong to the label.
+# The visit and the spend come after the email: they belong to the label.
 target_email = (
     read_gold("experiment_record", source="hillstrom")
     .filter(F.col("record_kind") == "email_experiment_customer")

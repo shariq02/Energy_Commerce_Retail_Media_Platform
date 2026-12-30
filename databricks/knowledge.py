@@ -12,21 +12,9 @@
 # MAGIC
 # MAGIC **Date:** December 2026
 # MAGIC
-# MAGIC **Purpose:** all knowledge work that needs compute, on serverless CPU.
-# MAGIC `articles`, `clickstream`, `selected` and `edges` build the Wikipedia tables of
-# MAGIC the `knowledge` schema (latest revision per article, cleaned and split into
-# MAGIC sections; one row per clickstream key; the articles that a term of
-# MAGIC `selection_terms.yml` matches in the title or the lead, capped per term; the
-# MAGIC links between them). `chunks` cuts the approved curated units and the selected
-# MAGIC articles into chunks and embeds them into `knowledge.chunks`; blocks go to a
-# MAGIC staging table, so a stopped run continues, and the rows of a corpus and model
-# MAGIC are replaced only after the gates pass; a set that is already there is skipped.
-# MAGIC `entity_leads` keeps the first 16 principal components of the lead vector of
-# MAGIC each article linked to a gene, drug or disease, in
-# MAGIC `genomics_gold.article_lead_component` (the vectors are not stored). The model
-# MAGIC files come from the `models` volume and must match their hashes. Run
-# MAGIC `python -m ai.knowledge.run` and push before this notebook. Findings go to
-# MAGIC `src/findings/knowledge_findings/wikipedia.md`.
+# MAGIC **Purpose:** all knowledge work that needs compute, on serverless CPU: the
+# MAGIC Wikipedia tables `articles`, `clickstream`, `selected` and `edges`, the `chunks`
+# MAGIC with their vectors, and the 16 lead components of `entity_leads`.
 
 # COMMAND ----------
 
@@ -41,17 +29,12 @@
 # COMMAND ----------
 
 # DBTITLE 1,Imports and the chunker and embedder of the repository
-import os
-import re
 import sys
 import time
-from functools import reduce
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from pyspark.sql import Window
-from pyspark.sql import functions as F
 from pyspark.sql import types as T
 
 sys.path.insert(0, repo_root())
@@ -72,19 +55,16 @@ EDGES_TABLE = f"{CATALOG}.{KNOWLEDGE_SCHEMA}.wikipedia_edges"
 CHUNKS_TABLE = f"{CATALOG}.{KNOWLEDGE_SCHEMA}.chunks"
 CHUNKS_STAGING_TABLE = f"{CATALOG}.{KNOWLEDGE_SCHEMA}.chunks_staging"
 ENTITY_LINK_TABLE = f"{CATALOG}.genomics_gold.entity_article_link"
-# the 16 numeric components of the lead vector of a linked article (Gold has no
-# vector column)
+# the 16 numeric components of the lead vector of a linked article
 ENTITY_COMPONENT_TABLE = f"{CATALOG}.genomics_gold.article_lead_component"
 MODEL_VOLUME = "models"
-# one folder per embedding model with model.onnx, tokenizer.json and
-# model_hashes.json, put there by ai/knowledge/transfer.py
+# one folder per embedding model: model.onnx, tokenizer.json, model_hashes.json
 MODEL_ROOT = f"/Volumes/{CATALOG}/{KNOWLEDGE_SCHEMA}/{MODEL_VOLUME}"
 LINK_TYPE = "link"
 SNAPSHOT = "wikipedia_samples_2015"
 SOURCE_SYSTEM = "wikipedia_samples"
 FINDINGS_SOURCE = "wikipedia"
-# Columns skipped for the distinct count of a findings block: identifiers, free
-# text and vectors.
+# Columns skipped for the distinct count of a findings block: ids, text, vectors.
 KNOWLEDGE_SKIP_DISTINCT = frozenset(
     {
         "article_id",
@@ -127,22 +107,22 @@ def add_knowledge_provenance(df, source_dataset, rid):
 # DBTITLE 1,Library -- text constants
 LEAD_NAME = "Lead"
 # An inline section heading such as "== History ==" inside one-line text.
-HEADING_PATTERN = r"\s={2,}\s*([^=\n]{1,100}?)\s*={2,}\s"
-_HEADING = re.compile(HEADING_PATTERN)
-_REDIRECT = re.compile(r"(?i)^\s*#redirect")
+SECTION_HEADING_PATTERN = r"\s={2,}\s*([^=\n]{1,100}?)\s*={2,}\s"
+_HEADING = _re.compile(SECTION_HEADING_PATTERN)
+_REDIRECT = _re.compile(r"(?i)^\s*#redirect")
 _CLEAN_STEPS = (
-    (re.compile(r"(?s)<ref[^>/]*>.*?</ref>"), ""),
-    (re.compile(r"<ref[^>]*/>"), ""),
-    (re.compile(r"\{\{[^{}]*\}\}"), ""),
-    (re.compile(r"\{\{[^{}]*\}\}"), ""),
-    (re.compile(r"\{\{[^{}]*\}\}"), ""),
-    (re.compile(r"(?i)\[\[(?:file|image|category):[^\]]*\]\]"), ""),
-    (re.compile(r"\[\[(?:[^\]|]*\|)?([^\]]*)\]\]"), r"\1"),
-    (re.compile(r"\[https?://[^\s\]]+\s?([^\]]*)\]"), r"\1"),
-    (re.compile(r"<[^>]+>"), ""),
-    (re.compile(r"https?://\S+"), ""),
-    (re.compile(r"'{2,5}"), ""),
-    (re.compile(r"\s+"), " "),
+    (_re.compile(r"(?s)<ref[^>/]*>.*?</ref>"), ""),
+    (_re.compile(r"<ref[^>]*/>"), ""),
+    (_re.compile(r"\{\{[^{}]*\}\}"), ""),
+    (_re.compile(r"\{\{[^{}]*\}\}"), ""),
+    (_re.compile(r"\{\{[^{}]*\}\}"), ""),
+    (_re.compile(r"(?i)\[\[(?:file|image|category):[^\]]*\]\]"), ""),
+    (_re.compile(r"\[\[(?:[^\]|]*\|)?([^\]]*)\]\]"), r"\1"),
+    (_re.compile(r"\[https?://[^\s\]]+\s?([^\]]*)\]"), r"\1"),
+    (_re.compile(r"<[^>]+>"), ""),
+    (_re.compile(r"https?://\S+"), ""),
+    (_re.compile(r"'{2,5}"), ""),
+    (_re.compile(r"\s+"), " "),
 )
 
 # COMMAND ----------
@@ -152,7 +132,7 @@ _CLEAN_STEPS = (
 
 def term_pattern(term):
     # Whole word, any case; valid in Python and in Spark rlike.
-    return r"(?i)\b" + re.escape(term) + r"\b"
+    return r"(?i)\b" + _re.escape(term) + r"\b"
 
 
 def clean_wikitext(text):
@@ -200,9 +180,7 @@ def embed_with_norm(embedder, texts, batch_size):
 
 
 def reduce_components(vectors, count):
-    """The first `count` principal components of `vectors` (rows), the part of the
-    variance they hold, and the scores of every row. The fit uses the vectors only,
-    never a label."""
+    """The first `count` principal components of `vectors` and the row scores."""
     centred = vectors - vectors.mean(axis=0)
     _, singular, rotation = np.linalg.svd(centred, full_matrices=False)
     share = float((singular[:count] ** 2).sum() / (singular**2).sum())
@@ -236,8 +214,7 @@ def gate_vector_norm(component, source, name, error, rid):
 
 
 def gate_written_rows(component, source, name, written, key_cols, expected, rid):
-    """Gate: one row per key and, when `expected` is given, every row written;
-    returns the row count."""
+    """Gate: one row per key and every expected row written; returns the row count."""
     total = written.count()
     duplicates = written.groupBy(*key_cols).count().filter(F.col("count") > 1).count()
     check(
@@ -269,8 +246,7 @@ def gate_vector_rows(component, source, name, written, dimension, max_tokens, ri
 
 
 def inspect_and_export(written, full_name, key_cols, extra, *, component, rid):
-    """The findings section of a table: the common inspection of the Silver library
-    and the `knowledge` findings file."""
+    """The findings section of a table: the common inspection and the findings file."""
     table = full_name.split(".")[-1]
     blocks = inspect_table(
         written,
@@ -338,7 +314,7 @@ if not spark.catalog.tableExists(AUDIT_TABLE):
     raise RuntimeError(
         f"{AUDIT_TABLE} not found: run databricks/setup/00_create_schemas.py first"
     )
-parquet_files = [n for n in os.listdir(SOURCE_ROOT) if n.endswith(".parquet")]
+parquet_files = [n for n in _os.listdir(SOURCE_ROOT) if n.endswith(".parquet")]
 assert parquet_files, f"no parquet files in {SOURCE_ROOT}"
 print(f"OK  schema, volume and audit log ready; {len(parquet_files)} article files")
 
@@ -537,7 +513,7 @@ if "selected" in PARTS:
         | F.coalesce(F.col("lead_text").rlike(term_pattern(term)), F.lit(False))
         for _, term in terms.pairs
     ]
-    term_index = reduce(
+    term_index = _reduce(
         lambda rest, item: F.when(item[1], F.lit(item[0])).otherwise(rest),
         reversed(list(enumerate(hits))),
         F.lit(None).cast("int"),
@@ -778,8 +754,7 @@ if "chunks" in PARTS:
     )
     started = time.monotonic()
     wiki_rows, sections_read, left_out, dropped, read = [], 0, 0, 0, 0
-    # One finished query per block: the server drops a query that stays idle while
-    # the driver cuts the rows (as an open local iterator does).
+    # One finished query per block: the server drops a query that stays idle.
     article_ids = sorted(r[0] for r in selected.select("article_id").collect())
     for start in range(0, len(article_ids), ARTICLE_BLOCK):
         block = article_ids[start : start + ARTICLE_BLOCK]
@@ -816,8 +791,7 @@ def stored_pairs(table, where):
 
 
 def stage_vectors(corpus_id, slug, source_hash, rows):
-    """Embed what the staging table lacks, one block per write; returns the largest
-    norm error and the seconds used."""
+    """Embed what the staging table lacks; returns the norm error and seconds."""
     hashes = model_hashes[slug]
     base = f"corpus = '{corpus_id}' AND embedder = '{slug}'"
     same = (

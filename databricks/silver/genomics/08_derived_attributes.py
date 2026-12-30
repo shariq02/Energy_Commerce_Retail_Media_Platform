@@ -12,10 +12,9 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** every computed attribute (flags, labels, scores, bands, counts) with
-# MAGIC its rule, matched text and as-of date; the rules are in the versioned
-# MAGIC rules file. Each feature group (clinical, disease, pharmacogene, ...) has its
-# MAGIC own rule name and rules section. Runs last.
+# MAGIC **Purpose:** every computed attribute (flags, labels, scores, bands, counts)
+# MAGIC with its rule, matched text and as-of date; the rules are in the versioned
+# MAGIC rules file.
 
 # COMMAND ----------
 
@@ -25,8 +24,6 @@
 # COMMAND ----------
 
 # DBTITLE 1,Configuration
-from pyspark.sql import Window
-from pyspark.sql import functions as F
 
 SOURCE = "genomics"
 COMPONENT = "silver/genomics/08_derived_attributes"
@@ -61,7 +58,6 @@ VERSION = genomics_rule_version(RULES)
 AS_OF = F.to_date(F.lit(as_of_text(RULES, RID)), "yyyyMMdd")
 COMMON = {"rules": RULES, "version": VERSION, "as_of": AS_OF}
 RULE_FIELDS = {"version": VERSION, "as_of": AS_OF}
-none_text = F.lit(None).cast("string")
 
 
 def number_rows(
@@ -128,16 +124,14 @@ VALUE_KINDS = {"number": "number", "text": "text", "flag": "boolean"}
 
 
 def attribute_rows(df, entity_type, key, rule_name, source, specs):
-    """Rows of several attributes of one frame in one pass: `specs` lists
-    (attribute, Column, kind); kind `number`, `text` or `flag` (a flag gives a row
-    only when true, a number or text only when not null)."""
+    """Attribute rows of one frame; `specs` lists (attribute, Column, kind)."""
     items = [
         F.struct(
             F.lit(attribute).alias("attribute"),
-            (value.cast("string") if kind == "text" else none_text).alias("value_text"),
-            (
-                value.cast("double") if kind == "number" else F.lit(None).cast("double")
-            ).alias("value_number"),
+            (value.cast("string") if kind == "text" else no_text()).alias("value_text"),
+            (value.cast("double") if kind == "number" else no_number()).alias(
+                "value_number"
+            ),
             (F.when(value, F.lit(True)) if kind == "flag" else F.lit(None))
             .cast("boolean")
             .alias("value_boolean"),
@@ -162,7 +156,7 @@ def attribute_rows(df, entity_type, key, rule_name, source, specs):
         F.col("item.value_boolean").alias("value_boolean"),
         F.col("item.value_type").alias("value_type"),
         F.lit("rule").alias("method"),
-        none_text.alias("matched_text"),
+        no_text().alias("matched_text"),
         F.lit(source).alias("text_source"),
         F.lit(rule_name).alias("rule_name"),
         F.lit(VERSION).alias("rule_version"),
@@ -425,7 +419,7 @@ cytoband_rows = _union(
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- gene scores and categories
-# gene-level disease text and counts from the gene-disease records of the importance rules
+# gene-level disease text and counts from the gene-disease records (importance rules)
 importance = RULES["gene_importance"]
 gene_disease = relation_table.filter(
     (F.col("relation_kind") == "gene_disease")
@@ -817,8 +811,7 @@ quality_rows = [
         "variant_classification.last_evaluated",
     ),
 ]
-# The flags read every ClinVar origin term of the variant (`origin_detail`: de novo,
-# maternal, paternal, ...) and not only the resolved `origin`.
+# The flags read every ClinVar origin term (`origin_detail`), not only `origin`.
 origin_terms = (
     current_snapshot(
         claims.filter(
@@ -1621,7 +1614,7 @@ def count_if(condition):
     return F.sum(F.when(condition, 1).otherwise(0))
 
 
-def flag(name):
+def attribute_flag(name):
     """True when the attribute set `flags` of the row holds `name`."""
     return F.coalesce(F.array_contains(F.col("flags"), name), F.lit(False))
 
@@ -1629,12 +1622,10 @@ def flag(name):
 def any_flag(names):
     result = F.lit(False)
     for name in names:
-        result = result | flag(name)
+        result = result | attribute_flag(name)
     return result
 
 
-# -- Read Silver -- variant flags (current ClinVar state; every snapshot stays in the
-# ClinVar tables)
 hgvs_types = (
     current_snapshot(read_silver("variant_hgvs"), RULES)
     .groupBy("variant_key")
@@ -1726,8 +1717,6 @@ variant_base = (
 )
 variant_base = store_temporary(variant_base, "variant_base_rows")
 
-# -- Read Silver -- gene attributes (function flags, disease categories, expression,
-# cancer counts, PharmGKB and OMIM ids, protein domain flags)
 gene_flags = (
     function_flags.unionByName(disease_category_flags)
     .unionByName(keyword_flags)
@@ -1798,7 +1787,10 @@ gene_domains = (
         F.countDistinct("protein_key").alias("protein_count"),
         F.max("n").alias("max_domain_count"),
         count_if(F.col("n") > 0).alias("proteins_with_functional_domain"),
-        *[count_if(flag(name)).alias(f"proteins_{name}") for name in DOMAIN_FLAGS],
+        *[
+            count_if(attribute_flag(name)).alias(f"proteins_{name}")
+            for name in DOMAIN_FLAGS
+        ],
     )
 )
 gene_base = (
@@ -2395,10 +2387,12 @@ pharma_variant = (
         (F.col("is_pharmacogene") | target | metabolizing) & F.col("changes_protein"),
     )
     .withColumn("metabolizer", metabolizing & F.col("changes_protein"))
-    .withColumn("transporter", flag("is_transporter") & F.col("changes_protein"))
+    .withColumn(
+        "transporter", attribute_flag("is_transporter") & F.col("changes_protein")
+    )
     .withColumn(
         "kinase_domain",
-        flag("is_kinase")
+        attribute_flag("is_kinase")
         & (F.coalesce(F.col("proteins_has_kinase_in_name"), F.lit(0)) > 0),
     )
 )
@@ -2495,9 +2489,15 @@ gene_pharma_stats = (
 )
 oncology = F.col("cancer_mutation_count") >= rule["oncology_target_mutations_from"]
 indication = (
-    F.when(flag("has_cancer_disease") & F.col("is_pharmacogene"), "Oncology")
-    .when(flag("has_cardiovascular_disease") & F.col("is_pharmacogene"), "Cardiology")
-    .when(flag("has_neurological_disease") & F.col("is_pharmacogene"), "Neurology")
+    F.when(attribute_flag("has_cancer_disease") & F.col("is_pharmacogene"), "Oncology")
+    .when(
+        attribute_flag("has_cardiovascular_disease") & F.col("is_pharmacogene"),
+        "Cardiology",
+    )
+    .when(
+        attribute_flag("has_neurological_disease") & F.col("is_pharmacogene"),
+        "Neurology",
+    )
     .when(F.col("is_pharmacogene"), "Other_Indication")
     .otherwise("Not_Applicable")
 )
@@ -2508,12 +2508,12 @@ pharma_gene_rows = attribute_rows(
     "pharmacogene_features",
     GENE_SOURCE,
     [
-        ("is_drug_transporter", flag("is_transporter"), "flag"),
+        ("is_drug_transporter", attribute_flag("is_transporter"), "flag"),
         ("is_drug_target", F.col("is_drug_target"), "flag"),
         ("is_metabolizing_enzyme", F.col("is_metabolizing_enzyme"), "flag"),
         (
             "metabolizing_enzyme_type",
-            F.when(flag("is_enzyme"), "Phase2_Enzyme").otherwise(
+            F.when(attribute_flag("is_enzyme"), "Phase2_Enzyme").otherwise(
                 "Not_Metabolizing_Enzyme"
             ),
             "text",
@@ -2522,7 +2522,7 @@ pharma_gene_rows = attribute_rows(
         ("enhanced_druggability_score", F.col("enhanced_druggability_score"), "number"),
         (
             "is_kinase_inhibitor_target",
-            flag("is_kinase") & (F.col("proteins_has_kinase_in_name") > 0),
+            attribute_flag("is_kinase") & (F.col("proteins_has_kinase_in_name") > 0),
             "flag",
         ),
         ("has_pharmgkb_annotation", F.col("has_pharmgkb_annotation"), "flag"),
@@ -2569,7 +2569,7 @@ pharma_gene_rows = attribute_rows(
             "drug_metabolism_context",
             F.when(F.col("is_liver_expressed") & metabolizing, "Hepatic_Metabolizer")
             .when(
-                F.col("is_kidney_expressed") & flag("is_transporter"),
+                F.col("is_kidney_expressed") & attribute_flag("is_transporter"),
                 "Renal_Transporter",
             )
             .when(metabolizing, "Other_Metabolizer")
@@ -2579,7 +2579,7 @@ pharma_gene_rows = attribute_rows(
         ("is_oncology_target", oncology, "flag"),
         (
             "is_cancer_drug_target",
-            oncology & (flag("is_kinase") | flag("is_receptor")),
+            oncology & (attribute_flag("is_kinase") | attribute_flag("is_receptor")),
             "flag",
         ),
         ("primary_indication_category", indication, "text"),
@@ -2653,7 +2653,11 @@ impact_variant = (
         ),
     )
 )
-key_type = flag("is_kinase") | flag("is_receptor") | flag("is_enzyme")
+key_type = (
+    attribute_flag("is_kinase")
+    | attribute_flag("is_receptor")
+    | attribute_flag("is_enzyme")
+)
 high = F.coalesce(F.col("is_high_impact"), F.lit(False))
 impact_variant_rows = attribute_rows(
     impact_variant,
@@ -2759,15 +2763,21 @@ impact_variant_rows = attribute_rows(
         ),
         (
             "disease_specific_priority",
-            F.when(flag("has_cancer_disease") & high, "Cancer_Disease_Priority")
-            .when(
-                flag("has_neurological_disease") & high, "Neurological_Disease_Priority"
+            F.when(
+                attribute_flag("has_cancer_disease") & high, "Cancer_Disease_Priority"
             )
             .when(
-                flag("has_cardiovascular_disease") & high,
+                attribute_flag("has_neurological_disease") & high,
+                "Neurological_Disease_Priority",
+            )
+            .when(
+                attribute_flag("has_cardiovascular_disease") & high,
                 "Cardiovascular_Disease_Priority",
             )
-            .when(flag("has_metabolic_disease") & high, "Metabolic_Disease_Priority")
+            .when(
+                attribute_flag("has_metabolic_disease") & high,
+                "Metabolic_Disease_Priority",
+            )
             .otherwise("No_Specific_Disease_Priority"),
             "text",
         ),
@@ -2929,13 +2939,13 @@ sv_gene_summary = sv_genes.groupBy("variant_key").agg(
     F.countDistinct("gene_key").alias("genes"),
     count_if(F.col("is_pharmacogene")).alias("pharmacogenes"),
     count_if(F.col("gene_mim_id").isNotNull()).alias("omim_genes"),
-    count_if(flag("is_kinase")).alias("kinase_genes"),
-    count_if(flag("is_receptor")).alias("receptor_genes"),
+    count_if(attribute_flag("is_kinase")).alias("kinase_genes"),
+    count_if(attribute_flag("is_receptor")).alias("receptor_genes"),
     F.max("gene_fraction").alias("max_fraction"),
     F.avg("druggability_score").alias("average_druggability"),
     F.sum(F.coalesce(F.col("total_disease_count"), F.lit(0))).alias("disease_links"),
-    count_if(flag("has_cancer_disease")).alias("cancer_genes"),
-    count_if(flag("has_neurological_disease")).alias("neurological_genes"),
+    count_if(attribute_flag("has_cancer_disease")).alias("cancer_genes"),
+    count_if(attribute_flag("has_neurological_disease")).alias("neurological_genes"),
     count_if(F.col("tissues") >= rule["essential_gene_tissues_from"]).alias(
         "broadly_expressed_genes"
     ),
@@ -3254,14 +3264,20 @@ pharmacogene_genes = (
     )
     .withColumn("has_variants", F.col("total") > 0)
     .withColumn(
-        "drug_metabolizer", flag("is_metabolic") & (F.col("drug_relationships") > 0)
+        "drug_metabolizer",
+        attribute_flag("is_metabolic") & (F.col("drug_relationships") > 0),
     )
     .withColumn(
-        "drug_transporter", flag("is_transporter") & (F.col("drug_relationships") > 0)
+        "drug_transporter",
+        attribute_flag("is_transporter") & (F.col("drug_relationships") > 0),
     )
     .withColumn(
         "drug_target",
-        (flag("is_kinase") | flag("is_receptor") | flag("is_enzyme"))
+        (
+            attribute_flag("is_kinase")
+            | attribute_flag("is_receptor")
+            | attribute_flag("is_enzyme")
+        )
         & (F.col("drug_relationships") > 0),
     )
     .withColumn(
@@ -3347,7 +3363,8 @@ pharmacogene_gene_rows = attribute_rows(
         ("is_oncology_drug_target", F.col("oncology"), "flag"),
         (
             "is_validated_cancer_target",
-            F.col("oncology") & (flag("is_kinase") | flag("is_receptor")),
+            F.col("oncology")
+            & (attribute_flag("is_kinase") | attribute_flag("is_receptor")),
             "flag",
         ),
         (
@@ -3405,10 +3422,10 @@ pharmacogene_gene_rows = attribute_rows(
         ),
         (
             "primary_indication_category",
-            F.when(flag("has_cancer_disease"), "Oncology")
-            .when(flag("has_cardiovascular_disease"), "Cardiology")
-            .when(flag("has_neurological_disease"), "Neurology")
-            .when(flag("has_metabolic_disease"), "Metabolism")
+            F.when(attribute_flag("has_cancer_disease"), "Oncology")
+            .when(attribute_flag("has_cardiovascular_disease"), "Cardiology")
+            .when(attribute_flag("has_neurological_disease"), "Neurology")
+            .when(attribute_flag("has_metabolic_disease"), "Metabolism")
             .otherwise("Other"),
             "text",
         ),
@@ -3446,8 +3463,7 @@ pharmacogene_gene_rows = attribute_rows(
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- drug response variant features
-# A variant counts as PharmGKB-annotated when its gene has a PharmGKB variant (a gene
-# rule, as in the earlier genomics project).
+# A variant is PharmGKB-annotated when its gene has a PharmGKB variant (a gene rule).
 rule = FEATURES["drug_response"]
 annotated_genes = (
     variant.filter(F.col("in_pharmgkb") & F.col("gene_key").isNotNull())
@@ -3540,9 +3556,9 @@ response = (
     )
 )
 indication = (
-    F.when(flag("has_cancer_disease"), "Oncology")
-    .when(flag("has_cardiovascular_disease"), "Cardiology")
-    .when(flag("has_neurological_disease"), "Neurology")
+    F.when(attribute_flag("has_cancer_disease"), "Oncology")
+    .when(attribute_flag("has_cardiovascular_disease"), "Cardiology")
+    .when(attribute_flag("has_neurological_disease"), "Neurology")
     .otherwise("Other")
 )
 response_rows = attribute_rows(
@@ -3654,7 +3670,7 @@ expression_gene = (
     .withColumn(
         "disease_categories",
         sum(
-            F.when(flag(f"has_{name}_disease"), 1).otherwise(0)
+            F.when(attribute_flag(f"has_{name}_disease"), 1).otherwise(0)
             for name in ("cancer", "neurological", "metabolic")
         ),
     )
@@ -3815,10 +3831,11 @@ expression_rows = attribute_rows(
         (
             "disease_specific_expression_pattern",
             F.when(
-                flag("has_cancer_disease") & F.col("specific"), "cancer_tissue_specific"
+                attribute_flag("has_cancer_disease") & F.col("specific"),
+                "cancer_tissue_specific",
             )
             .when(
-                flag("has_neurological_disease") & F.col("specific"),
+                attribute_flag("has_neurological_disease") & F.col("specific"),
                 "neuro_tissue_specific",
             )
             .when(F.col("disease_gene") & F.col("high"), "disease_high_expression")
@@ -3827,9 +3844,12 @@ expression_rows = attribute_rows(
         ),
         (
             "expression_function_correlation",
-            F.when(flag("is_kinase") & F.col("high"), "kinase_high")
-            .when(flag("is_transcription_factor") & F.col("specific"), "tf_specific")
-            .when(flag("is_enzyme"), "enzyme_expressed")
+            F.when(attribute_flag("is_kinase") & F.col("high"), "kinase_high")
+            .when(
+                attribute_flag("is_transcription_factor") & F.col("specific"),
+                "tf_specific",
+            )
+            .when(attribute_flag("is_enzyme"), "enzyme_expressed")
             .otherwise("other"),
             "text",
         ),
@@ -3981,8 +4001,8 @@ family_rows = attribute_rows(
         ("disease_associated_protein_family", F.col("disease_associated"), "flag"),
         (
             "disease_specific_domains",
-            F.when(flag("has_cancer_disease"), "cancer_associated")
-            .when(flag("has_neurological_disease"), "neuro_associated")
+            F.when(attribute_flag("has_cancer_disease"), "cancer_associated")
+            .when(attribute_flag("has_neurological_disease"), "neuro_associated")
             .otherwise("other"),
             "text",
         ),
@@ -4410,7 +4430,8 @@ site = (
     )
     .withColumn(
         "hereditary",
-        flag("has_cancer_disease") & (F.col("suppressor") | F.col("oncogene")),
+        attribute_flag("has_cancer_disease")
+        & (F.col("suppressor") | F.col("oncogene")),
     )
 )
 cancer_site_rows = attribute_rows(
@@ -4692,9 +4713,7 @@ population_rows = attribute_rows(
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- gene age, essentiality, constraint, structure confidence, ClinVar history, ACMG
-# Gene age: the most distant species with an orthologue (Ensembl Compara) and the
-# consensus gene age (13 orthology algorithms); paralogue count; DepMap essentiality;
-# AlphaFold pLDDT per protein and per variant; first and last ClinVar snapshot.
+# Gene age, paralogue count, DepMap essentiality, AlphaFold pLDDT, ClinVar snapshots.
 depth = RULES["orthologue_depth"]
 species_rank = F.create_map(
     *[
@@ -4806,8 +4825,7 @@ age_rows = attribute_rows(
         ),
     ],
 )
-# gnomAD constraint: the NCBI-keyed rows, one transcript per gene (MANE Select, then
-# canonical); the Ensembl-keyed rows of the file repeat the same genes.
+# gnomAD constraint: NCBI-keyed rows; transcript by MANE Select, then canonical.
 CONSTRAINT = "gnomad_constraint.metrics"
 constraint_text = text_for(CONSTRAINT)
 constraint_number = number_for(CONSTRAINT)

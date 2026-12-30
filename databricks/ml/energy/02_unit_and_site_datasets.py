@@ -12,12 +12,9 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** build the Honda forecast and anomaly datasets (family `honda`) and
-# MAGIC the unit datasets (family `unit`: survival, capacity additions, redispatch
-# MAGIC matching, combined-cycle plant, weak supervision). Kept tables: the Honda
-# MAGIC increment target, the filled hub heights and the gap limits (rows of the
-# MAGIC imputer registry). For each dataset: the contract, the split, the fit and the
-# MAGIC family rows. Run after the market notebook (the calendar table is read).
+# MAGIC **Purpose:** build the Honda forecast and anomaly datasets and the unit datasets
+# MAGIC (survival, capacity additions, redispatch matching, combined-cycle plant, weak
+# MAGIC supervision). Run after the market notebook.
 
 # COMMAND ----------
 
@@ -66,16 +63,14 @@ QUARTER_HOUR = {"step": 900, "block": 16, "period": 48, "candidates": [1, 2, 4, 
 METHODS = ("locf", "locf_diurnal", "linear_extrapolation")
 MASK_SHARE = 10  # one block in ten is masked
 FRAMES, BLOCKS = {}, {}
-# Empty: build the datasets that are out of date (their stored build fingerprint is not
-# the current one). Dataset ids: build only these. ("all",): build every dataset, as
-# after a change of the Gold data.
+# (): out-of-date datasets; ids: only these; ("all",): every one (after a Gold change)
 REBUILD = ()
 
 # COMMAND ----------
 
 # DBTITLE 1,Run identity and session time zone
 rid = ml_run_id()
-set_utc_session()
+ensure_utc_session()
 
 # COMMAND ----------
 
@@ -100,9 +95,6 @@ wind_units_operating = wind_units(units_all).filter(
 # COMMAND ----------
 
 # DBTITLE 1,Hub height fill -- a kept table (small wind unit table, three methods)
-import numpy as np
-import pandas as pd
-
 pdf = wind_units_operating.select(
     "unit_id",
     "hub_height_m",
@@ -250,7 +242,7 @@ _weather_lag = add_timestamp_lags(
 _weather_lag = _weather_lag.select(
     "location_key", "hour_start", *[c for c in _weather_lag.columns if "_lag" in c]
 )
-_local = F.from_utc_timestamp("interval_start_utc", PROJECT_TIMEZONE)
+_local = F.from_utc_timestamp("interval_start_utc", PROJECT_TZ)
 honda_site = (
     _lagged.withColumn("hour_start", F.date_trunc("hour", "interval_start_utc"))
     .join(_weather_lag, ["location_key", "hour_start"], "left")
@@ -552,7 +544,6 @@ _commissioning_year = F.year(
 _decommissioning_year = F.year(
     F.when(F.year(_decommissioned) < PLACEHOLDER_YEAR, _decommissioned)
 )
-# buildout: the months up to the last complete month of the register
 _months = spark.range(1).select(
     F.explode(
         F.sequence(
@@ -583,8 +574,7 @@ _filled = _cells.join(_added, ["federal_state", "unit_type", "month_start"], "le
 _filled = _filled.withColumn(
     "target_units_added", F.coalesce(F.col("target_units_added"), F.lit(0))
 )
-# lags of three, six and twelve months, named by their days; the registration lag is 31
-# days on average and 86 days at the 90th percentile
+# lags of three, six and twelve months, named by their days
 target_buildout = _filled.select(
     "federal_state",
     "unit_type",

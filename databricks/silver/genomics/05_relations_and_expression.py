@@ -14,8 +14,7 @@
 # MAGIC
 # MAGIC **Purpose:** the relations between entities as one flat table (gene-disease,
 # MAGIC drug-gene, pharmacogenomic, phenotype, pathway-member, protein-interaction
-# MAGIC and ClinVar variation-member records) and the median gene expression per
-# MAGIC tissue.
+# MAGIC and ClinVar records) and the median gene expression per tissue.
 
 # COMMAND ----------
 
@@ -25,8 +24,6 @@
 # COMMAND ----------
 
 # DBTITLE 1,Configuration
-from pyspark.sql import Window
-from pyspark.sql import functions as F
 
 SOURCE = "genomics"
 COMPONENT = "silver/genomics/05_relations_and_expression"
@@ -40,8 +37,7 @@ number = source_number
 
 
 def relation_rows(df, kind, subkind, dataset, keep=(), **given):
-    """`df` in the columns of `entity_relation`: the kind and sub-kind (a text or a
-    Column), the columns of `keep` as they are, and the `given` Columns."""
+    """`df` in the columns of `entity_relation`, with the `keep` and `given` columns."""
     carried = {name: F.col(name) for name in keep if name not in given}
     fixed = {"relation_kind": kind}
     if isinstance(subkind, str):
@@ -54,14 +50,12 @@ def relation_rows(df, kind, subkind, dataset, keep=(), **given):
 # COMMAND ----------
 
 # DBTITLE 1,Build -- entity_relation: gene-disease records
-# -- Read Silver -- id maps
 xwalk = read_silver("entity_id_crosswalk")
 gene_map = entity_id_map(xwalk, "gene")
 disease_map = entity_id_map(xwalk, "disease")
 linked = pair_linker(gene_map, "gene", disease_map, "disease")
 LINKS = ("gene_key", "disease_key", "gene_link_method", "disease_link_method")
 
-# -- Transform -- OMIM gene links and ClinGen
 OMIM = "ncbi_gene.mim2gene_medgen"
 omim = linked(
     read_genomics_bronze("ncbi_gene_mim2gene_medgen"),
@@ -158,7 +152,6 @@ for kind, score, description, disease in (
         )
     )
 
-# -- Transform -- Open Targets overall, by datasource and GWAS
 TARGETS = [
     (
         "opentargets_association_overall_direct",
@@ -226,7 +219,6 @@ parts.append(
     )
 )
 
-# -- Transform -- ClinVar conditions from Silver and HPO
 variants = (
     read_silver("variant")
     .filter((F.col("assembly") == "GRCh38") & F.col("gene_key").isNotNull())
@@ -297,7 +289,6 @@ gene_disease = _union(parts)
 # COMMAND ----------
 
 # DBTITLE 1,Build -- entity_relation: phenotype annotations
-# -- Read Silver -- id maps
 xwalk = read_silver("entity_id_crosswalk")
 gene_map = entity_id_map(xwalk, "gene")
 disease_map = entity_id_map(xwalk, "disease")
@@ -318,7 +309,6 @@ PHENOTYPE_KEEP = (
     "biocuration",
 )
 
-# -- Transform -- disease annotations
 ANN = "hpo.phenotype_annotations"
 id_type, id_value = split_curie(text("database_id", ANN), RULES)
 annotations = link_entities(
@@ -346,7 +336,6 @@ disease_rows = annotations.select(
     text("biocuration", ANN).alias("biocuration"),
 )
 
-# -- Transform -- gene annotations
 GENES = "hpo.genes_to_phenotype"
 genes = link_entities(
     read_genomics_bronze("hpo_genes_to_phenotype"),
@@ -355,7 +344,6 @@ genes = link_entities(
     "subject_key",
     "subject_link_method",
 )
-none = F.lit(None).cast("string")
 gene_rows = genes.select(
     F.lit("gene").alias("subject_type"),
     "subject_key",
@@ -366,13 +354,13 @@ gene_rows = genes.select(
     F.lit(False).alias("is_negated"),
     text("frequency", GENES).alias("frequency"),
     text("hpo_name", GENES).alias("phenotype_name"),
-    none.alias("onset"),
-    none.alias("sex"),
-    none.alias("modifier"),
-    none.alias("aspect"),
-    none.alias("phenotype_evidence"),
-    none.alias("reference"),
-    none.alias("biocuration"),
+    no_text().alias("onset"),
+    no_text().alias("sex"),
+    no_text().alias("modifier"),
+    no_text().alias("aspect"),
+    no_text().alias("phenotype_evidence"),
+    no_text().alias("reference"),
+    no_text().alias("biocuration"),
 )
 phenotype = _union(
     [
@@ -384,7 +372,7 @@ phenotype = _union(
             (*PHENOTYPE_KEEP, "phenotype_evidence", "phenotype_name"),
         )
         for frame, dataset in (
-            (disease_rows.withColumn("phenotype_name", none), ANN),
+            (disease_rows.withColumn("phenotype_name", no_text()), ANN),
             (gene_rows, GENES),
         )
     ]
@@ -393,7 +381,6 @@ phenotype = _union(
 # COMMAND ----------
 
 # DBTITLE 1,Build -- entity_relation: drug-gene records
-# -- Read Silver -- id maps and name maps
 xwalk = read_silver("entity_id_crosswalk")
 names = read_silver("entity_name")
 gene_map = (
@@ -419,7 +406,6 @@ drug_map = entity_id_map(xwalk, "drug").unionByName(
 DRUG_LINKS = ("drug_key", "gene_key", "drug_link_method", "gene_link_method")
 
 
-# -- Helpers -- links and one row per publication
 def upper(column):
     return F.upper(F.trim(column))
 
@@ -436,7 +422,6 @@ def publications(column):
     return F.explode_outer(split_list(column, r"[;|,]"))
 
 
-# -- Transform -- PharmGKB chemical-gene relationships
 REL = "pharmgkb.relationships"
 rel = read_genomics_bronze("pharmgkb_relationships")
 chemical_gene = (F.col("Entity1_type") == "Chemical") & (
@@ -475,7 +460,6 @@ parts = [
     )
 ]
 
-# -- Transform -- CPIC pairs and FDA biomarkers
 CPIC = "cpic.pairs"
 
 
@@ -537,7 +521,6 @@ parts.append(
     )
 )
 
-# -- Transform -- Open Targets mechanisms and Tahoe targets
 MOA = "opentargets.drug_mechanism_of_action"
 moa = (
     read_genomics_bronze("opentargets_drug_mechanism_of_action")
@@ -619,13 +602,11 @@ drug_gene = _union(parts)
 # COMMAND ----------
 
 # DBTITLE 1,Build -- entity_relation: pharmacogenomic associations
-# -- Read Silver -- id maps
 xwalk = read_silver("entity_id_crosswalk")
 gene_map = entity_id_map(xwalk, "gene")
 drug_map = entity_id_map(xwalk, "drug")
 variant_map = entity_id_map(xwalk, "variant")
 
-# -- Transform -- relationships and keys of each end
 REL = "pharmgkb.relationships"
 rel = read_genomics_bronze("pharmgkb_relationships")
 chemical_gene = (F.col("Entity1_type") == "Chemical") & (
@@ -670,7 +651,6 @@ other = keyed(
     "object",
 )
 
-# -- Transform -- columns
 pharmacogenomic = relation_rows(
     other,
     "pharmacogenomic",
@@ -692,13 +672,11 @@ pharmacogenomic = relation_rows(
 # COMMAND ----------
 
 # DBTITLE 1,Build -- entity_relation: pathway members
-# -- Read Silver -- id maps
 xwalk = read_silver("entity_id_crosswalk")
 gene_map = entity_id_map(xwalk, "gene")
 protein_map = entity_id_map(xwalk, "protein")
 transcript_map = entity_id_map(xwalk, "transcript")
 
-# -- Transform -- member type and links
 DATASET = "reactome.pathway_mappings"
 member_text = text_for(DATASET)
 identifier = member_text("identifier")
@@ -755,7 +733,6 @@ mappings = link_entities(
     "transcript_method",
 )
 
-# -- Transform -- columns
 pathway = relation_rows(
     mappings.filter(member_text("pathway_id").isNotNull() & identifier.isNotNull()),
     "pathway_member",
@@ -779,12 +756,10 @@ pathway = relation_rows(
 # COMMAND ----------
 
 # DBTITLE 1,Build -- entity_relation: protein interactions
-# -- Read Silver -- id maps
 xwalk = read_silver("entity_id_crosswalk")
 gene_map = entity_id_map(xwalk, "gene")
 protein_map = entity_id_map(xwalk, "protein")
 
-# -- Transform -- BioGRID
 BIOGRID = "biogrid.interactions"
 bio_text = text_for(BIOGRID)
 
@@ -854,7 +829,6 @@ biogrid_rows = relation_rows(
     },
 )
 
-# -- Transform -- STRING links (one column per evidence channel)
 STRING = "string.protein_links"
 string_number = number_for(STRING, "int")
 
@@ -863,8 +837,7 @@ def ensp(column):
     return F.regexp_replace(F.trim(F.col(column)), r"^\d+\.", "")
 
 
-# STRING lists each pair in both orders with the same scores: one row per pair stays,
-# also a pair that has one order only.
+# STRING lists each pair in both orders: one row per pair stays.
 string = (
     read_genomics_bronze("string_protein_links")
     .withColumn("_low", F.least("protein1", "protein2"))
@@ -900,11 +873,9 @@ interaction = biogrid_rows.unionByName(string_rows)
 # COMMAND ----------
 
 # DBTITLE 1,Build -- entity_relation: ClinVar variation members
-# -- Read Silver -- id map
 xwalk = read_silver("entity_id_crosswalk")
 variant_map = entity_id_map(xwalk, "variant")
 
-# -- Transform -- complex variations (haplotype, diplotype, ...) and their alleles
 ALLELES = "clinvar.variation_allele"
 allele_text = text_for(ALLELES)
 SIMPLE_TYPES = ("Variant", "Haplotype, single variant")
@@ -935,7 +906,6 @@ variation_member = relation_rows(
     ),
 )
 
-# -- Check -- simple pairs that no ClinVar snapshot places (counted, not written)
 summary_text = text_for("clinvar.variant_summary")
 summary_pairs = (
     read_genomics_bronze("clinvar_variant_summary")
@@ -959,7 +929,6 @@ unplaced_pairs = (
 # COMMAND ----------
 
 # DBTITLE 1,Build -- entity_relation: regulation, homology, interactions, ACMG, trials
-# -- Read Silver -- id and name maps
 xwalk = read_silver("entity_id_crosswalk")
 names = read_silver("entity_name")
 gene_ids = entity_id_map(xwalk, "gene").unionByName(
@@ -984,7 +953,6 @@ def null_text(column, dataset):
     return F.when(F.upper(value) != "NULL", value)
 
 
-# -- Transform -- CollecTRI TF-target edges (one row per publication)
 COLLECTRI = "collectri.regulons"
 regulons = read_genomics_bronze("collectri_regulons")
 for side, column in (("A", "source"), ("B", "target")):
@@ -1010,7 +978,6 @@ regulation = relation_rows(
     pubmed_id=F.regexp_replace(F.col("publication"), r"^CollecTRI:", ""),
 )
 
-# -- Transform -- Ensembl Compara homologies (orthologues: gene B of another species)
 COMPARA = "ensembl_compara.homologues"
 homologues = link_entities(
     read_genomics_bronze("ensembl_compara_homologues"),
@@ -1061,7 +1028,6 @@ homology = relation_rows(
     ),
 )
 
-# -- Transform -- DDInter drug-drug interactions (drug A subject, drug B object)
 DDINTER = "ddinter.interactions"
 interactions = read_genomics_bronze("ddinter_interactions")
 for side in ("A", "B"):
@@ -1090,7 +1056,6 @@ drug_interaction = relation_rows(
     evidence_level=text("Level", DDINTER),
 )
 
-# -- Transform -- ACMG secondary-findings genes and their conditions
 ACMG = "acmg.secondary_findings_genes"
 gene_text = text("Gene_via_GTR", ACMG)
 acmg = read_genomics_bronze("acmg_secondary_findings_genes").select(
@@ -1129,7 +1094,6 @@ acmg_rows = relation_rows(
     comment=text("Variations_that_may_be_pathogenic", ACMG),
 )
 
-# -- Transform -- clinical trial conditions, interventions and keywords
 STUDY_TERMS = "aact.study_terms"
 BROWSE_TERMS = "aact.browse_terms"
 INTERVENTIONS = "aact.interventions"
@@ -1210,8 +1174,8 @@ trial = _union(
             STUDY_TERMS,
             "keyword",
             term_name,
-            F.lit(None).cast("string"),
-            F.lit(None).cast("string"),
+            no_text(),
+            no_text(),
         ),
         trial_rows(
             mesh_conditions,
@@ -1247,7 +1211,6 @@ trial = _union(
 # COMMAND ----------
 
 # DBTITLE 1,Build -- entity_relation: union and keys
-# -- Transform -- one flat table of all kinds
 KEY_COLUMNS = [
     "relation_kind",
     "relation_subkind",
@@ -1426,19 +1389,12 @@ write_inspect_export(
 # COMMAND ----------
 
 # DBTITLE 1,Build -- gene_disease_score_year
-# The gene and disease keys and their link methods are not repeated on every year
-# row: they are on the `entity_relation` rows of the same association (join on
-# source_gene_id, source_disease_id, level and datasource). The yearly series of
-# Open Targets is continuous; a year equal to the year before it in all three
-# values adds nothing, so only the first year, the years where a value changes,
-# the year after a gap and the last year are kept (a missing year repeats the
-# row before it).
+# Kept: the first year, each year where a value changes, the year after a gap, the last.
 YEAR_SCHEMA = (
     "array<struct<year:double,associationScore:double,novelty:double,"
     "yearlyEvidenceCount:double>>"
 )
 
-# -- Transform -- one row per association and year (overall and per datasource)
 years = []
 for table, dataset, level in (
     (
@@ -1463,7 +1419,7 @@ for table, dataset, level in (
             (
                 text("aggregationValue", dataset)
                 if level == "datasource"
-                else F.lit(None).cast("string")
+                else no_text()
             ).alias("datasource_id"),
             F.col("point.year").cast("int").alias("year"),
             F.col("point.associationScore").alias("association_score"),
@@ -1536,11 +1492,9 @@ write_inspect_export(
 # COMMAND ----------
 
 # DBTITLE 1,Build -- gene_expression_median
-# -- Read Silver -- gene ids
 xwalk = read_silver("entity_id_crosswalk")
 gene_map = entity_id_map(xwalk, "gene")
 
-# -- Transform -- wide tissue columns to rows
 DATASET = "gtex.gene_median_tpm"
 gtex = read_genomics_bronze("gtex_gene_median_tpm")
 tissues = gtex.columns[2:]
@@ -1563,7 +1517,6 @@ long_rows = link_entities(
     "gene_link_method",
 )
 
-# -- Transform -- columns and provenance
 expression = (
     long_rows.filter(F.col("median_transcripts_per_million").isNotNull())
     .withColumn("source_dataset", F.lit(DATASET))

@@ -12,10 +12,9 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** create the model schema and every model table, record which
-# MAGIC libraries the environment has, check that the dataset of every task is frozen and
-# MAGIC readable, and record the evaluation, approval and monitoring settings before the
-# MAGIC first model runs. Idempotent; the frozen dataset schemas are not touched.
+# MAGIC **Purpose:** create the model schema and tables, check the libraries and the frozen
+# MAGIC dataset of every task, and record the evaluation, approval and monitoring settings.
+# MAGIC Safe to run again.
 
 # COMMAND ----------
 

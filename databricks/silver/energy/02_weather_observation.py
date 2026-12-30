@@ -13,22 +13,13 @@
 # MAGIC **Date:** November 2026
 # MAGIC
 # MAGIC **Purpose:** every weather source (DWD, the Honda site station, AccuWeather) in one
-# MAGIC wide table: one row per station, instant and interval, with one column group per
-# MAGIC weather family. Same-instant products of one family are columns (alternate
-# MAGIC readings, wind statistics, cloud layers 1 to 4), never an array. The daily
-# MAGIC temperature rows (Seattle files and the DWD day minimum, maximum and mean) go in
-# MAGIC `weather_daily`, with the ERA5 daily 100 m wind (mean and mean cube) per grid cell.
+# MAGIC wide table (one row per station, instant and interval), and the daily rows (Seattle,
+# MAGIC DWD day statistics, ERA5) in `weather_daily`.
 
 # COMMAND ----------
 
 # DBTITLE 1,Common library
 # MAGIC %run ../../_common
-
-# COMMAND ----------
-
-# DBTITLE 1,Imports
-from pyspark.sql import functions as F
-from pyspark.sql.window import Window
 
 # COMMAND ----------
 
@@ -62,9 +53,6 @@ CONTEXT = [
     "true_solar_time_native",
     "measurement_basis",
 ]
-NO_TEXT = F.lit(None).cast("string")
-NO_FLAG = F.lit(None).cast("boolean")
-NO_NUMBER = F.lit(None).cast("double")
 METHODS = lit_map(METHOD_LABELS)
 QN_LABELS = lit_map(DWD_QN_LABELS)
 
@@ -110,7 +98,9 @@ def family_frame(
         quality[f"{family}_stuck_reading"] = stuck
     kinds = {
         name: (
-            NO_FLAG if name.endswith(("resolved", "missing", "reading")) else NO_TEXT
+            no_flag()
+            if name.endswith(("resolved", "missing", "reading"))
+            else no_text()
         )
         for name in quality
     }
@@ -199,7 +189,7 @@ def dwd_frame(df, family, values, keep, dataset, *, qn_col, conflict_col, solar=
         .withColumn("source_location_id", F.col("STATIONS_ID"))
         .withColumn("observation_timestamp_native", F.trim(F.col("MESS_DATUM")))
         .withColumn("time_basis", F.lit("utc"))
-        .withColumn("utc_offset_hours", NO_NUMBER)
+        .withColumn("utc_offset_hours", no_number())
         .withColumn("observation_timestamp_utc", timestamp)
         .withColumn("interval_seconds", F.lit(3600))
         .withColumn(
@@ -207,7 +197,7 @@ def dwd_frame(df, family, values, keep, dataset, *, qn_col, conflict_col, solar=
         )
         .withColumn(
             "true_solar_time_native",
-            F.trim(F.col("MESS_DATUM_WOZ")) if solar else NO_TEXT,
+            F.trim(F.col("MESS_DATUM_WOZ")) if solar else no_text(),
         )
         .withColumn("measurement_basis", F.lit("station_observation"))
     )
@@ -223,10 +213,6 @@ def dwd_frame(df, family, values, keep, dataset, *, qn_col, conflict_col, solar=
         conflict=F.col(conflict_col),
         qn_missing=code.isNull(),
     )
-
-
-def number(column):
-    return F.col(column).cast("double")
 
 
 # COMMAND ----------
@@ -251,17 +237,17 @@ frames["temperature"] = dwd_frame(
     temperature_join,
     "temperature",
     {
-        "air_temperature_degc": number("dwd_air_temperature__TT_TU"),
-        "dew_point_temperature_degc": number("dwd_dew_point__TD"),
-        "wet_bulb_temperature_degc": number("dwd_moisture__TF_STD"),
-        "air_temperature_moisture_degc": number("dwd_moisture__TT_STD"),
+        "air_temperature_degc": as_number("dwd_air_temperature__TT_TU"),
+        "dew_point_temperature_degc": as_number("dwd_dew_point__TD"),
+        "wet_bulb_temperature_degc": as_number("dwd_moisture__TF_STD"),
+        "air_temperature_moisture_degc": as_number("dwd_moisture__TT_STD"),
         "air_temperature_moisture_quality_code": mo_q,
-        "air_temperature_dew_point_degc": number("dwd_dew_point__TT"),
+        "air_temperature_dew_point_degc": as_number("dwd_dew_point__TT"),
         "air_temperature_dew_point_quality_code": dp_q,
-        "dew_point_temperature_moisture_degc": number("dwd_moisture__TD_STD"),
+        "dew_point_temperature_moisture_degc": as_number("dwd_moisture__TD_STD"),
         "dew_point_temperature_moisture_quality_code": mo_q,
-        "dew_point_above_air_temperature": number("dwd_dew_point__TD")
-        > number("dwd_air_temperature__TT_TU"),
+        "dew_point_above_air_temperature": as_number("dwd_dew_point__TD")
+        > as_number("dwd_air_temperature__TT_TU"),
     },
     [
         "air_temperature_degc",
@@ -280,12 +266,12 @@ frames["humidity"] = dwd_frame(
     humidity_join,
     "humidity",
     {
-        "relative_humidity_percent": number("dwd_air_temperature__RF_TU"),
-        "absolute_humidity_g_per_m3": number("dwd_moisture__ABSF_STD"),
-        "vapour_pressure_hpa": number("dwd_moisture__VP_STD"),
-        "relative_humidity_moisture_percent": number("dwd_moisture__RF_STD"),
+        "relative_humidity_percent": as_number("dwd_air_temperature__RF_TU"),
+        "absolute_humidity_g_per_m3": as_number("dwd_moisture__ABSF_STD"),
+        "vapour_pressure_hpa": as_number("dwd_moisture__VP_STD"),
+        "relative_humidity_moisture_percent": as_number("dwd_moisture__RF_STD"),
         "relative_humidity_moisture_quality_code": mo_q,
-        "relative_humidity_above_100": number("dwd_air_temperature__RF_TU") > 100,
+        "relative_humidity_above_100": as_number("dwd_air_temperature__RF_TU") > 100,
     },
     [
         "relative_humidity_percent",
@@ -302,10 +288,10 @@ frames["pressure"] = dwd_frame(
     pressure_join,
     "pressure",
     {
-        "pressure_station_hpa": number("dwd_pressure__P0"),
-        "pressure_station_moisture_hpa": number("dwd_moisture__P_STD"),
+        "pressure_station_hpa": as_number("dwd_pressure__P0"),
+        "pressure_station_moisture_hpa": as_number("dwd_moisture__P_STD"),
         "pressure_station_moisture_quality_code": mo_q,
-        "pressure_sea_level_hpa": number("dwd_pressure__P"),
+        "pressure_sea_level_hpa": as_number("dwd_pressure__P"),
     },
     ["pressure_station_hpa", "pressure_station_moisture_hpa", "pressure_sea_level_hpa"],
     "dwd_pressure",
@@ -315,19 +301,19 @@ frames["pressure"] = dwd_frame(
 wind_join = _join_on_instant(
     {"dwd_wind": w_df, "dwd_wind_synop": s_df, "dwd_extreme_wind": x_df}
 )
-mean_direction = number("dwd_wind__D")
+mean_direction = as_number("dwd_wind__D")
 frames["wind"] = dwd_frame(
     wind_join,
     "wind",
     {
-        "wind_mean_speed_m_per_s": number("dwd_wind__F"),
+        "wind_mean_speed_m_per_s": as_number("dwd_wind__F"),
         "wind_mean_direction_degrees": F.when(
-            mean_direction == 990.0, NO_NUMBER
+            mean_direction == 990.0, no_number()
         ).otherwise(mean_direction),
         "wind_mean_direction_variable": mean_direction == 990.0,
-        "wind_instant_speed_m_per_s": number("dwd_wind_synop__FF"),
-        "wind_instant_direction_degrees": number("dwd_wind_synop__DD"),
-        "wind_max_gust_m_per_s": number("dwd_extreme_wind__FX_911"),
+        "wind_instant_speed_m_per_s": as_number("dwd_wind_synop__FF"),
+        "wind_instant_direction_degrees": as_number("dwd_wind_synop__DD"),
+        "wind_max_gust_m_per_s": as_number("dwd_extreme_wind__FX_911"),
     },
     [
         "wind_mean_speed_m_per_s",
@@ -350,7 +336,7 @@ frames["precipitation"] = dwd_frame(
     pc_df,
     "precipitation",
     {
-        "precipitation_mm": number("R1"),
+        "precipitation_mm": as_number("R1"),
         "precipitation_occurred": F.col("RS_IND").cast("int") == 1,
         "precipitation_form_code": F.col("WRTR"),
     },
@@ -364,7 +350,7 @@ frames["visibility"] = dwd_frame(
     vi_df,
     "visibility",
     {
-        "visibility_m": number("V_VV"),
+        "visibility_m": as_number("V_VV"),
         "visibility_observation_method": F.coalesce(
             METHODS[F.col("V_VV_I")], F.col("V_VV_I")
         ),
@@ -378,21 +364,23 @@ frames["visibility"] = dwd_frame(
 ci_df, ci_qn = _prep("dwd_cloudiness")
 ct_df, ct_qn = _prep("dwd_cloud_type")
 cloud_join = _join_on_instant({"dwd_cloudiness": ci_df, "dwd_cloud_type": ct_df})
-total = number("dwd_cloudiness__V_N")
+total = as_number("dwd_cloudiness__V_N")
 total_special = total.isin(*_CLOUD_COVER_SENTINELS)
-by_type = number("dwd_cloud_type__V_N")
+by_type = as_number("dwd_cloud_type__V_N")
 by_type_special = by_type.isin(*_CLOUD_COVER_SENTINELS)
 cloud_values = {
-    "cloud_cover_total_percent": F.when(total_special, NO_NUMBER).otherwise(
+    "cloud_cover_total_percent": F.when(total_special, no_number()).otherwise(
         total * EIGHTHS_TO_PERCENT
     ),
-    "cloud_cover_total_native_value": F.when(total_special, NO_NUMBER).otherwise(total),
+    "cloud_cover_total_native_value": F.when(total_special, no_number()).otherwise(
+        total
+    ),
     "cloud_cover_total_native_unit": F.when(total.isNotNull(), F.lit("eighths")),
     "cloud_cover_total_cloud_type_percent": F.when(
-        by_type_special, NO_NUMBER
+        by_type_special, no_number()
     ).otherwise(by_type * EIGHTHS_TO_PERCENT),
     "cloud_cover_total_cloud_type_native_value": F.when(
-        by_type_special, NO_NUMBER
+        by_type_special, no_number()
     ).otherwise(by_type),
     "cloud_cover_total_cloud_type_native_unit": F.when(
         by_type.isNotNull(), F.lit("eighths")
@@ -404,18 +392,18 @@ cloud_values = {
 }
 layer_keep = []
 for n in (1, 2, 3, 4):
-    cover_raw = number(f"dwd_cloud_type__V_S{n}_NS")
+    cover_raw = as_number(f"dwd_cloud_type__V_S{n}_NS")
     cover_special = cover_raw.isin(*_CLOUD_COVER_SENTINELS)
     cloud_values.update(
         {
             f"cloud_layer_{n}_genus_code": F.col(f"dwd_cloud_type__V_S{n}_CS"),
             f"cloud_layer_{n}_genus_text": F.col(f"dwd_cloud_type__V_S{n}_CSA"),
-            f"cloud_layer_{n}_base_height_m": number(f"dwd_cloud_type__V_S{n}_HHS"),
+            f"cloud_layer_{n}_base_height_m": as_number(f"dwd_cloud_type__V_S{n}_HHS"),
             f"cloud_layer_{n}_cover_percent": F.when(
-                cover_special, NO_NUMBER
+                cover_special, no_number()
             ).otherwise(cover_raw * EIGHTHS_TO_PERCENT),
             f"cloud_layer_{n}_cover_native_value": F.when(
-                cover_special, NO_NUMBER
+                cover_special, no_number()
             ).otherwise(cover_raw),
             f"cloud_layer_{n}_cover_native_unit": F.when(
                 cover_raw.isNotNull(), F.lit("eighths")
@@ -442,13 +430,15 @@ frames["cloud"] = dwd_frame(
 )
 
 pw_df, pw_qn = _prep("dwd_weather_phenomena")
-present_special = number("WW") == -1.0
+present_special = as_number("WW") == -1.0
 frames["present_weather"] = dwd_frame(
     pw_df,
     "present_weather",
     {
-        "present_weather_code": F.when(present_special, NO_TEXT).otherwise(F.col("WW")),
-        "present_weather_text": F.when(present_special, NO_TEXT).otherwise(
+        "present_weather_code": F.when(present_special, no_text()).otherwise(
+            F.col("WW")
+        ),
+        "present_weather_text": F.when(present_special, no_text()).otherwise(
             F.col("WW_Text")
         ),
     },
@@ -459,7 +449,7 @@ frames["present_weather"] = dwd_frame(
 )
 so_df, so_qn = _prep("dwd_soil_temperature")
 soil_values = {
-    f"soil_temperature_{d}cm_degc": number(f"V_TE{d:03d}") for d in _SOIL_DEPTHS_CM
+    f"soil_temperature_{d}cm_degc": as_number(f"V_TE{d:03d}") for d in _SOIL_DEPTHS_CM
 }
 frames["soil_temperature"] = dwd_frame(
     so_df,
@@ -478,7 +468,7 @@ su_df, su_qn = _prep("dwd_sun")
 sun_hourly = dwd_frame(
     su_df,
     "sunshine_duration",
-    {"sunshine_duration_minutes": number("SD_SO")},
+    {"sunshine_duration_minutes": as_number("SD_SO")},
     ["sunshine_duration_minutes"],
     "dwd_sun",
     qn_col=su_qn,
@@ -490,7 +480,7 @@ sol_df, sol_qn = _prep("dwd_solar")
 
 def radiation(native_column, field):
     """J/cm2 hourly sum -> mean W/m2 (x10000 / 3600), the native sum kept."""
-    native = number(native_column)
+    native = as_number(native_column)
     return {
         f"{field}_w_per_m2": F.when(
             native.isNotNull(), native * J_CM2_TO_W_M2 / 3600.0
@@ -528,16 +518,15 @@ frames["longwave_radiation"] = solar_frame(
 )
 frames["solar_geometry"] = solar_frame(
     "solar_geometry",
-    {"solar_zenith_angle_degrees": number("ZENIT")},
+    {"solar_zenith_angle_degrees": as_number("ZENIT")},
     ["solar_zenith_angle_degrees"],
 )
 sun_solar = solar_frame(
     "sunshine_duration",
-    {"sunshine_duration_minutes": number("SD_LBERG")},
+    {"sunshine_duration_minutes": as_number("SD_LBERG")},
     ["sunshine_duration_minutes"],
 )
-# Sunshine comes from two products on two grains (clock hour and true solar time):
-# one frame, so a column holds one frame's values only.
+# Sunshine has two grains: clock hour and true solar time.
 frames["sunshine_duration"] = sun_hourly.unionByName(sun_solar)
 
 # COMMAND ----------
@@ -550,8 +539,6 @@ dwd_wide = finish_observation(dwd_wide, source="dwd", grain=WEATHER_GRAIN)
 
 # DBTITLE 1,Read Bronze -- Honda site weather and dedupe
 HONDA_TABLE = "honda_iot_weather"
-SITE_ID = "honda_site"
-STUCK_LOOKBACK_STEPS_BY_FREQ = {"1h": 9, "15min": 39, "1min": 599}
 FLAGGED = {"WeatherStation_Weather_Ta": "ta", "WeatherStation_Weather_Igm": "igm"}
 honda_bronze = read_bronze(HONDA_TABLE)
 honda_kept, honda_q = resolve_conflicts(
@@ -576,9 +563,9 @@ honda_base = (
     .withColumn("source_location_id", F.lit(SITE_ID))
     .withColumn("observation_timestamp_native", F.col("datetime_utc").cast("string"))
     .withColumn("time_basis", F.lit("utc"))
-    .withColumn("utc_offset_hours", NO_NUMBER)
+    .withColumn("utc_offset_hours", no_number())
     .withColumn("observation_timestamp_utc", F.col("datetime_utc").cast("timestamp"))
-    .withColumn("true_solar_time_native", NO_TEXT)
+    .withColumn("true_solar_time_native", no_text())
     .withColumn("measurement_basis", F.lit("site_sensor"))
 )
 _w = Window.partitionBy("frequency").orderBy(F.col("datetime_utc").cast("timestamp"))
@@ -634,9 +621,8 @@ AW_FIELDS = [
     "minutes_of_sun",
     "index_uv",
 ]
-# field -> (metric factor, metric offset, metric native unit or None,
-#           imperial factor, imperial offset, imperial native unit or None);
-# standard value = raw * factor + offset.
+# field -> (factor, offset, native unit) for metric, then the same three for imperial;
+# standard value = raw * factor + offset
 AW_CONVERSION = {
     "temperature": (1.0, 0.0, None, 5 / 9, -160 / 9, "degF"),
     "temperature_dew_point": (1.0, 0.0, None, 5 / 9, -160 / 9, "degF"),
@@ -659,7 +645,6 @@ imperial_src = spark.table(f"samples.accuweather.{IMPERIAL_DATASET}").withColumn
     "date", "datetime_valid_local"
 )
 
-# Collapse identical rows, quarantine same-key value conflicts (per table).
 metric_kept, metric_q = resolve_conflicts(
     metric_src,
     AW_KEY,
@@ -723,7 +708,7 @@ aw_base = (
         "observation_timestamp_utc",
         local_time_to_utc("datetime_valid_local", "utc_offset_hours"),
     )
-    .withColumn("true_solar_time_native", NO_TEXT)
+    .withColumn("true_solar_time_native", no_text())
     .withColumn("measurement_basis", F.lit("provider_historical"))
 )
 
@@ -949,7 +934,7 @@ derived_daily = (
     .withColumn("time_basis", F.lit("utc_project_day"))
     .withColumn("date_native", F.col("local_date").cast("string"))
     .withColumn("measurement_basis", F.lit("derived_from_station_observation"))
-    .withColumn("source_column", NO_TEXT)
+    .withColumn("source_column", no_text())
     .withColumn(
         "source_record_id",
         sha_key("location_key", "local_date", "variable", "statistic"),
@@ -968,9 +953,7 @@ derived_daily = conform(
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- ERA5 daily 100 m wind per grid cell (mean and mean cube)
-# The staged rows are daily already: the mean and the mean cube of the hourly speed
-# over the Europe/Berlin local day. One long row per cell, day and statistic.
-ERA5_TABLE = "era5_wind_100m_daily"
+# Daily mean and mean cube of the hourly speed over the Europe/Berlin local day.
 ERA5_STATISTICS = {
     "mean": ("wind_speed_100m_mean", "m/s"),
     "cubed_mean": ("wind_speed_100m_cubed_mean", "m3/s3"),
@@ -1034,7 +1017,6 @@ era5_daily = conform(
 
 # DBTITLE 1,Transform -- ERA5 daily values per city (temperature, precipitation, wind)
 # The day is the local day of the city. Wind is km/h in the source, m/s here.
-ERA5_CITY_TABLE = "era5_city_daily"
 # source column -> (variable, statistic, level, native unit, unit, factor)
 ERA5_CITY_VALUES = {
     "temperature_2m_mean": ("air_temperature", "mean", "2m", "degC", "degC", 1.0),

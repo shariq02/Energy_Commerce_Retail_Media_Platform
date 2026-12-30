@@ -12,20 +12,9 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** score the stored models forwarded by the candidate gate on the held-out
-# MAGIC partition, exactly as stored, one cell per paradigm, and score the check-only
-# MAGIC datasets (no train rows) with the model of the task that scores them. A task that
-# MAGIC fails does not stop the others; the cell after the evaluation fails the run when any
-# MAGIC task failed. A task evaluated earlier with the same frozen data, forwarded models
-# MAGIC and settings is skipped, unless a model of it failed (REEVALUATE names what else is
-# MAGIC scored again). A Spark session that ends is replaced. The evaluation
-# MAGIC gate then checks the record, raises the diagnostic flags and writes the evaluation
-# MAGIC record of each ecosystem to the repository as markdown. Hard failures of the gate: a
-# MAGIC forwarded model without an evaluation, a task without an evaluation, a result
-# MAGIC recorded twice, a result at another frozen version or on another partition, and
-# MAGIC settings recorded after the first read. A flag never rejects a model; the approval
-# MAGIC decides. The number of held-out reads per task is reported. A smoke run ends before
-# MAGIC the gate, because the gate checks the full record.
+# MAGIC **Purpose:** score the forwarded models on the held-out partition, then check the
+# MAGIC record, raise the flags and write the findings. A finished task is skipped;
+# MAGIC REEVALUATE names what is scored again.
 
 # COMMAND ----------
 
@@ -36,9 +25,7 @@
 
 # DBTITLE 1,Run settings (SMOKE = short test on a small sample; REEVALUATE = what is scored again)
 SMOKE = False
-# (): a task evaluated earlier with the same frozen data, forwarded models and settings
-# is skipped, unless a model of it failed. ("dataset",) or ("dataset.task",): these are
-# evaluated again (the held-out partition is read again). ("all",): everything.
+# (): what is missing or failed; ("dataset",) or ("dataset.task",): these; ("all",)
 REEVALUATE = ()
 
 # COMMAND ----------
@@ -166,11 +153,6 @@ if SMOKE:
     dbutils.notebook.exit(
         "smoke run: the gate checks the full record and runs in a full run only"
     )
-
-# COMMAND ----------
-
-# DBTITLE 1,Imports
-import os as _os
 
 # COMMAND ----------
 

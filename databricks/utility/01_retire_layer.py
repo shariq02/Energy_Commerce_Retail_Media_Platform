@@ -12,29 +12,9 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** One notebook retires old layers from the catalog. The
-# MAGIC `RETIREMENTS` list in the configuration names, for each layer, the schemas to
-# MAGIC drop and the schemas that must hold its data first (the successor). A layer is
-# MAGIC dropped only when every successor schema exists, holds tables, and none of them
-# MAGIC is empty. A schema that does not exist is skipped, so the list may name layers
-# MAGIC that are not built yet.
-# MAGIC
-# MAGIC The `MODE` switch picks the list: `export_bronze` (copy every table of the schemas
-# MAGIC `bronze` and `genomics_bronze` to the Bronze Volume as zstd Parquet folders,
-# MAGIC compare rows and columns with the table, and drop a table only when its folder
-# MAGIC matches; a merged table gets one folder per value; the earlier `current` ClinVar
-# MAGIC rows get their release tag), `fresh` (drop the tables of the Silver schemas,
-# MAGIC keep the schemas, before a rebuild from Bronze; the Bronze Volume must hold
-# MAGIC tables) or `fresh_gold` (the same for the Gold schemas before a rebuild from
-# MAGIC Silver). `stale_tables` drops, in the Gold and analytics schemas, only the tables
-# MAGIC that carry a provenance column and were last written before `CUTOFF` (found from
-# MAGIC the latest write when `CUTOFF` is `None`).
-# MAGIC
-# MAGIC The default is a dry run: the notebook lists what it would export and drop and
-# MAGIC writes the findings file. The four switches (export and the three drops) stay off
-# MAGIC until you have read the plan. The Bronze Volumes are never dropped in
-# MAGIC `export_bronze` mode. Safe to re-run. The staged source files stay on the
-# MAGIC external disk.
+# MAGIC **Purpose:** drop the old tables that `MODE` names, only after the data that
+# MAGIC replaces them is checked. The default is a dry run that lists the plan; the export
+# MAGIC and drop switches stay off until the plan is read. Safe to run again.
 
 # COMMAND ----------
 
@@ -50,17 +30,13 @@ from pyspark.sql import functions as F
 CATALOG = "energy_commerce_retail_media"
 FINDINGS_SUBDIR = "src/inventory"
 
-# "export_bronze": copy the Bronze tables to the Bronze Volume, drop the tables whose
-# folder matches (the schema `genomics_bronze` goes with DROP_SCHEMAS).
-# "fresh": drop the tables of the Silver schemas (the schemas stay) before a
-# rebuild from Bronze; the Bronze Volume must hold tables first.
-# "fresh_gold": drop the tables of the Gold schemas before a rebuild from Silver.
+# "export_bronze": copy the Bronze tables to the Volume, drop those whose folder matches.
+# "fresh" / "fresh_gold": drop the Silver / Gold tables before a rebuild.
 # "stale_tables": drop the Gold and analytics tables written before CUTOFF.
 MODE = "export_bronze"  # "fresh", "fresh_gold", "stale_tables"
 EXPORT_BRONZE = False  # True: write the folders (the compare runs in both cases)
 
-# export_bronze: a table of `bronze` is commerce when its name starts with one of
-# these, else energy; a table of `genomics_bronze` is genomics.
+# A table of `bronze` with one of these prefixes is commerce, else energy.
 COMMERCE_TABLE_PREFIXES = ("rees46_", "ga4_", "eurostat_")
 # A table that gets one folder per value of a column, without a merge entry.
 EXPORT_PART_COLUMNS = {"clinvar_variant_summary": "snapshot"}
@@ -68,10 +44,8 @@ EXPORT_PART_COLUMNS = {"clinvar_variant_summary": "snapshot"}
 # loader did once; skipped when a row with the tag exists already.
 EXPORT_RETAGS = {"clinvar_variant_summary": ("snapshot", "current", "2026-10-26")}
 
-# stale_tables: a table is old when it has a provenance column and its last write is
-# before the cutoff; other tables stay. None finds the cutoff itself: the newest write
-# of any table with a provenance column, minus RUN_WINDOW_HOURS (one build writes all
-# its tables inside that window). A text such as "2026-11-19T21:00:00Z" sets it by hand.
+# None: the newest write of a table with a provenance column, minus RUN_WINDOW_HOURS.
+# A text such as "2026-11-19T21:00:00Z" sets it by hand.
 CUTOFF = None
 RUN_WINDOW_HOURS = 24
 PROVENANCE_COLUMNS = ("_gold_loaded_at", "_analytics_loaded_at")
@@ -80,10 +54,7 @@ WRITE_OPERATIONS = "^(CREATE|REPLACE|WRITE|MERGE|COPY INTO|UPDATE|DELETE)"
 
 # name -> schemas to drop, and the schemas that must hold the data before the drop
 RETIREMENTS_BY_MODE = {
-    # The tables of `bronze` go to the Bronze Volume (the schema stays: it holds the
-    # Volumes); the schema `genomics_bronze` goes after its tables. The export cell
-    # sets the pass of each layer; no Silver successor is needed (Silver reads the
-    # folders).
+    # The schema `bronze` stays: it holds the Volumes.
     "export_bronze": {
         "bronze (energy and commerce)": {
             "drop": ["bronze"],
@@ -92,8 +63,7 @@ RETIREMENTS_BY_MODE = {
         },
         "genomics bronze": {"drop": ["genomics_bronze"], "successor": []},
     },
-    # `successor` holds the schemas the rebuild reads; `keep_schema` drops the tables
-    # only. The Bronze Volume is checked in its own cell.
+    # `successor`: the schemas the rebuild reads; `keep_schema`: only the tables go
     "fresh": {
         "silver (fresh rebuild)": {
             "drop": [
@@ -185,7 +155,7 @@ print(f"Drop schemas : {DROP_SCHEMAS}")
 # COMMAND ----------
 
 # DBTITLE 1,Find the findings directory
-FINDINGS_DIR = os.path.join(find_repo_root(), FINDINGS_SUBDIR)
+FINDINGS_DIR = os.path.join(repo_root(), FINDINGS_SUBDIR)
 os.makedirs(FINDINGS_DIR, exist_ok=True)
 print(f"Findings directory: {FINDINGS_DIR}")
 

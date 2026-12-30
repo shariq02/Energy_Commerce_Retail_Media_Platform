@@ -13,27 +13,13 @@
 # MAGIC **Date:** November 2026
 # MAGIC
 # MAGIC **Purpose:** the Honda site meters, the SMARD market series and the Energy-Charts
-# MAGIC cross-border flows. `energy_observation` is wide: one row per place and window
-# MAGIC with the thermal power, the meter registers (with their forward increment), the
-# MAGIC day-ahead price (Germany and the neighbour zones) and the balancing energy price.
-# MAGIC `energy_component` has one row per component of an energy balance, forecast or
-# MAGIC exchange (generation by carrier, consumption, residual load, forecast scope,
-# MAGIC commercial exchange and physical flow per neighbour). Sign is always native.
-# MAGIC `market_zone_price_daily` holds the ENTSO-E day-ahead price of Germany and each
-# MAGIC neighbour zone per local day, from one source, for the price spread.
+# MAGIC cross-border flows in `energy_observation` (per place and window) and
+# MAGIC `energy_component` (per component, native sign), and `market_zone_price_daily`.
 
 # COMMAND ----------
 
 # DBTITLE 1,Common library
 # MAGIC %run ../../_common
-
-# COMMAND ----------
-
-# DBTITLE 1,Imports
-import re
-
-from pyspark.sql import functions as F
-from pyspark.sql.window import Window
 
 # COMMAND ----------
 
@@ -45,14 +31,12 @@ RID = run_id()
 start_log_batch()  # the log rows are appended once, in the last cell or on a failure
 
 HONDA = "honda_iot"
-SITE_ID = "honda_site"
 KEY = ["frequency", "datetime_utc"]
 CHANNELS = {
     "electricity": ["total", "PV", "CHP"],
     "heating": ["total", "CHP_heat", "CHP_elec"],
     "cooling": ["total", "cool_elec"],
 }
-STUCK_LOOKBACK_STEPS_BY_FREQ = {"1h": 9, "15min": 39, "1min": 599}
 DUPLICATE_AGREEMENT_THRESHOLD = 0.99
 _W = Window.partitionBy("frequency").orderBy(F.col("datetime_utc").cast("timestamp"))
 
@@ -132,9 +116,6 @@ ENTSOE_AREAS = {
 }
 QUARTER_HOUR_SECONDS = 900
 GW_QUARTER_HOUR_TO_MWH = 250.0  # 1 GW for 15 minutes = 250 MWh
-NO_TEXT = F.lit(None).cast("string")
-NO_FLAG = F.lit(None).cast("boolean")
-NO_NUMBER = F.lit(None).cast("double")
 RECONCILIATION = {}
 
 # COMMAND ----------
@@ -201,7 +182,7 @@ def honda_window(df):
     df = (
         df.withColumn("source_location_id", F.lit(SITE_ID))
         .withColumn("location_key", location_key(HONDA, "source_location_id"))
-        .withColumn("market_area_code", NO_TEXT)
+        .withColumn("market_area_code", no_text())
         .withColumn("observation_timestamp_native", F.col("datetime_utc"))
         .withColumn("time_basis", F.lit("utc"))
         .withColumn(
@@ -226,7 +207,6 @@ def honda_window(df):
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- Honda thermal power and meter registers (wide, with flags)
-# Thermal power (P): five-sigma and stuck-reading flags per column.
 thermal = any_present(
     p_wide.select(*KEY, *[F.col(src).alias(dst) for dst, src in THERMAL.items()]),
     list(THERMAL),
@@ -240,9 +220,7 @@ for c in THERMAL:
         f"_{c}_stuck_reading_flag", f"{c}_stuck_reading"
     )
 
-# Meter registers (W) are monotone in magnitude (generation counts down); a
-# violation is a drop in |reading|. Increment = next reading minus this one. A
-# register has no five-sigma flag: its mean says nothing about one reading.
+# Meter registers (W): a drop in |reading| is a violation (generation counts down).
 meter = w_wide
 _ts = F.col("datetime_utc").cast("timestamp")
 _next_gap_s = F.unix_timestamp(F.lead(_ts).over(_W)) - F.unix_timestamp(_ts)
@@ -271,7 +249,6 @@ meter = add_stuck_reading_flags(meter, meter_cols, STUCK_LOOKBACK_STEPS_BY_FREQ,
 for c in meter_cols:
     meter = meter.withColumnRenamed(f"_{c}_stuck_reading_flag", f"{c}_stuck_reading")
 
-# One row per (frequency, instant): thermal power and meters side by side.
 honda_observation = thermal.join(meter, KEY, "full_outer").withColumn(
     "increment_derivation_rule",
     F.lit("next reading minus this reading, same frequency"),
@@ -294,12 +271,12 @@ for c, (kind, carrier) in HONDA_BALANCE.items():
         F.lit(None).cast("string").alias("forecast_scope"),
         F.lit(carrier).cast("string").alias("carrier_code"),
         F.lit(c.replace("__", ".")).alias("native_label"),
-        NO_NUMBER.alias("energy_mwh"),
+        no_number().alias("energy_mwh"),
         F.col(c).alias("power_w"),
         F.lit("honda_iot_" + c.split("__")[0] + ".p").alias("source_series"),
-        NO_TEXT.alias("source_filter_id"),
-        NO_TEXT.alias("semantic_status"),
-        NO_TEXT.alias("semantic_issue_ref"),
+        no_text().alias("source_filter_id"),
+        no_text().alias("semantic_status"),
+        no_text().alias("semantic_issue_ref"),
         F.col(f"_{c}_outlier").alias("is_outlier_five_sigma"),
         F.col(f"_{c}_stuck_reading_flag").alias("is_stuck_reading"),
     )
@@ -311,8 +288,7 @@ honda_components = honda_window(honda_components)
 # COMMAND ----------
 
 # DBTITLE 1,Read Bronze -- SMARD time series, deduplicated, with the five-sigma flag
-# A later staging repeats weeks, with changed values: per key the newest staging wins
-# (the time in the folder name of a row; rows without one are the oldest).
+# A later staging repeats weeks with changed values: the newest staging wins.
 _staged_at = F.regexp_extract("_metadata.file_path", r"_chunk_\d{5}_(\d{12})\.", 1)
 bronze_smard = (
     read_bronze(SMARD_TABLE)
@@ -360,7 +336,7 @@ def smard_window(df, system=SMARD, dataset=SMARD_TABLE):
         df.withColumn("source_system", F.lit(system))
         .withColumn("source_dataset", F.lit(dataset))
         .withColumn("source_location_id", F.col("region"))
-        .withColumn("location_key", NO_TEXT)
+        .withColumn("location_key", no_text())
         .withColumn("market_area_code", area)
         .withColumn("observation_timestamp_native", F.col("timestamp_utc"))
         .withColumn("time_basis", F.lit("utc"))
@@ -399,8 +375,7 @@ price = long_df.filter(F.col("metric").isin(PRICE_METRIC, *NEIGHBOUR_PRICES)).se
     F.col("_outlier").alias("price_eur_per_mwh_outlier_five_sigma"),
 )
 
-# Balancing energy price (SMARD export; local start time, `-` = no value), joined
-# onto the German quarter-hour of the day-ahead price.
+# Balancing energy price: SMARD export, local start time, `-` = no value.
 
 
 def export_rows(table):
@@ -498,16 +473,15 @@ balance = long_df.filter(F.col("metric").isin(list(SMARD_BALANCE))).select(
     "timestamp_utc",
     F.lit("balance").alias("component_group"),
     _kind[F.col("metric")].alias("component_kind"),
-    NO_TEXT.alias("forecast_scope"),
+    no_text().alias("forecast_scope"),
     _carrier[F.col("metric")].alias("carrier_code"),
     F.col("metric").alias("native_label"),
     F.col("value").alias("energy_mwh"),
-    NO_NUMBER.alias("power_w"),
-    NO_TEXT.alias("semantic_status"),
-    NO_TEXT.alias("semantic_issue_ref"),
+    no_number().alias("power_w"),
+    no_text().alias("semantic_status"),
+    no_text().alias("semantic_issue_ref"),
     "source_series",
-    # A metric can legitimately publish under more than one filter id for the
-    # same window; the id keeps two such rows two distinct components.
+    # one metric can have several filter ids for the same window
     F.col("filter_id").alias("source_filter_id"),
     F.col("_outlier").alias("is_outlier_five_sigma"),
 )
@@ -524,12 +498,12 @@ forecast = long_df.filter(
     "resolution",
     "timestamp_utc",
     F.lit("forecast").alias("component_group"),
-    NO_TEXT.alias("component_kind"),
+    no_text().alias("component_kind"),
     _scope.alias("forecast_scope"),
-    NO_TEXT.alias("carrier_code"),
+    no_text().alias("carrier_code"),
     F.col("metric").alias("native_label"),
     F.col("value").alias("energy_mwh"),
-    NO_NUMBER.alias("power_w"),
+    no_number().alias("power_w"),
     F.when(_disputed, F.lit("disputed"))
     .otherwise(F.lit("confirmed"))
     .alias("semantic_status"),
@@ -543,12 +517,11 @@ smard_components = smard_window(balance.unionByName(forecast))
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- cross-border exchanges: SMARD commercial and Energy-Charts physical
-# SMARD scheduled commercial exchanges: one column per neighbour and direction (MWh per
-# quarter-hour) and the net export; the counterpart is the neighbour of the column.
+# SMARD commercial exchanges: MWh per quarter-hour, one column per neighbour, direction.
 bronze_exchanges = export_rows(EXCHANGES_TABLE)
 exchange_values = []
 for column in bronze_exchanges.columns:
-    match = re.match(EXCHANGE_COLUMN, column)
+    match = _re.match(EXCHANGE_COLUMN, column)
     if not match:
         continue
     neighbour, direction = match.group(1), match.group(2)
@@ -588,20 +561,19 @@ write_quarantine(_q.withColumn("source_system", F.lit(SMARD)), RID, EXCHANGES_TA
 RECONCILIATION[EXCHANGES_TABLE] = reconciliation_stats(exchanges, _exchanges_kept, _q)
 EXCHANGE_FLAG = {"energy_mwh": "is_outlier_five_sigma"}
 EXCHANGE_EMPTY = {
-    "forecast_scope": NO_TEXT,
-    "carrier_code": NO_TEXT,
-    "source_filter_id": NO_TEXT,
+    "forecast_scope": no_text(),
+    "carrier_code": no_text(),
+    "source_filter_id": no_text(),
 }
 commercial = smard_window(
     five_sigma_flags(_exchanges_kept, EXCHANGE_FLAG, by="source_series")
     .withColumn("component_group", F.lit("exchange"))
-    .withColumn("power_w", NO_NUMBER)
+    .withColumn("power_w", no_number())
     .withColumns(EXCHANGE_EMPTY),
     dataset=EXCHANGES_TABLE,
 )
 
-# Energy-Charts physical flows: GW per quarter-hour, positive = import (the source's
-# sign); MWh = GW x 250. `sum` is the total over all borders.
+# Energy-Charts flows: GW, positive = import, MWh = GW x 250; `sum` = all borders.
 bronze_flows = read_bronze(FLOWS_TABLE)
 # the session is UTC, so the parsed offset time is the UTC instant
 flow_utc = F.to_timestamp(F.col("timestamp"), "yyyy-MM-dd'T'HH:mm:ssXXX")
@@ -728,8 +700,7 @@ write_inspect_export(
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- ENTSO-E day-ahead price per market zone and local day
-# The staged rows are daily already (the mean of the hourly prices of the local day).
-# Germany and each neighbour come from one source, so a spread has one basis.
+# The staged rows are daily already: the mean of the hourly prices of the local day.
 bronze_zone_price = read_bronze(ENTSOE_TABLE)
 _zone_kept, _q = resolve_conflicts(
     bronze_zone_price,

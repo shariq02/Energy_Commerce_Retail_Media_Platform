@@ -13,15 +13,8 @@
 # MAGIC **Date:** December 2026
 # MAGIC
 # MAGIC **Purpose:** load the staged files of every source from the landing Volume into
-# MAGIC the Bronze Volume as zstd Parquet folders (`<ecosystem>/<table>/<part>/`), run the
-# MAGIC standard gate on each folder (row count against the source, date range, null rate
-# MAGIC per column, duplicate rows), write the findings, and remove the landing files of a
-# MAGIC source whose folders all passed. One source folder in the landing Volume is one
-# MAGIC run. A file adds its rows, or replaces the rows of the file of the same name;
-# MAGIC other rows stay, so a repeat run adds nothing twice.
-# MAGIC
-# MAGIC `GATE_ONLY = True` loads nothing: it runs the standard gate over the stored
-# MAGIC tables (of `RUN_SOURCES`, or all) and writes their findings sections again.
+# MAGIC the Bronze Volume (`<ecosystem>/<table>/<part>/`), check each folder, and remove
+# MAGIC the landing files of a source that passed. `GATE_ONLY = True` only checks.
 
 # COMMAND ----------
 
@@ -31,14 +24,10 @@
 # COMMAND ----------
 
 # DBTITLE 1,Imports
-import json
-import os
-import re
-from functools import reduce
+import json as _json
 
 import pyarrow as pa
 import pyarrow.parquet as pq
-from pyspark.sql import functions as F
 
 # COMMAND ----------
 
@@ -129,17 +118,11 @@ MASTR_CODE_LISTS = [
     "marktrollen",
 ]
 
-# source folder in the landing Volume ->
-#   ecosystem: the folder of the Bronze Volume
+# source folder in the landing Volume -> how its files are read and stored
 #   datasets: (file dataset name, Bronze table, value for the discriminator column)
-#   discriminator: column added first when several datasets share one table
-#   renames: source column names that Delta rejects, per dataset
-#   options, per_file, format: how the files are read (csv, json or parquet)
-#   nanoseconds_as_long: Parquet nanosecond timestamps (Spark cannot read the type)
-#     are read as the raw integer
-#   part_column: a column whose values each get a part folder of the table
+#   nanoseconds_as_long: Spark cannot read the type, so the raw integer is read
 #   keep_parts: part folders that stay as they are when they exist
-#   optional_prefix: the file name may omit `<source>_` (the first energy sources)
+#   optional_prefix: the file name may omit `<source>_`
 ENERGY_COMMERCE_SOURCES = {
     "dwd": {
         "ecosystem": "energy",
@@ -388,10 +371,8 @@ FREIGHT_RAIL_DATASETS = [
     "waybill_shipments",
 ]
 
-# A Parquet file is staged as <source>_<dataset>_part_<part>__<number>.parquet; the
-# part names its folder (a month, a station and month). A file without `_part_` is a
-# whole table. `overlaps` lists (table, table it repeats): the gate reports both counts.
-# A large table without a part may be several files ending in `__<number>`.
+# File name: <source>_<dataset>[_part_<part>]__<number>.parquet; the part is a folder.
+# `overlaps`: (table, table it repeats).
 NEW_ECOSYSTEM_SOURCES = {
     "openalex": {
         "ecosystem": "literature",
@@ -525,9 +506,7 @@ print(f"Sources: {len(SOURCES)}")
 # COMMAND ----------
 
 # DBTITLE 1,Helper -- field alignment checks
-# A MaStR record starts with a MastrNummer. A row split by a line break leaves a
-# text fragment in column 0, and a name column that reads as numbers means the
-# fields moved.
+# A MaStR record starts with a MastrNummer; anything else is a broken row.
 MASTR_ID_PATTERN = r"^[A-Z]{2,4}[0-9]{6,}$"
 MASTR_NAME_COLUMNS = {"marktakteure": ["MarktakteurNachname", "Firmenname"]}
 MASTR_CODE_COLUMNS = {
@@ -594,8 +573,8 @@ def clean_columns(columns: list[str]) -> list[str]:
     """Replace the characters Delta rejects in a column name with `_`.
     A name that is already clean is kept as it is."""
     cleaned = [
-        re.sub(r"[^0-9A-Za-z_]+", "_", name).strip("_")
-        if re.search(r"[^0-9A-Za-z_]", name)
+        _re.sub(r"[^0-9A-Za-z_]+", "_", name).strip("_")
+        if _re.search(r"[^0-9A-Za-z_]", name)
         else name
         for name in columns
     ]
@@ -656,7 +635,7 @@ def read_dataset(source: str, dataset: str, files: list[str]):
 
     if spec.get("per_file"):
         frames = [read(path) for path in files]
-        return reduce(lambda a, b: a.unionByName(b, allowMissingColumns=True), frames)
+        return _reduce(lambda a, b: a.unionByName(b, allowMissingColumns=True), frames)
     return read(files)
 
 
@@ -690,19 +669,19 @@ def table_of(source: str, dataset: str) -> str:
 
 # DBTITLE 1,Select the sources and map each dataset to its files
 # A file counts when its name matches a dataset, in any folder of the landing root.
-def file_pattern(source: str, dataset: str) -> re.Pattern:
+def file_pattern(source: str, dataset: str) -> _re.Pattern:
     spec = SOURCES[source]
     prefix = r"(?:{}_)?" if spec.get("optional_prefix") else "{}_"
-    prefix = prefix.format(re.escape(source))
-    name = re.escape(dataset)
+    prefix = prefix.format(_re.escape(source))
+    name = _re.escape(dataset)
     kind = spec.get("format", "csv")
     if kind == "parquet":
-        return re.compile(
+        return _re.compile(
             rf"^{prefix}{name}(?:_part_(?P<part>.+?))?(?:__\d+)?\.parquet$"
         )
     extension = "jsonl" if kind == "json" else CSV_EXTENSIONS
     chunk = r"(?:_chunk_\d{5}(?:_\d{12})?)?"  # a moving window adds its stamp
-    return re.compile(rf"^{prefix}{name}{chunk}\.(?:{extension})$")
+    return _re.compile(rf"^{prefix}{name}{chunk}\.(?:{extension})$")
 
 
 paths = landing_files()
@@ -749,7 +728,9 @@ def part_files(
 def union_frames(source: str, frames: list):
     """Union the datasets of one table; genomics datasets may lack a column."""
     missing_ok = SOURCES[source].get("union_missing", False)
-    return reduce(lambda a, b: a.unionByName(b, allowMissingColumns=missing_ok), frames)
+    return _reduce(
+        lambda a, b: a.unionByName(b, allowMissingColumns=missing_ok), frames
+    )
 
 
 def write_table(
@@ -801,7 +782,7 @@ def staged_counts(source: str, datasets: list[str]) -> dict[str, tuple[str, dict
         name = f"{source}_{dataset}.rows.json"
         for path in paths:
             if path.rsplit("/", 1)[-1] == name:
-                found[dataset] = (path, json.loads(dbutils.fs.head(path, 50_000_000)))
+                found[dataset] = (path, _json.loads(dbutils.fs.head(path, 50_000_000)))
     return found
 
 
@@ -1043,8 +1024,8 @@ INTRO = (
     "listed for the columns that have an empty value; the other columns have none. "
     "A run replaces the sections of the tables it loads; the other sections stay."
 )
-findings_dir = os.path.join(repo_root(), os.path.dirname(FINDINGS))
-findings_name = os.path.splitext(os.path.basename(FINDINGS))[0]
+findings_dir = _os.path.join(repo_root(), _os.path.dirname(FINDINGS))
+findings_name = _os.path.splitext(_os.path.basename(FINDINGS))[0]
 for result in load_results:
     for folder, gate in result.get("gates", []):
         lines = [

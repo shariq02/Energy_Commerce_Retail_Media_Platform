@@ -12,11 +12,8 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** build the three datasets of the family `next_item_sequence`
-# MAGIC (REES46 and GA4 next distinct item, REES46 session sequences with a reward):
-# MAGIC the step features of the item sequences, the next-item and reward targets, the
-# MAGIC two basket tables (kept), and for each dataset the contract, the split, the
-# MAGIC fit and the family rows.
+# MAGIC **Purpose:** build the three sequence datasets (REES46 and GA4 next distinct item,
+# MAGIC REES46 session sequences with a reward) and the two basket tables.
 
 # COMMAND ----------
 
@@ -33,16 +30,14 @@ REES46, GA4 = "rees46_events", "ga4_events"
 # reward weight of each event type times the item price
 EVENT_REWARD_WEIGHT = {"view": 0.0, "cart": 0.1, "purchase": 1.0}
 FRAMES, BLOCKS = {}, {}
-# Empty: build the datasets that are out of date (their stored build fingerprint is not
-# the current one). Dataset ids: build only these. ("all",): build every dataset, as
-# after a change of the Gold data.
+# (): out-of-date datasets; ids: only these; ("all",): every one (after a Gold change)
 REBUILD = ()
 
 # COMMAND ----------
 
 # DBTITLE 1,Run identity and session time zone
 rid = ml_run_id()
-set_utc_session()
+ensure_utc_session()
 
 # COMMAND ----------
 

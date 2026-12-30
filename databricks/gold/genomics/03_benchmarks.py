@@ -12,10 +12,9 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** `benchmark_variant` (every benchmark set, the columns that a set
-# MAGIC fills), the DMS assays, mutants and embedding splits. Runs last of the
-# MAGIC genomics Gold notebooks: its last two cells check that every Silver attribute
-# MAGIC is a column of a Gold table and that every Silver table feeds a Gold table.
+# MAGIC **Purpose:** `benchmark_variant` (every benchmark set), the DMS assays, mutants
+# MAGIC and embedding splits; the last two cells check that every Silver attribute and
+# MAGIC every Silver table reaches Gold.
 
 # COMMAND ----------
 

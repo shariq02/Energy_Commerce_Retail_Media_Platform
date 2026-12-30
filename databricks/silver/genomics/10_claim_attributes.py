@@ -12,11 +12,9 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** the Open Targets constraint, annotation and class claims, the ClinVar
-# MAGIC variant claims, the disease areas, the drug stages, the tumour sample features
-# MAGIC and the paralogue groups as rows of `entity_derived_attribute`; the amino acid
-# MAGIC substitution table; the reference sequence window of each variant. Runs after
-# MAGIC `08` and `09`.
+# MAGIC **Purpose:** claim, area, stage and group attributes as rows of
+# MAGIC `entity_derived_attribute` (Open Targets, ClinVar, drugs, tumour samples,
+# MAGIC paralogues), the amino acid substitution table and the variant sequence windows.
 
 # COMMAND ----------
 
@@ -26,10 +24,8 @@
 # COMMAND ----------
 
 # DBTITLE 1,Configuration
-from functools import reduce
 
 import pandas as pd
-from pyspark.sql import functions as F
 
 SOURCE = "genomics"
 COMPONENT = "silver/genomics/10_claim_attributes"
@@ -47,8 +43,7 @@ WRITTEN_RULES = set()
 
 
 def rows(df, entity_type, key, rule_name, source, *, attribute, **value):
-    """Attribute rows of `df`: `attribute` is a text or a Column; `value` is one of
-    `number`, `text` (Columns) or `flag` (a Column that is true), and `method`."""
+    """Attribute rows of `df`; `value` is `number`, `text` or `flag` (a Column)."""
     WRITTEN_RULES.add(rule_name)
     flag = value.pop("flag", None)
     method = value.pop("method", "claim")
@@ -608,8 +603,7 @@ def paralogue_labels(pairs):
     return pd.DataFrame(sorted(labels.items()), columns=["gene_key", "group_key"])
 
 
-# One Python worker holds the pairs, not the driver. The group needs a named column:
-# `groupBy` reads a literal number as a column position.
+# `groupBy` reads a literal number as a column position: the group needs a name.
 one_group = edges.withColumn("pair_group", F.lit(0))
 groups = one_group.groupBy("pair_group").applyInPandas(
     paralogue_labels, "gene_key string, group_key string"
@@ -643,7 +637,7 @@ paralogue_rows = [
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- the attribute rows in the structure of entity_derived_attribute
-derived = reduce(
+derived = _reduce(
     lambda left, right: left.unionByName(right),
     [*gene_rows, *variant_rows, *disease_drug_rows, *sample_rows, *paralogue_rows],
 )

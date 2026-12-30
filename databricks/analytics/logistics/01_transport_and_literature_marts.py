@@ -12,13 +12,9 @@
 # MAGIC
 # MAGIC **Date:** December 2026
 # MAGIC
-# MAGIC **Purpose:** three tables from Gold. `logistics_analytics.transport_delay_daily`:
-# MAGIC late deliveries, pickups and trains per place and day with the weather of the
-# MAGIC place, the review scores of the orders and the notice of canceled trains.
-# MAGIC `logistics_analytics.rail_safety_yearly`: rail accidents per year and cause, with
-# MAGIC a rate per million carloads. `literature_analytics.literature_topic_yearly`: works
-# MAGIC and citations per topic, search theme and publication year. A link between two
-# MAGIC values in these rows is no proof of a cause.
+# MAGIC **Purpose:** `transport_delay_daily` (late deliveries, pickups and trains per place
+# MAGIC and day with the weather), `rail_safety_yearly` (accidents per year and cause) and
+# MAGIC `literature_topic_yearly` (works and citations per topic and year).
 
 # COMMAND ----------
 
@@ -41,13 +37,6 @@ LITERATURE = {
     "schema": ANALYTICS_SCHEMAS["literature"],
 }
 PLACE_DAY = ["transport_type", "country_code", "place_level", "place_id", "local_date"]
-WEATHER_VALUES = (
-    "mean_air_temperature_degc",
-    "min_air_temperature_degc",
-    "max_air_temperature_degc",
-    "precipitation_mm",
-    "max_wind_gust_m_per_s",
-)
 # weather value -> (variable, statistic) of the daily city weather
 CITY_WEATHER = {
     "mean_air_temperature_degc": ("air_temperature", "mean"),
@@ -115,13 +104,10 @@ def delays_per_day(
     )
 
 
-NO_NUMBER = F.lit(None).cast("double")
-
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- marketplace deliveries by state and promised day (Brazil)
-# The day is the promised delivery day, so the orders of a day share one promise.
-# An order can have several sellers: its distance is the mean over its items.
+# Day = promised delivery day; the distance of an order is the mean over its items.
 seller_distance = (
     marketplace.filter(
         (F.col("record_kind") == "marketplace_order_detail")
@@ -142,7 +128,7 @@ orders = promised_orders.join(seller_distance, "order_id", "left").select(
     F.col("customer_state_code").alias("place_name"),
     F.col("estimated_delivery_date").alias("local_date"),
     "weather_location_key",
-    NO_NUMBER.alias("weather_distance_km"),
+    no_number().alias("weather_distance_km"),
     "is_delivered_late",
     "days_after_estimated_delivery",
     "purchase_to_delivery_days",
@@ -170,8 +156,7 @@ order_delays = delays_per_day(
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- parcel deliveries and pickups by city and day (China)
-# The files name no year: `parcel_assumed_year` is used, and only the weather needs it.
-# A delivery has no promised time in the source, so only pickups can be late.
+# The files name no year (`parcel_assumed_year`); only pickups have a promised time.
 parcels = movement.filter(F.col("record_kind") == "parcel_task").select(
     F.concat(F.lit("parcel_"), F.col("task_type")).alias("transport_type"),
     F.lit("CN").alias("country_code"),
@@ -183,7 +168,7 @@ parcels = movement.filter(F.col("record_kind") == "parcel_task").select(
         "yyyyMMdd",
     ).alias("local_date"),
     "weather_location_key",
-    NO_NUMBER.alias("weather_distance_km"),
+    no_number().alias("weather_distance_km"),
     "is_completed_after_window",
     "minutes_after_window_end",
     "accept_to_completion_minutes",
@@ -200,8 +185,7 @@ parcel_delays = delays_per_day(
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- train stops by station and day (Germany)
-# A few source times have the wrong day: a delay outside the plausible range is counted,
-# but not measured.
+# Some source times have the wrong day: such a delay is counted, but not measured.
 is_canceled = flag(F.col("arrival_is_canceled")) | flag(F.col("departure_is_canceled"))
 is_plausible = F.col("delay_minutes").between(*RULES["train_plausible_delay_minutes"])
 trains = train_stop.select(
@@ -222,7 +206,7 @@ train_delays = delays_per_day(
     trains,
     is_late=F.col("_delay") >= RULES["train_late_minutes"],
     delay_minutes=F.col("_delay"),
-    duration_minutes=NO_NUMBER,
+    duration_minutes=no_number(),
     is_canceled=F.col("_is_canceled"),
     is_implausible=F.col("_is_implausible"),
 )
@@ -230,8 +214,7 @@ train_delays = delays_per_day(
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- notice of the canceled train stops by station and day
-# The messages repeat a cancellation: the first cancellation time of a stop counts. The
-# notice is negative when the stop was canceled after its planned time.
+# The first cancellation counts; a negative notice = canceled after the planned time.
 canceled_at = F.least(
     "arrival_cancellation_timestamp_utc", "departure_cancellation_timestamp_utc"
 )
@@ -322,10 +305,8 @@ LOGISTICS_TABLES["transport_delay_daily"] = (
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- rail_safety_yearly (accidents per year and cause group)
-# An accident can have several report rows and counts once. In a train accident each
-# row gives the casualties and derailed cars of its own train: they add up. In a
-# crossing collision the rows repeat the same casualties: the largest value counts. A
-# train accident at a crossing can be in both types: do not add the two types.
+# Report rows of one accident: a train accident adds up its trains, a crossing collision
+# repeats the same casualties. One accident can be in both types: do not add them.
 cause_group = F.when(
     F.col("incident_type") == "highway_rail_crossing", "crossing"
 ).otherwise(
@@ -359,8 +340,7 @@ incident_year = F.year("incident_date").alias("year")
 year_months = accidents.groupBy("incident_type", incident_year).agg(
     F.countDistinct(F.month("incident_date")).alias("_incident_months")
 )
-# The sample misses many months of some years: only a year with twelve filled months
-# gives a rate. `expanded_carload_count` is the estimate for all carloads.
+# Only a year with twelve filled months gives a rate.
 carload_years = (
     waybill.groupBy(
         F.year("waybill_date").alias("year"), F.month("waybill_date").alias("_month")

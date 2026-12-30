@@ -12,12 +12,9 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** audit every fitted dataset of every ecosystem (the list comes from
-# MAGIC the dataset manifest): the build currency (the stored build fingerprint is the
-# MAGIC current one), the leakage checks, the null-handling checks and, when a whole
-# MAGIC family passes all three, the freeze of its family table at one Delta version.
-# MAGIC Run after the build notebooks. ONLY names the datasets to audit again; the stored
-# MAGIC results of the others stay, and the freeze still covers every family.
+# MAGIC **Purpose:** audit every fitted dataset (build, leakage, null handling) and freeze a
+# MAGIC family table when all its datasets pass. Run after the build notebooks. ONLY names
+# MAGIC the datasets to audit again.
 
 # COMMAND ----------
 
@@ -27,10 +24,8 @@
 # COMMAND ----------
 
 # DBTITLE 1,Configuration
-ECOSYSTEMS = tuple(ML_SCHEMAS)
 SOURCE = "ml"
 FIT_STATES = ("fitted", "frozen")
-DERIVED_SUFFIXES = ("_is_missing", "_filled", "_gap_hours", "_raw", "_imputed")
 PASSTHROUGH = {
     "dataset_id",
     "dataset_version",
@@ -55,7 +50,6 @@ ONLY = ()
 
 # DBTITLE 1,Run identity
 rid = ml_run_id()
-# the audit rows are appended in batches of this size and once more at the end
 AUDIT_BATCH_ROWS = 200
 start_log_batch()
 # the manifest of an earlier run lacks the build fingerprint column until this call
@@ -70,7 +64,7 @@ _contracts = {}
 _profiles = {}
 
 
-def audit(gate, eco, dataset_id, check_name, ok, detail=""):
+def audit_dataset(gate, eco, dataset_id, check_name, ok, detail=""):
     results.append(
         (eco, dataset_id, gate, check_name, "PASS" if ok else "FAIL", detail)
     )
@@ -104,7 +98,7 @@ if _unknown:
 
 
 def base_column(name):
-    for s in DERIVED_SUFFIXES:
+    for s in DERIVED_SUFFIXES_ML:
         if name.endswith(s):
             return name[: -len(s)]
     return name
@@ -188,7 +182,7 @@ for eco in ECOSYSTEMS:
         # the build stores `<specification>.<frame columns>`; the gate holds no frame
         stored = (d["build_fingerprint"] or "").split(".")[0]
         current = build_fingerprint(ds)
-        audit(
+        audit_dataset(
             CURRENCY,
             eco,
             ds,
@@ -211,7 +205,7 @@ for eco in ECOSYSTEMS:
             for c in cols
             if c not in PASSTHROUGH and c not in by_col and base_column(c) not in by_col
         ]
-        audit(
+        audit_dataset(
             LEAKAGE,
             eco,
             ds,
@@ -220,7 +214,7 @@ for eco in ECOSYSTEMS:
             f"undeclared={uncovered[:15]}",
         )
         bad_load = [r["column_name"] for r in contract if (r["clock"] or "") == "load"]
-        audit(
+        audit_dataset(
             LEAKAGE,
             eco,
             ds,
@@ -235,7 +229,7 @@ for eco in ECOSYSTEMS:
             and r["clock"] == "observation_realised"
             and (r["lag_days"] or 0) < MIN_REALISED_LAG_DAYS
         ]
-        audit(
+        audit_dataset(
             LEAKAGE,
             eco,
             ds,
@@ -247,7 +241,7 @@ for eco in ECOSYSTEMS:
             r["column_name"] for r in contract if r["role"] == "label_input"
         ]
         leaked = [c for c in label_inputs if c in cols]
-        audit(
+        audit_dataset(
             LEAKAGE,
             eco,
             ds,
@@ -263,7 +257,7 @@ for eco in ECOSYSTEMS:
             if r["role"] == "feature"
             and is_label_derived(base_column(r["column_name"]), declared, like)
         ]
-        audit(
+        audit_dataset(
             LEAKAGE,
             eco,
             ds,
@@ -278,7 +272,7 @@ for eco in ECOSYSTEMS:
             and r["column_name"] != dataset_spec(ds).get("target_name")
             and r["column_name"].startswith(BIOLOGICAL_TARGET_PREFIXES)
         ]
-        audit(
+        audit_dataset(
             LEAKAGE,
             eco,
             ds,
@@ -287,7 +281,7 @@ for eco in ECOSYSTEMS:
             f"columns={biological_targets}",
         )
         forbidden = [c for c in cols if c in CLASS_E_COLUMNS]
-        audit(
+        audit_dataset(
             LEAKAGE, eco, ds, "no_class_e_column", not forbidden, f"columns={forbidden}"
         )
 
@@ -296,8 +290,7 @@ for eco in ECOSYSTEMS:
 # DBTITLE 1,Leakage -- no few columns reproduce the label, and the null gap by partition
 PROXY_SAMPLE_ROWS = 60_000
 NULL_GAP_SHOWN = 0.2
-# groups of columns that carry article text or literature counts; a tree on the group
-# alone must not give the label away
+# a tree on one of these column groups alone must not give the label away
 TEXT_BLOCKS = ("wikipedia_lead_component_", "literature_europepmc_")
 
 
@@ -335,7 +328,7 @@ for eco in ECOSYSTEMS:
                 how = f"tree of depth {PROXY_TREE_DEPTH}"
                 found = [(c, how) for c in tree_used] if hit else []
             if kind:
-                audit(
+                audit_dataset(
                     LEAKAGE,
                     eco,
                     ds,
@@ -348,7 +341,7 @@ for eco in ECOSYSTEMS:
                     labelled, target, features, PROXY_LISTED_ERROR_SHARE
                 )
                 shown = [f"{c} {e:.2f}" for c, e in listed[:12]]
-                audit(
+                audit_dataset(
                     LEAKAGE,
                     eco,
                     ds,
@@ -356,7 +349,7 @@ for eco in ECOSYSTEMS:
                     True,
                     f"error share against the best constant guess: {shown}",
                 )
-            audit(
+            audit_dataset(
                 LEAKAGE,
                 eco,
                 ds,
@@ -370,7 +363,7 @@ for eco in ECOSYSTEMS:
                 if not block:
                     continue
                 block_share, _used = tree_error_share(labelled, target, block)
-                audit(
+                audit_dataset(
                     LEAKAGE,
                     eco,
                     ds,
@@ -399,7 +392,7 @@ for eco in ECOSYSTEMS:
             reverse=True,
         )
         shown = [f"{c} {g:.2f}" for g, c in gaps if g >= NULL_GAP_SHOWN][:10]
-        audit(
+        audit_dataset(
             LEAKAGE,
             eco,
             ds,
@@ -416,7 +409,7 @@ for eco in ECOSYSTEMS:
         ds = d["dataset_id"]
         m = read_partition_manifest(ds, eco)
         dup = m.groupBy("grain_key").count().filter(F.col("count") > 1).count()
-        audit(
+        audit_dataset(
             LEAKAGE, eco, ds, "partition_keys_unique", dup == 0, f"duplicate_keys={dup}"
         )
         orphan = (
@@ -427,7 +420,7 @@ for eco in ECOSYSTEMS:
             )
             .count()
         )
-        audit(
+        audit_dataset(
             LEAKAGE,
             eco,
             ds,
@@ -437,11 +430,10 @@ for eco in ECOSYSTEMS:
         )
         split_rule = dataset_spec(ds)["split"]
         if split_rule["rule"] == "calendar":
-            # a row without a date has no place on the calendar; it is excluded, never
-            # a test row
+            # a row without a date is excluded, never a test row
             parts = dataset_profile(ds)["partitions"].values()
             undated = sum(p["undated"] for p in parts)
-            audit(
+            audit_dataset(
                 LEAKAGE,
                 eco,
                 ds,
@@ -451,7 +443,7 @@ for eco in ECOSYSTEMS:
             )
         need = int(d["embargo_days"] or 0)
         if not need:
-            audit(
+            audit_dataset(
                 LEAKAGE,
                 eco,
                 ds,
@@ -479,7 +471,7 @@ for eco in ECOSYSTEMS:
                     gap = (rng[b][0] - rng[a][1]).days
                     detail.append(f"{fam + ' ' if fam else ''}{a}->{b} gap={gap}d")
                     ok = ok and gap >= need
-        audit(
+        audit_dataset(
             LEAKAGE,
             eco,
             ds,
@@ -496,7 +488,7 @@ for eco in ECOSYSTEMS:
         ds = d["dataset_id"]
         manifest = read_partition_manifest(ds, eco)
         if not manifest.filter(F.col("rule_id").startswith("hash:")).limit(1).count():
-            audit(
+            audit_dataset(
                 LEAKAGE,
                 eco,
                 ds,
@@ -515,7 +507,7 @@ for eco in ECOSYSTEMS:
                 .filter(F.col("n") > 1)
                 .count()
             )
-            audit(
+            audit_dataset(
                 LEAKAGE,
                 eco,
                 ds,
@@ -523,8 +515,7 @@ for eco in ECOSYSTEMS:
                 split == 0,
                 f"split_groups={split}",
             )
-        # the final fit reads exactly the train rows of the stored dataset and no fit
-        # reads more; a fit on the validation or test rows would count more rows
+        # a fit on validation or test rows would count more rows than train
         train_rows = rows_in(ds, "train")
         fits = (
             read_ml("imputer_parameters", ecosystem=eco)
@@ -541,7 +532,7 @@ for eco in ECOSYSTEMS:
             or r["fit_rows"] > train_rows
             or (r["fold_id"] == -1 and r["fit_rows"] != train_rows)
         ]
-        audit(
+        audit_dataset(
             LEAKAGE,
             eco,
             ds,
@@ -553,9 +544,6 @@ for eco in ECOSYSTEMS:
 # COMMAND ----------
 
 # DBTITLE 1,Leakage -- build code never reads the test partition
-import os as _os
-import re as _re
-
 _root = _os.path.join(repo_root(), "databricks", "ml")
 _pat = _re.compile(r"""(==|!=)\s*['"]test['"]|isin\([^)]*['"]test['"]""")
 _offenders = []
@@ -569,7 +557,7 @@ for sub in (*BUILD_DIRS, "."):
         with open(_os.path.join(d, name), encoding="utf-8") as fh:
             if _pat.search(fh.read()):
                 _offenders.append(f"{sub}/{name}")
-audit(
+audit_dataset(
     LEAKAGE,
     "all",
     "build_notebooks",
@@ -588,7 +576,7 @@ for eco in ECOSYSTEMS:
             r["column_name"] for r in contract_rows(eco, ds) if r["role"] == "target"
         ]
         if not targets:
-            audit(
+            audit_dataset(
                 LEAKAGE,
                 eco,
                 ds,
@@ -612,7 +600,7 @@ for eco in ECOSYSTEMS:
             for p in ("train", "validation", "test")
             if p in stats and stats[p]["labelled"] < floor
         ]
-        audit(
+        audit_dataset(
             LEAKAGE,
             eco,
             ds,
@@ -637,7 +625,7 @@ for eco in ECOSYSTEMS:
             .collect()
         }
         missing = sorted(feats - set(methods))
-        audit(
+        audit_dataset(
             NULLS,
             eco,
             ds,
@@ -646,8 +634,7 @@ for eco in ECOSYSTEMS:
             f"missing={missing[:15]}",
         )
         cols = [c for c in dataset_columns(ds) if c not in PASSTHROUGH]
-        # the contract names the columns of this dataset; a feature that the null rule
-        # dropped, or that has a filled replacement, is not empty
+        # a feature dropped by the null rule or with a filled replacement is not empty
         wanted = feats | {
             r["column_name"] for r in contract_rows(eco, ds) if r["role"] == "target"
         }
@@ -658,7 +645,14 @@ for eco in ECOSYSTEMS:
             and not {f"{c}_imputed", f"{c}_filled"} & set(cols)
             and methods.get(c) != "dropped_at_null_threshold"
         )
-        audit(NULLS, eco, ds, "no_entirely_null_column", not full, f"columns={full}")
+        audit_dataset(
+            NULLS,
+            eco,
+            ds,
+            "no_entirely_null_column",
+            not full,
+            f"columns={full}",
+        )
         present = set(cols)
         imputed = {
             r["column_name"]
@@ -673,7 +667,7 @@ for eco in ECOSYSTEMS:
         lacking = sorted(
             c for c in imputed if c in present and f"{c}_is_missing" not in present
         )
-        audit(
+        audit_dataset(
             NULLS,
             eco,
             ds,
@@ -689,9 +683,7 @@ for eco in ECOSYSTEMS:
             )
             .count()
         )
-        # a causal fill carries the gap it bridged; a filled row without a gap length
-        # was not filled from an earlier value; a number named `_filled` (the hub height
-        # after the imputation) is no fill flag
+        # a causal fill carries its gap length; a number named `_filled` is no fill flag
         flags = {
             f.name
             for f in read_dataset(ds).schema.fields
@@ -709,7 +701,7 @@ for eco in ECOSYSTEMS:
             .limit(1)
             .count()
         ]
-        audit(
+        audit_dataset(
             NULLS,
             eco,
             ds,
@@ -745,7 +737,14 @@ for d in audited("energy"):
         )
         if over:
             bad.append(f"{base}>{_limits[variable]}h")
-    audit(NULLS, "energy", ds, "fills_within_gap_limits", not bad, f"violations={bad}")
+    audit_dataset(
+        NULLS,
+        "energy",
+        ds,
+        "fills_within_gap_limits",
+        not bad,
+        f"violations={bad}",
+    )
 print(
     "INFO ablation (model with and without imputation) needs a trained model; it "
     "is produced in modelling and attached to the freeze record, not run here"
@@ -847,8 +846,7 @@ for eco in ECOSYSTEMS:
                 if run is None:
                     failed.append(f"{ds}:{gate} not run")
                     continue
-                # a dataset that is fitted and not yet frozen was built after any gate
-                # row older than its build; a frozen one has not been built again
+                # a gate row older than the build does not count
                 if statuses.get(ds) == "fitted" and run < built_at[ds]:
                     failed.append(f"{ds}:{gate} older than the build")
                     continue
@@ -863,7 +861,7 @@ for eco in ECOSYSTEMS:
             _refused.append((eco, family, f"not fitted={waiting} gates={failed}"))
             continue
         full = ml_fqn(f"dataset_{family}", eco)
-        version = int(spark.sql(f"DESCRIBE HISTORY {full} LIMIT 1").first()["version"])
+        version = delta_version_or_none(full)
         error = protect_and_read(full, version)
         if error:
             _refused.append((eco, family, f"version {version} unreadable: {error}"))

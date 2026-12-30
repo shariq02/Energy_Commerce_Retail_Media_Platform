@@ -24,10 +24,7 @@
 # COMMAND ----------
 
 # DBTITLE 1,Imports
-from functools import reduce
 from operator import and_
-
-from pyspark.sql import functions as F
 
 # COMMAND ----------
 
@@ -52,8 +49,7 @@ ensure_utc_session()
 
 
 def theme_pattern(terms):
-    """A pattern of any of the terms; a word may have an ending (`price`, `pricing`)
-    and the words of a term are joined by spaces or hyphens."""
+    """A pattern of any of the terms; a word may have an ending."""
     words = (
         r"\w*[\s-]+".join(term.replace("-", " ").split()) + r"\w*" for term in terms
     )
@@ -87,7 +83,7 @@ works = works_kept.withColumns(lists).withColumn("work_id", openalex_id(F.col("i
 work_text = F.lower(F.concat_ws(". ", "title", "abstract"))
 themes = [
     F.when(
-        reduce(and_, [work_text.rlike(theme_pattern(terms)) for terms in needed]),
+        _reduce(and_, [work_text.rlike(theme_pattern(terms)) for terms in needed]),
         F.lit(theme),
     )
     for theme, needed in LITERATURE_SEARCH_THEMES.items()
@@ -172,8 +168,7 @@ written_works = write_inspect_export(
 
 
 def links_of(link_type, ids, names=None):
-    """One row per id of a list, numbered from 1; `names` is a list in the same
-    order."""
+    """One row per id of a list, numbered from 1; `names` is in the same order."""
     exploded = works.select(
         "work_id",
         *([F.col(names).alias("_names")] if names else []),

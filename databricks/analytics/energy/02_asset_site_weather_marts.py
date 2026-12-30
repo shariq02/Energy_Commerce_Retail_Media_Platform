@@ -12,12 +12,9 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** 11 `energy_analytics` tables: installed capacity, unit lifecycle
-# MAGIC events, monthly utilisation, the regional fleet, the yearly capacity margin,
-# MAGIC operator concentration, the support scheme build-out, the adoption of solar and
-# MAGIC battery units by region, daily site energy with the site weather, national
-# MAGIC weather against generation, and the station days beyond the percentile of the
-# MAGIC earlier years of their station and month. Runs after `01_market_marts`.
+# MAGIC **Purpose:** 11 `energy_analytics` tables: capacity, unit events, utilisation,
+# MAGIC regional fleet, capacity margin, operators, support schemes, home energy adoption,
+# MAGIC site energy, weather against generation, weather extremes. Run after `01`.
 
 # COMMAND ----------
 
@@ -43,8 +40,7 @@ UNIT_DATES = {
     "provisional_shutdown_start_date": "provisional_shutdown",
     "final_decommissioning_date": "final_decommissioning",
 }
-# date columns of a register event, the first filled one is its date; the last one is
-# only the day of the last register update (`event_date_source` names the column)
+# the first filled column is the event date; the last one is only the register update
 EVENT_DATES = (
     "decision_date",
     "recommissioning_date",
@@ -131,8 +127,6 @@ consumption = gold["energy_component"].filter(
     & (F.col("market_area_code") == HOME)
 )
 
-# Units with the same carrier and dates count together: the period tables below cross
-# these groups with the periods, not the single units.
 unit_groups = units.groupBy(
     "carrier_key", "commissioning_date", "final_decommissioning_date"
 ).agg(
@@ -262,8 +256,7 @@ TABLES["fleet_lifecycle_event"] = (
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- capacity in operation on each day with generation data
-# The capacity of a day is the running sum of the units that opened minus the units
-# that closed; a unit counts until the day before its closing date.
+# A unit counts until the day before its closing date.
 generation_day = one_resolution(
     generation_daily,
     ["market_area_code", "carrier_key", "local_date"],
@@ -320,8 +313,6 @@ capacity_day = (
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- capacity_utilisation_monthly (generation against capacity)
-# Generation, capacity and hours cover the same days, so a month with missing days is
-# not too low. The capacity and the unit count of the month end stay beside it.
 possible = F.col("_capacity_mw") * F.col("_hours")
 monthly_generation = (
     generation_day.join(
@@ -371,7 +362,7 @@ TABLES["capacity_utilisation_monthly"] = (
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- regional_fleet_monthly (units and capacity by state, type and month)
-# Units commissioned or decommissioned before FLEET_START count in its first month (set).
+# Units commissioned or decommissioned before FLEET_START count in its first month.
 FLEET_START = "2000-01-01"
 fleet_grain = ["federal_state", "unit_type", "month"]
 # A unit without a commissioning date is not in the fleet yet.
@@ -453,9 +444,7 @@ TABLES["regional_fleet_monthly"] = (add_provenance(fleet, SOURCE, RID), fleet_gr
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- capacity_margin_yearly (capacity, plan and peak load per year)
-# The peak is the highest hour; a year without hourly or quarter-hour values has only
-# the highest daily mean, which is no peak. A margin needs the hours of the full year,
-# because the peak can be in a missing month.
+# The peak is the highest hour; a margin needs the hours of the full year.
 load_year = F.year("local_date").alias("year")
 hourly_load = (
     consumption.filter(F.col("interval_seconds") <= 3600)
@@ -546,8 +535,7 @@ concentration_ends = spark.range(first_year, _dt.date.today().year + 1).select(
 )
 market = Window.partitionBy("carrier_key", "federal_state", "year")
 concentration_grain = ["operator_id", "carrier_key", "federal_state", "year"]
-# Units without an operator are no operator: the shares and the index leave them out,
-# and `capacity_share_without_operator` says how much of the market that is.
+# The shares and the index leave out units without an operator.
 no_operator = F.when(F.col("operator_id").isNull(), F.col("capacity_net_mw"))
 TABLES["operator_concentration"] = (
     add_provenance(
@@ -586,8 +574,7 @@ TABLES["operator_concentration"] = (
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- support_scheme_buildout (registrations by carrier and vintage)
-# The support registrations are columns of generation_unit (prefix per support id);
-# one registration is rebuilt from the units that carry its id.
+# One registration is rebuilt from the units that carry its id.
 SUPPORT_COLUMNS = [
     "support_scheme",
     "installed_capacity_kw",
@@ -638,8 +625,7 @@ TABLES["support_scheme_buildout"] = (
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- solar_adoption_monthly (solar and battery units by region)
-# One row per region, unit group, size class, use area and month with a new unit. A
-# closed unit stays in the sums: the table shows the adoption, not the fleet.
+# A closed unit stays in the sums: the table shows the adoption, not the fleet.
 UNIT_GROUPS = {
     "rooftop solar": "rooftop_solar",
     "ground-mounted solar": "ground_mounted_solar",
@@ -689,8 +675,7 @@ region_names = (
         F.mode("federal_state").alias("federal_state"),
     )
 )
-# population and gross domestic product per person of the year of the month, or of the
-# last year with a value (`region_statistic_year` names it)
+# statistics of the year of the month, or of the last year with a value
 region_year = (
     read_gold("economic_statistic", source="eurostat")
     .filter(F.col("record_kind") == "region_statistic")

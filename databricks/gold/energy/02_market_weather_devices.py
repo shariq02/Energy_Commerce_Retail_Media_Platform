@@ -13,10 +13,8 @@
 # MAGIC **Date:** November 2026
 # MAGIC
 # MAGIC **Purpose:** the 10 market, site, weather and device tables of `energy_gold`:
-# MAGIC prices, Honda channel readings (long form), the energy components, forecast and
-# MAGIC actual pairs, daily weather and `weather_observation` (every weather family with
-# MAGIC the columns of its place), devices, plant samples, entity links and grid
-# MAGIC interventions.
+# MAGIC prices, Honda readings, energy components, forecast and actual pairs, weather,
+# MAGIC devices, plant samples, entity links and grid interventions.
 
 # COMMAND ----------
 
@@ -145,11 +143,7 @@ PROVENANCE = [
     "source_dataset",
     "source_record_id",
 ]
-NO_TEXT = F.lit(None).cast("string")
-NO_FLAG = F.lit(None).cast("boolean")
-NO_COUNT = F.lit(None).cast("bigint")
-# Gold table -> the Silver tables it is built from (gold/energy/01 and 02,
-# gold/shared/01)
+# Gold table -> the Silver tables it is built from
 GOLD_FEEDS = {
     "storage_plant": ("storage_plant",),
     "market_actor": ("market_actor",),
@@ -278,7 +272,7 @@ readings = [
         F.col(column).alias("value"),
         F.lit(unit).alias("unit"),
         *[
-            (F.col(f"{column}_{check}") if check else NO_FLAG).alias(name)
+            (F.col(f"{column}_{check}") if check else no_flag()).alias(name)
             for check, name in zip(checks, (*flag_names, "spans_gap"), strict=True)
         ],
     )
@@ -360,7 +354,6 @@ TABLES["forecast_actual"] = (
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- weather_observation (every family, with its place columns)
-# The rows are those that hold a value in at least one weather family.
 context = [name for name, _ in WEATHER_OBSERVATION_CONTEXT]
 form_text = F.create_map(
     *[F.lit(part) for pair in PRECIPITATION_FORM_LABELS.items() for part in pair]
@@ -396,8 +389,8 @@ TABLES["weather_observation"] = (
 links = [
     silver["register_link"]
     .withColumn("link_basis", F.lit("register_link"))
-    .withColumn("match_confidence", NO_TEXT)
-    .withColumn("linked_candidate_count", NO_COUNT)
+    .withColumn("match_confidence", no_text())
+    .withColumn("linked_candidate_count", no_count())
     .select(*LINK_COLUMNS)
 ]
 for table, relationship, parent_id, linked_type, linked_id in ATTRIBUTE_LINKS:
@@ -411,13 +404,13 @@ for table, relationship, parent_id, linked_type, linked_id in ATTRIBUTE_LINKS:
             F.lit(linked_type).alias("linked_type"),
             F.col(linked_id).alias("linked_id"),
             F.lit("id_column").alias("link_basis"),
-            NO_TEXT.alias("match_confidence"),
-            NO_FLAG.alias("parent_resolved"),
-            NO_FLAG.alias("linked_resolved"),
+            no_text().alias("match_confidence"),
+            no_flag().alias("parent_resolved"),
+            no_flag().alias("linked_resolved"),
             "source_record_id",
             "source_dataset",
             "source_system",
-            NO_COUNT.alias("linked_candidate_count"),
+            no_count().alias("linked_candidate_count"),
         )
     )
 
@@ -426,8 +419,7 @@ plant_name, event_name = [
     F.upper(F.trim(F.regexp_replace(column, r"\s+", " ")))
     for column in ("plant_name", "affected_unit_match_name")
 ]
-# A name can belong to several plants: the event links to each of them, and
-# `linked_candidate_count` says how many plants share the name.
+# A name can belong to several plants: the event links to each of them.
 plants_by_name = (
     silver["power_plant_register"]
     .filter(F.col("plant_name").isNotNull())
@@ -447,8 +439,8 @@ links.append(
         F.col("_plant_id").alias("linked_id"),
         F.lit("exact_normalised_name").alias("link_basis"),
         F.col("affected_unit_match_confidence").alias("match_confidence"),
-        NO_FLAG.alias("parent_resolved"),
-        NO_FLAG.alias("linked_resolved"),
+        no_flag().alias("parent_resolved"),
+        no_flag().alias("linked_resolved"),
         "source_record_id",
         "source_dataset",
         "source_system",

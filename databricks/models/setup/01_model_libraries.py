@@ -12,11 +12,9 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** install the model libraries once into a Unity Catalog volume folder;
-# MAGIC every model notebook adds that folder to its import path through the shared
-# MAGIC library. Libraries that already import are skipped, and the notebook stops when
-# MAGIC nothing changed since the last passing check. To reinstall everything, delete the
-# MAGIC library folder in the volume.
+# MAGIC **Purpose:** install the model libraries once into a Unity Catalog volume folder that
+# MAGIC every model notebook imports from. Libraries that already import are skipped. To
+# MAGIC reinstall everything, delete the library folder in the volume.
 
 # COMMAND ----------
 
@@ -25,20 +23,17 @@
 
 # COMMAND ----------
 
-# DBTITLE 1,Configuration
+# DBTITLE 1,Imports
 import csv
 import importlib.machinery
 import inspect
-import json
-import os
 import shutil
 import subprocess
-import sys
-import tempfile
-import threading
-import time
 from concurrent.futures import ThreadPoolExecutor
 
+# COMMAND ----------
+
+# DBTITLE 1,Configuration
 # import probe per package: a half-copied folder passes `import torch`, not `torch.nn`
 PACKAGES = {
     "lightgbm": "lightgbm",
@@ -64,13 +59,13 @@ ERROR_TEXT = {}
 ERROR_ROWS = 15
 # the transformers version check ends its error with this advice
 TRANSFORMERS_HINT = "pip install transformers -U"
-# transformers 5.4 and later need a newer regex than the environment has; 5.18 and later need hub 1.31
+# transformers 5.4 and later need a newer regex than the environment has
 PIN_CONSTRAINTS = ("transformers>=5.0,<5.4", "huggingface-hub>=1.3,<2.0")
 COPY_THREADS = 32
 # the environment has an older copy of these; the front folder holds the pinned one
 FRONT_SPECS = {"huggingface-hub": "huggingface-hub>=1.3,<2.0"}
 FRONT_FOLDER = front_library_folder()
-MARKER = os.path.join(FOLDER, "libraries_ok.json")
+MARKER = _os.path.join(FOLDER, "libraries_ok.json")
 
 # COMMAND ----------
 
@@ -78,8 +73,8 @@ MARKER = os.path.join(FOLDER, "libraries_ok.json")
 require_spark_session("the first read")
 spark.sql(f"CREATE SCHEMA IF NOT EXISTS {CATALOG}.{VOLUME_SCHEMA}")
 spark.sql(f"CREATE VOLUME IF NOT EXISTS {CATALOG}.{VOLUME_SCHEMA}.{LIBRARY_VOLUME}")
-os.makedirs(FOLDER, exist_ok=True)
-os.makedirs(FRONT_FOLDER, exist_ok=True)
+_os.makedirs(FOLDER, exist_ok=True)
+_os.makedirs(FRONT_FOLDER, exist_ok=True)
 print(f"OK  volume ready: {FOLDER} and {FRONT_FOLDER}")
 
 # COMMAND ----------
@@ -91,23 +86,23 @@ def fingerprint() -> dict:
     """What the library folder holds now and which packages are wanted."""
     return {
         "packages": sorted(PACKAGES),
-        "dist_info": sorted(n for n in os.listdir(FOLDER) if n.endswith(".dist-info")),
+        "dist_info": sorted(n for n in _os.listdir(FOLDER) if n.endswith(".dist-info")),
         "front_dist_info": sorted(
-            n for n in os.listdir(FRONT_FOLDER) if n.endswith(".dist-info")
+            n for n in _os.listdir(FRONT_FOLDER) if n.endswith(".dist-info")
         ),
     }
 
 
 def read_marker() -> dict | None:
-    if not os.path.isfile(MARKER):
+    if not _os.path.isfile(MARKER):
         return None
     with open(MARKER, encoding="utf-8") as handle:
-        return json.load(handle)
+        return _json.load(handle)
 
 
 def write_marker() -> None:
     with open(MARKER, "w", encoding="utf-8") as handle:
-        json.dump(fingerprint(), handle, indent=1)
+        _json.dump(fingerprint(), handle, indent=1)
 
 
 # COMMAND ----------
@@ -132,9 +127,9 @@ else:
 
 
 def timed(label: str, call) -> None:
-    started = time.monotonic()
+    started = _time.monotonic()
     count = call()
-    print(f"{label}: {count} item(s), {time.monotonic() - started:.1f} s", flush=True)
+    print(f"{label}: {count} item(s), {_time.monotonic() - started:.1f} s", flush=True)
 
 
 # COMMAND ----------
@@ -145,14 +140,14 @@ def timed(label: str, call) -> None:
 def write_top_level_files() -> int:
     """Write top_level.txt where it is missing, so importlib.metadata does not stat every file."""
     written = 0
-    for name in os.listdir(FOLDER):
-        info = os.path.join(FOLDER, name)
-        record = os.path.join(info, "RECORD")
-        top = os.path.join(info, "top_level.txt")
+    for name in _os.listdir(FOLDER):
+        info = _os.path.join(FOLDER, name)
+        record = _os.path.join(info, "RECORD")
+        top = _os.path.join(info, "top_level.txt")
         if (
             not name.endswith(".dist-info")
-            or os.path.exists(top)
-            or not os.path.isfile(record)
+            or _os.path.exists(top)
+            or not _os.path.isfile(record)
         ):
             continue
         with open(record, encoding="utf-8", newline="") as handle:
@@ -201,12 +196,12 @@ def start_import(module: str) -> dict:
         f"import sys; sys.path.insert(0, {FRONT_FOLDER!r}); "
         f"sys.path.append({FOLDER!r}); import {module}"
     )
-    cmd = [sys.executable, "-X", "importtime", "-c", code]
+    cmd = [_sys.executable, "-X", "importtime", "-c", code]
     proc = subprocess.Popen(cmd, stderr=subprocess.PIPE, text=True)
-    now = time.monotonic()
+    now = _time.monotonic()
     job = {"module": module, "proc": proc, "last": "none", "slow": [], "text": []}
     job |= {"shown": 0, "started": now, "beat": now}
-    job["reader"] = threading.Thread(target=read_importtime, args=(job,), daemon=True)
+    job["reader"] = _threading.Thread(target=read_importtime, args=(job,), daemon=True)
     job["reader"].start()
     return job
 
@@ -220,7 +215,7 @@ def show_progress(job: dict) -> None:
     for item in job["slow"][job["shown"] :]:
         print(f"     slow import {job['module']}: {item}", flush=True)
     job["shown"] = len(job["slow"])
-    now = time.monotonic()
+    now = _time.monotonic()
     if job["reader"].is_alive() and now - job["beat"] >= HEARTBEAT_SECONDS:
         job["beat"] = now
         waited = now - job["started"]
@@ -243,14 +238,14 @@ def check_imports(modules: list[str]) -> dict:
     while waiting or running:
         while waiting and len(running) < IMPORT_WORKERS:
             running.append(start_import(waiting.pop(0)))
-        time.sleep(POLL_SECONDS)
+        _time.sleep(POLL_SECONDS)
         for job in list(running):
             alive = job["reader"].is_alive()
             show_progress(job)
             if alive:
                 continue
             job["proc"].wait()
-            IMPORT_SECONDS[job["module"]] = time.monotonic() - job["started"]
+            IMPORT_SECONDS[job["module"]] = _time.monotonic() - job["started"]
             lines = "".join(job["text"]).strip().splitlines()
             failed = job["proc"].returncode != 0
             ERROR_TEXT[job["module"]] = "\n".join(lines) if failed else ""
@@ -277,7 +272,7 @@ def import_error(module: str) -> str | None:
 def front_installed() -> dict:
     """{package: dist-info name} of what the front folder holds."""
     found = {}
-    for name in os.listdir(FRONT_FOLDER):
+    for name in _os.listdir(FRONT_FOLDER):
         if name.endswith(".dist-info"):
             found[name.rsplit("-", 1)[0].replace("_", "-").lower()] = name
     return found
@@ -285,8 +280,8 @@ def front_installed() -> dict:
 
 def install_front(package: str, spec: str) -> None:
     """Install one package without dependencies into a local folder, then copy it."""
-    tmp = tempfile.mkdtemp()
-    cmd = [sys.executable, "-m", "pip", "install", "-q", "--no-compile"]
+    tmp = _tempfile.mkdtemp()
+    cmd = [_sys.executable, "-m", "pip", "install", "-q", "--no-compile"]
     cmd += ["--disable-pip-version-check", "--no-deps", "--target", tmp, spec]
     if subprocess.run(cmd, check=False).returncode != 0:
         raise RuntimeError(f"front install failed: {spec}")
@@ -316,7 +311,7 @@ _check = (
     "print('transformers', getattr(t, '__version__', 'not installed'))"
 )
 _run = subprocess.run(
-    [sys.executable, "-c", _check], capture_output=True, text=True, check=False
+    [_sys.executable, "-c", _check], capture_output=True, text=True, check=False
 )
 print(_run.stdout.strip())
 if _run.returncode != 0:
@@ -351,7 +346,7 @@ if not missing:
 # COMMAND ----------
 
 # DBTITLE 1,Define the install helpers
-_BASE_PATH = [p for p in sys.path if p != FOLDER]
+_BASE_PATH = [p for p in _sys.path if p != FOLDER]
 
 
 def in_base_environment(module: str) -> bool:
@@ -361,16 +356,16 @@ def in_base_environment(module: str) -> bool:
 def remove_path(path: str) -> None:
     """dbutils.fs.rm also returns False for a missing path; only a path that stays is an error."""
     dbutils.fs.rm(path, True)
-    if os.path.isdir(path):
+    if _os.path.isdir(path):
         shutil.rmtree(path, ignore_errors=True)
-    elif os.path.exists(path):
-        os.remove(path)
-    if os.path.exists(path):
+    elif _os.path.exists(path):
+        _os.remove(path)
+    if _os.path.exists(path):
         raise RuntimeError(f"could not remove {path}")
 
 
 def pip_install(pkg: str, target: str, index: str | None) -> bool:
-    cmd = [sys.executable, "-m", "pip", "install", "-q", "--no-compile"]
+    cmd = [_sys.executable, "-m", "pip", "install", "-q", "--no-compile"]
     cmd += ["--disable-pip-version-check", "--target", target]
     cmd += ["--no-deps"] if pkg in NO_DEPENDENCIES else []
     cmd += ["--index-url", index] if index else []
@@ -387,9 +382,9 @@ def is_torch_part(name: str) -> bool:
 
 def clear_torch_group() -> None:
     """Remove torch and its CUDA leftovers from the volume folder."""
-    for name in os.listdir(FOLDER):
+    for name in _os.listdir(FOLDER):
         if is_torch_part(name) or name.startswith(("nvidia", "triton")):
-            remove_path(os.path.join(FOLDER, name))
+            remove_path(_os.path.join(FOLDER, name))
 
 
 def needs_install(pkg: str, error: str | None) -> bool:
@@ -407,58 +402,58 @@ def install_target(pkg: str, error: str | None) -> str:
 
 def drop_what_the_environment_has(target: str, keep_torch: bool = False) -> None:
     dropped = set()
-    for name in os.listdir(target):
-        path = os.path.join(target, name)
+    for name in _os.listdir(target):
+        path = _os.path.join(target, name)
         is_cuda = name.startswith(("nvidia", "triton"))
         is_other_torch = is_torch_part(name) and not keep_torch
-        is_base = os.path.isdir(path) and in_base_environment(name)
+        is_base = _os.path.isdir(path) and in_base_environment(name)
         if is_cuda or is_other_torch or (is_base and not name.endswith(".dist-info")):
             shutil.rmtree(path, ignore_errors=True)
             dropped.add(name)
-    for name in os.listdir(target):
-        top = os.path.join(target, name, "top_level.txt")
-        if name.endswith(".dist-info") and os.path.isfile(top):
+    for name in _os.listdir(target):
+        top = _os.path.join(target, name, "top_level.txt")
+        if name.endswith(".dist-info") and _os.path.isfile(top):
             with open(top, encoding="utf-8") as handle:
                 modules = {line.strip() for line in handle if line.strip()}
             if modules and modules <= dropped:
-                shutil.rmtree(os.path.join(target, name), ignore_errors=True)
+                shutil.rmtree(_os.path.join(target, name), ignore_errors=True)
 
 
 def clear_old_versions(target: str, folder: str) -> None:
     """Remove what an earlier install of the same packages left in the folder."""
-    for name in os.listdir(target):
+    for name in _os.listdir(target):
         if name.endswith(".dist-info"):
             stem = name.rsplit("-", 1)[0]
-            for old in os.listdir(folder):
+            for old in _os.listdir(folder):
                 if old.endswith(".dist-info") and old.rsplit("-", 1)[0] == stem:
-                    remove_path(os.path.join(folder, old))
-        elif os.path.exists(os.path.join(folder, name)):
-            remove_path(os.path.join(folder, name))
+                    remove_path(_os.path.join(folder, old))
+        elif _os.path.exists(_os.path.join(folder, name)):
+            remove_path(_os.path.join(folder, name))
 
 
 def remove_old_dist_info(target: str, folder: str) -> list[str]:
     """After the copy: remove each other dist-info of a copied package from the folder."""
-    new = {name for name in os.listdir(target) if name.endswith(".dist-info")}
+    new = {name for name in _os.listdir(target) if name.endswith(".dist-info")}
     removed = []
     for name in new:
         stem = name.rsplit("-", 1)[0]
-        for old in os.listdir(folder):
+        for old in _os.listdir(folder):
             if (
                 old.endswith(".dist-info")
                 and old not in new
                 and old.rsplit("-", 1)[0] == stem
             ):
-                remove_path(os.path.join(folder, old))
+                remove_path(_os.path.join(folder, old))
                 removed.append(old)
     return removed
 
 
 def copy_tree(src: str, dst: str) -> int:
     jobs = []
-    for root, _, files in os.walk(src):
-        out = os.path.join(dst, os.path.relpath(root, src))
-        os.makedirs(out, exist_ok=True)
-        jobs += [(os.path.join(root, f), os.path.join(out, f)) for f in files]
+    for root, _, files in _os.walk(src):
+        out = _os.path.join(dst, _os.path.relpath(root, src))
+        _os.makedirs(out, exist_ok=True)
+        jobs += [(_os.path.join(root, f), _os.path.join(out, f)) for f in files]
     with ThreadPoolExecutor(COPY_THREADS) as pool:
         list(pool.map(lambda j: shutil.copyfile(*j), jobs))
     return len(jobs)
@@ -467,14 +462,16 @@ def copy_tree(src: str, dst: str) -> int:
 # COMMAND ----------
 
 # DBTITLE 1,Write the pip constraints file
-CONSTRAINTS_FILE = os.path.join(tempfile.gettempdir(), "model_library_constraints.txt")
+CONSTRAINTS_FILE = _os.path.join(
+    _tempfile.gettempdir(), "model_library_constraints.txt"
+)
 with open(CONSTRAINTS_FILE, "w", encoding="utf-8") as _handle:
     _handle.write("\n".join(PIN_CONSTRAINTS) + "\n")
 
 # COMMAND ----------
 
 # DBTITLE 1,Install each missing package into a local folder, keep only what is new, copy
-if os.path.exists(MARKER):
+if _os.path.exists(MARKER):
     remove_path(MARKER)
 _torch_fixed = False
 latest = dict(errors)
@@ -494,7 +491,7 @@ for _pkg, _mod in missing.items():
         continue
     if _target == "torch":
         clear_torch_group()
-    _tmp = tempfile.mkdtemp()
+    _tmp = _tempfile.mkdtemp()
     _spec = PIP_SPECS.get(_target, _target)
     _ok = _target == "torch" and pip_install(_spec, _tmp, TORCH_CPU_INDEX)
     _ok = _ok or pip_install(_spec, _tmp, None)
@@ -521,7 +518,7 @@ timed("top_level.txt written", write_top_level_files)
 
 # DBTITLE 1,Add the folder to the import path
 use_model_libraries()
-print(FOLDER in sys.path)
+print(FOLDER in _sys.path)
 
 # COMMAND ----------
 

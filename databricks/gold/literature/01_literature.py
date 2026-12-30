@@ -13,9 +13,8 @@
 # MAGIC **Date:** December 2026
 # MAGIC
 # MAGIC **Purpose:** `literature_gold.literature_record`: every work and every link of a
-# MAGIC work (author, topic, search theme, referenced work) in one table; `record_kind`
-# MAGIC names the Silver table of a row. The last cells check that no Silver row and no
-# MAGIC Silver table is left out.
+# MAGIC work (author, topic, search theme, referenced work) in one table; the last
+# MAGIC cells check that no Silver row and no Silver table is left out.
 
 # COMMAND ----------
 

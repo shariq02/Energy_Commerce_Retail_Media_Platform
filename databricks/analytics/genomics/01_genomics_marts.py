@@ -12,13 +12,9 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** the 8 `genomics_analytics` tables from Gold: genes with their
-# MAGIC Silver scores, drug and somatic values and ranks, one overview row per disease,
-# MAGIC the genes of each genetic test, the review queue of uncertain and conflicting
-# MAGIC variants, population frequencies of the pathogenic variants, ClinVar class
-# MAGIC changes per snapshot pair, the drug and side effect pairs that are reported
-# MAGIC more often than expected (a report is no proof of a cause), and the share of
-# MAGIC significant results per trial phase (not every trial reports its results).
+# MAGIC **Purpose:** the 8 `genomics_analytics` tables from Gold: gene scores and ranks,
+# MAGIC disease overview, test genes, variant review queue, population frequencies,
+# MAGIC ClinVar class changes, drug side effect pairs and trial results per phase.
 
 # COMMAND ----------
 
@@ -177,8 +173,7 @@ linked_genes = (
         ).alias("top_scored_gene_symbol"),
     )
 )
-# `genetic_test_count` is a Silver attribute of disease_profile (distinct tests per
-# disease), so it is not counted again here.
+# `genetic_test_count` is a Silver attribute of disease_profile: not counted again.
 TABLES["disease_overview"] = (
     add_provenance(
         disease_profile.join(linked_genes, "disease_key", "left"),
@@ -192,9 +187,7 @@ TABLES["disease_overview"] = (
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- genetic_test_panel (one row per test and gene)
-# Gold holds the genes and the conditions of a test in rows of their own (`link_kind`),
-# and a condition row carries no gene. The conditions are therefore counted per test and
-# joined to every gene of that test: a condition belongs to the test, not to one gene.
+# A condition row carries no gene: conditions are counted per test, joined to its genes.
 panel_grain = ["test_key", "gene_key"]
 test_conditions = (
     genetic_test.filter(F.col("link_kind") == "condition")
@@ -217,7 +210,6 @@ test_genes = (
         "panel_gene_count", F.count(F.lit(1)).over(Window.partitionBy("test_key"))
     )
 )
-# without a match the three condition columns would be empty in every row
 matched_tests = test_conditions.join(test_genes, "test_key", "left_semi").count()
 check(
     COMPONENT,
@@ -279,9 +271,7 @@ TABLES["variant_review_queue"] = (
 # DBTITLE 1,Transform -- population_risk (pathogenic variants x population group)
 suffix = "_allele_frequency"
 columns = set(clinical.columns)
-# A population group has an allele frequency and a filter status column
-# (variant_profile holds more columns than the frequency ones); its count
-# columns exist only where the source holds counts, and the others are null.
+# A population group has frequency and filter status columns; counts only where given.
 groups = sorted(
     group
     for group in (c[: -len(suffix)] for c in columns if c.endswith(suffix))
@@ -334,8 +324,7 @@ TABLES["classification_change_summary"] = (
 # COMMAND ----------
 
 # DBTITLE 1,Read -- the last version of each side effect case, its drug and its events
-# A case can be reported again with a higher version; only the last one counts. Only
-# the primary suspect drug of a case is used.
+# Only the last version of a case and its primary suspect drug count.
 SIGNAL = RULES["drug_event_signal"]
 VERSION = ["quarter", "primary_id"]
 case_rows = read_gold("case_assay_record", **GOLD)
@@ -377,8 +366,7 @@ reactions = (
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- drug_event_signal (pairs reported more often than expected)
-# The comparison group holds every case with a suspect drug and an event, also when
-# the drug has no link to a known drug; only linked drugs get rows.
+# The comparison group holds every case with a suspect drug and an event.
 studied = suspects.select("case_id").distinct().join(reactions, "case_id")
 case_totals = (
     studied.select("case_id")
@@ -474,9 +462,7 @@ TABLES["drug_event_signal"] = (
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- clinical_trial_result_summary (significant results per phase)
-# A p-value outside 0 to 1 is an entry error and does not count. The modifier can make a
-# value open (`> 0.01`): then the result is unknown. In a non-inferiority test a low
-# p-value means "not worse", so the comparison type is part of the grain.
+# Non-inferiority: a low p-value means "not worse", so the comparison type is grain.
 TRIAL_LEVEL = RULES["clinical_trial_significance_level"]
 outcome_rows = read_gold("clinical_trial_outcome_record", **GOLD)
 outcome_types = outcome_rows.filter(

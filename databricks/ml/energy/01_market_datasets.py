@@ -12,12 +12,8 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** build seven energy datasets of the families `market_daily`,
-# MAGIC `market_quarter_hour`, `redispatch` and `self_supervised_rl`: price daily and
-# MAGIC quarter-hour, forecast bias, load, redispatch, redispatch trajectories and
-# MAGIC pumped-storage trajectories. The calendar, the PV forecast features and the
-# MAGIC load target are kept tables; every other target and feature is built in memory.
-# MAGIC For each dataset: the contract, the split, the fit and the family rows.
+# MAGIC **Purpose:** build the seven market datasets: price daily and quarter-hour, forecast
+# MAGIC bias, load, redispatch, redispatch trajectories and pumped-storage trajectories.
 
 # COMMAND ----------
 
@@ -70,23 +66,18 @@ DATE_FROM = SPLIT_CALENDARS["energy_daily"]["train"][0]
 QH_FROM = SPLIT_CALENDARS["quarter_hour"]["train"][0]
 REGIME_START = SPLIT_CALENDARS["redispatch"]["train"][0]
 REGIME_END = SPLIT_CALENDARS["redispatch"]["test"][1]
-TSOS = ["fifty_hertz", "amprion", "tennet_de", "transnetbw"]
-# national weather of the load dataset: a station-day needs 18 hourly values (the zone
-# weather library sets 20 for radiation), a day needs 10 stations; degree days against
-# a heating and a cooling base
+# least hourly values of a station-day, least stations of a day
 WEATHER_MIN_HOURS, WEATHER_MIN_STATIONS = 18, 10
 HEATING_BASE_DEGC, COOLING_BASE_DEGC = 15.0, 22.0
 FRAMES, BLOCKS = {}, {}
-# Empty: build the datasets that are out of date (their stored build fingerprint is not
-# the current one). Dataset ids: build only these. ("all",): build every dataset, as
-# after a change of the Gold data.
+# (): out-of-date datasets; ids: only these; ("all",): every one (after a Gold change)
 REBUILD = ()
 
 # COMMAND ----------
 
 # DBTITLE 1,Run identity and session time zone
 rid = ml_run_id()
-set_utc_session()
+ensure_utc_session()
 
 # COMMAND ----------
 
@@ -162,7 +153,9 @@ calendar_all = (
             & F.coalesce(F.col("holiday_previous_day"), F.lit(False))
         ),
     )
-    .withColumn("local_day_hours", local_day_hours("local_date"))
+    .withColumn(
+        "local_day_hours", hours_of_local_day(F.col("local_date")).cast("double")
+    )
     .withColumn("as_of_ts", local_day_start_utc("local_date"))
     .drop("holiday_next_day", "holiday_previous_day")
 )
@@ -224,19 +217,21 @@ _daily_price = (
     .groupBy("market_area_code", "local_date")
     .agg(F.avg("price_eur_per_mwh").alias("price_eur_per_mwh"))
 )
-# the four control zones lie in the bidding zone of Germany: their day-ahead price is
-# the price of that zone, so the zone rows get it and keep their own spine rows
+# the four control zones have the day-ahead price of the German bidding zone
 _daily_price = _daily_price.unionByName(
     _daily_price.filter(F.col("market_area_code") == MARKET_AREA)
     .drop("market_area_code")
-    .crossJoin(spark.createDataFrame([(t,) for t in TSOS], "market_area_code string"))
+    .crossJoin(
+        spark.createDataFrame(
+            [(z,) for z in TRANSMISSION_ZONES], "market_area_code string"
+        )
+    )
     .select("market_area_code", "local_date", "price_eur_per_mwh")
 )
 _generation_rows = balance.filter(
     (F.col("component_kind") == "generation") & (F.col("interval_reference") == DAY)
 ).select("market_area_code", "local_date", "carrier_code", "energy_mwh")
-# after the last day the nuclear generation is 0, not unknown: each day with a reported
-# generation gets a row of 0 MWh (a sum with a reported value does not change)
+# after the last day the nuclear generation is 0, not unknown
 _nuclear_zero = (
     _generation_rows.filter(
         (F.col("market_area_code") == MARKET_AREA)
@@ -336,8 +331,7 @@ _forecast_columns = [c for c in market_daily.columns if c.startswith("forecast_"
 # COMMAND ----------
 
 # DBTITLE 1,National weather per day -- temperature, degree days and radiation (load)
-# The realised weather of the day is used as if it were a forecast (perfect prognosis,
-# named in the contract). The value is the mean of the DWD stations with enough hours.
+# The realised weather of the day stands in for a forecast (perfect prognosis).
 _weather = read_gold("weather_observation", source="dwd")
 _station_temperature = (
     _weather.filter(
@@ -480,7 +474,7 @@ _lagged_qh = add_timestamp_lags(
     cols=_cols_qh,
     lag_days=QH_LAG_DAYS,
 ).drop(*_cols_qh)
-_local = F.from_utc_timestamp("interval_start_utc", PROJECT_TIMEZONE)
+_local = F.from_utc_timestamp("interval_start_utc", PROJECT_TZ)
 market_quarter_hour = (
     _lagged_qh.withColumn("hour_of_day", F.hour(_local))
     .withColumn("quarter_of_hour", (F.minute(_local) / 15).cast("int"))
@@ -513,7 +507,7 @@ _regime_events = events.filter(
     F.to_date("event_start_project").between(REGIME_START, REGIME_END)
 )
 _event_is_valid = (
-    F.col("instructing_market_area_code").isin(*TSOS)
+    F.col("instructing_market_area_code").isin(*TRANSMISSION_ZONES)
     & (F.col("duration_hours") >= 0)
     & F.col("energy_mwh").isNotNull()
 )
@@ -534,7 +528,11 @@ _grid = (
             F.sequence(F.lit(REGIME_START).cast("date"), F.lit(REGIME_END).cast("date"))
         ).alias("local_date")
     )
-    .crossJoin(spark.createDataFrame([(t,) for t in TSOS], "market_area_code string"))
+    .crossJoin(
+        spark.createDataFrame(
+            [(z,) for z in TRANSMISSION_ZONES], "market_area_code string"
+        )
+    )
 )
 _hist = (
     _grid.join(_tso_events, ["market_area_code", "local_date"], "left")
@@ -674,7 +672,7 @@ _excluded_events = count_rows(
     _regime_events,
     negative_duration=F.col("duration_hours") < 0,
     other_or_missing_operator=(
-        ~F.col("instructing_market_area_code").isin(*TSOS)
+        ~F.col("instructing_market_area_code").isin(*TRANSMISSION_ZONES)
         | F.col("instructing_market_area_code").isNull()
     ),
     missing_energy=F.col("energy_mwh").isNull(),
@@ -810,8 +808,7 @@ _pumped_consumption = (
     .groupBy("interval_start_utc")
     .agg(F.sum("energy_mwh").alias("action_consumption_mwh"))
 )
-# the state of a step is the residual load of the quarter-hour before it: the load of
-# the step itself is not known when the action is chosen
+# state = residual load of the quarter-hour before the step (known at the action)
 _residual = (
     _qh_balance.filter(F.col("component_kind") == "residual_load")
     .groupBy("interval_start_utc")
@@ -837,7 +834,7 @@ _steps = (
         "local_date",
         F.coalesce(
             F.col("local_date"),
-            F.to_date(F.from_utc_timestamp("interval_start_utc", PROJECT_TIMEZONE)),
+            F.to_date(F.from_utc_timestamp("interval_start_utc", PROJECT_TZ)),
         ),
     )
 )
@@ -906,9 +903,7 @@ target_volatility = (
 volatility_features = _volatility.select(
     "market_area_code", "local_date", "price_volatility_trailing_7d_lag2"
 )
-# a day is a spike when its price is above SPIKE_RATIO times the median of the
-# SPIKE_WINDOW_DAYS days before it, so the label follows short jumps and not the
-# price level of the year; the first days of an area have no history and no target
+# spike: price above SPIKE_RATIO times the median of the SPIKE_WINDOW_DAYS days before
 SPIKE_WINDOW_DAYS = 90
 SPIKE_RATIO = 1.5
 _prior_days = (
@@ -961,9 +956,7 @@ BLOCKS["price_spike"] = [
         ),
     )
 ]
-# German daily mean price against the daily mean price of each neighbour area; both
-# are the ENTSO-E zone prices, so a spread has one basis. A day counts when its prices
-# cover 23 of 24 hours (the share is 0.958).
+# A day counts when its prices cover 23 of 24 hours (0.958).
 NEIGHBOURS = ["at", "be", "ch", "cz", "dk1", "dk2", "fr", "hu", "it_north", "nl"]
 NEIGHBOURS += ["no2", "pl", "si"]
 ZONE_PRICE_MIN_COVERAGE = 0.95
@@ -1036,9 +1029,7 @@ FRAMES["rl_pumped_storage"] = assembled_frame(
     target_rl_pumped,
     [],
     extra={
-        "hour_of_day": F.hour(
-            F.from_utc_timestamp("interval_start_utc", PROJECT_TIMEZONE)
-        ),
+        "hour_of_day": F.hour(F.from_utc_timestamp("interval_start_utc", PROJECT_TZ)),
         "day_of_week": F.dayofweek("local_date"),
         "month": F.month("local_date"),
     },

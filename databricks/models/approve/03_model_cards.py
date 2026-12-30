@@ -12,16 +12,9 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** write one model card per approved task to the repository
-# MAGIC (`src/model_cards/`), from the recorded decisions, evaluation results, flags and run
-# MAGIC context. The cards are committed, so private paths and e-mail addresses are removed.
-# MAGIC The approval gate then fails the run when a task has no decision, a decision is not
-# MAGIC the owner's, an override has no reason, a blocking rule is passed without an
-# MAGIC override, an approved model lacks its evaluation at the frozen version or its stored
-# MAGIC artifact, an approved task has no model card, a card holds a private path, an e-mail
-# MAGIC address or a planning reference, or a genomics card or findings text holds an
-# MAGIC identifier. Then it writes the decision record of each ecosystem to the repository
-# MAGIC as markdown.
+# MAGIC **Purpose:** write one model card per approved task to `src/model_cards/`, check the
+# MAGIC decisions and the cards, and write the decision record. The cards are public: they
+# MAGIC hold no private path, e-mail address or identifier.
 
 # COMMAND ----------
 
@@ -30,14 +23,7 @@
 
 # COMMAND ----------
 
-# DBTITLE 1,Imports
-import os as _os
-import re as _re_card
-
-# COMMAND ----------
-
 # DBTITLE 1,Configuration
-# the cards sit next to the findings: src/model_cards beside src/findings
 CARDS_DIR = _os.path.join(
     _os.path.dirname(_os.path.dirname(_findings_dir())), "model_cards"
 )
@@ -113,7 +99,7 @@ for eco in ECOSYSTEMS:
     ]
     eval_context = [
         r.asDict()
-        for r in read_model(APPROVAL_CONTEXT_TABLE, ecosystem=eco)
+        for r in read_model(EVAL_CONTEXT_TABLE, ecosystem=eco)
         .filter(~F.col("smoke"))
         .select(*CONTEXT_FIELDS)
         .collect()
@@ -212,14 +198,14 @@ write_model_findings(
 # DBTITLE 1,Configuration
 COMPONENT = "models/approve/03_model_cards"
 FINDINGS_DIR = _findings_dir()
-PRIVATE = _re_card.compile(r"/Users/(?!<user>)|[\w.+-]+@[\w-]+\.[\w.]+")
-DOC_REFERENCE = _re_card.compile(r"doc[s]/|ADR-\d|UC-\d|\bPhase \d|\bEntry \d{3}")
+PRIVATE = _re.compile(r"/Users/(?!<user>)|[\w.+-]+@[\w-]+\.[\w.]+")
+DOC_REFERENCE = _re.compile(r"doc[s]/|ADR-\d|UC-\d|\bPhase \d|\bEntry \d{3}")
 # a genomics text states counts, rates and metrics only: no variant, gene or sample id
-GENOMICS_IDENTIFIER = _re_card.compile(
+GENOMICS_IDENTIFIER = _re.compile(
     r"\brs\d{3,}\b|\bENS[GTP]\d{6,}|\bchr[0-9XYM]+[:_-]\d+|\b[NX][MPR]_\d{5,}|\bTCGA-"
 )
 # a literature text states counts, rates and metrics only: no DOI, work or author id
-LITERATURE_IDENTIFIER = _re_card.compile(
+LITERATURE_IDENTIFIER = _re.compile(
     r"\b10\.\d{4,9}/\S+|\b[WAI]\d{8,}\b|\b\d{4}-\d{4}-\d{4}-\d{3}[\dX]\b"
 )
 

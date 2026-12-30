@@ -600,13 +600,13 @@ def appends(ml, monkeypatch):
 
 
 def test_audit_and_watermark_rows_are_one_commit_each_inside_a_batch(ml, appends):
-    ml["record_check"]("c", "s", "m1", True, rid="r")
+    ml["record_check"]("c", "s", "m1", True, rid="ml-r")
     assert len(appends.appends) == 1
     appends.appends.clear()
     with ml["batched_logs"]():
         for name in ("a", "b", "c"):
-            ml["record_check"]("c", "s", name, True, rid="r")
-        ml["log_watermark"]("r", "s", "c", 5, ml["now_utc"]())
+            ml["record_check"]("c", "s", name, True, rid="ml-r")
+        ml["log_watermark"]("ml-r", "s", "c", 5, ml["now_utc"]())
         assert appends.appends == []
     tables = {table: len(rows) for table, rows in appends.appends}
     assert tables == {ml["AUDIT_TABLE"]: 3, ml["WATERMARK_TABLE"]: 1}
@@ -614,31 +614,40 @@ def test_audit_and_watermark_rows_are_one_commit_each_inside_a_batch(ml, appends
 
 def test_a_failed_check_inside_a_batch_is_still_stored(ml, appends):
     with pytest.raises(RuntimeError, match="ML GATE FAILED"), ml["batched_logs"]():
-        ml["check"]("c", "s", "bad", False, detail="x", rid="r")
+        ml["check"]("c", "s", "bad", False, detail="x", rid="ml-r")
     ((table, rows),) = appends.appends
     assert table == ml["AUDIT_TABLE"] and rows[0][8] == "FAIL"
+
+
+def test_a_gold_check_waits_for_the_flush_and_names_its_stage(ml, appends):
+    ml["record_check"]("c", "s", "good", True, rid="gold-r")
+    assert appends.appends == []
+    with pytest.raises(RuntimeError, match="^GOLD GATE FAILED"):
+        ml["check"]("c", "s", "bad", False, detail="x", rid="gold-r")
+    ((table, rows),) = appends.appends
+    assert table == ml["AUDIT_TABLE"] and len(rows) == 2
 
 
 def test_a_long_batch_is_flushed_by_size_and_stopped_at_the_end(ml, appends):
     ml["start_log_batch"]()
     for i in range(3):
-        ml["record_check"]("c", "s", f"m{i}", True, rid="r")
+        ml["record_check"]("c", "s", f"m{i}", True, rid="ml-r")
     ml["flush_log_batch"](5)
     assert appends.appends == []
     for i in range(3, 5):
-        ml["record_check"]("c", "s", f"m{i}", True, rid="r")
+        ml["record_check"]("c", "s", f"m{i}", True, rid="ml-r")
     ml["flush_log_batch"](5)
     assert [len(rows) for _table, rows in appends.appends] == [5]
-    ml["record_check"]("c", "s", "last", True, rid="r")
+    ml["record_check"]("c", "s", "last", True, rid="ml-r")
     ml["stop_log_batch"]()
     assert [len(rows) for _table, rows in appends.appends] == [5, 1]
-    ml["record_check"]("c", "s", "after", True, rid="r")
+    ml["record_check"]("c", "s", "after", True, rid="ml-r")
     assert [len(rows) for _table, rows in appends.appends] == [5, 1, 1]
 
 
 def test_the_gate_stores_its_audit_rows_in_batches_and_before_it_can_fail():
     text = (_ML / "gate" / "01_ml_gates.py").read_text(encoding="utf-8")
-    assert text.index("start_log_batch()") < text.index("def audit(")
+    assert text.index("start_log_batch()") < text.index("def audit_dataset(")
     assert "flush_log_batch(AUDIT_BATCH_ROWS)" in text
     cell = text.split("# DBTITLE 1,Write the gate results and fail on any FAIL")[1]
     assert cell.index("stop_log_batch()") < cell.index("raise RuntimeError(")
@@ -688,7 +697,8 @@ def test_the_fit_keeps_the_used_rows_instead_of_a_second_grain_scan():
     assert "fitted_rows == used_rows" in body
     assert "fitted_rows == assembled_rows" not in body
     assert "with batched_logs():" in text
-    grain = text[text.index("def assert_unique_grain(") :]
+    common = (REPO_ROOT / "databricks" / "_common.py").read_text(encoding="utf-8")
+    grain = common[common.index("def assert_unique_grain(") :]
     assert "isin(*USED_PARTITIONS)" in grain[: grain.index("\ndef ")]
 
 
@@ -722,9 +732,9 @@ def test_a_build_writes_each_registry_table_once_and_updates_the_status_once():
 def test_the_registry_columns_and_the_delta_version_are_read_once_per_use():
     text = (_ML / "_ml_lib.py").read_text(encoding="utf-8")
     assert text.count("spark.table(full).columns") == 1  # inside registry_columns
-    assert (
-        text.count("DESCRIBE HISTORY") == text.count("def delta_version_or_none(") + 1
-    )
+    # the written rows; the version comes from `delta_version_or_none` of `_common`
+    assert text.count("DESCRIBE HISTORY") == 1
+    assert "def delta_version_or_none(" not in text
 
 
 def test_the_gate_reads_each_dataset_once_for_its_counts():
@@ -2752,6 +2762,9 @@ def test_gold_run_ids_tell_the_stage_apart_and_never_look_like_a_silver_run_id(g
     assert re.match(r"^gold-\d{8}T\d{6}Z$", rid)
     assert gold["stage_of"](rid) == "gold"
     assert gold["stage_of"](gold["analytics_run_id"]()) == "analytics"
+    # a model run logs its checks with the ML stage
+    assert gold["stage_of"]("ml-20260101T000000Z") == "ml"
+    assert gold["stage_of"]("model-20260101T000000Z") == "ml"
     assert rid.split("-", 1)[0] != gold["run_id"]().split("-", 1)[0]
 
 
@@ -4699,3 +4712,108 @@ def test_every_policy_event_has_a_date_and_a_source() -> None:
     for event in events:
         assert isinstance(event["effective_date"], dt.date)
         assert event["source_url"].startswith("https://")
+
+
+# --- one name and one import in the shared libraries ---------------------------------
+
+_LIBRARIES = (_DB / "_common.py", _ML / "_ml_lib.py", _MODELS / "_model_lib.py")
+_LIBRARY_RUN = re.compile(
+    r"^# MAGIC %run \S*(_common|_ml_lib|_model_lib)\s*$", re.MULTILINE
+)
+_IMPORT_NOTEBOOKS = [p for p in _notebooks(_DB) if _LIBRARY_RUN.search(_read(p))]
+
+
+def _top_level_names(tree):
+    """The functions, classes and constants that a file defines at its top level."""
+    names = set()
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+            names.add(node.name)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            names |= {
+                n.id
+                for t in targets
+                for n in ast.walk(t)
+                if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
+            }
+    return names
+
+
+def _import_nodes(nodes):
+    return [n for n in nodes if isinstance(n, (ast.Import, ast.ImportFrom))]
+
+
+def _imported(nodes):
+    """(imported thing, name it gets) of each import."""
+    found = []
+    for node in _import_nodes(nodes):
+        source = f"{node.module}." if isinstance(node, ast.ImportFrom) else ""
+        found += [(source + a.name, a.asname or a.name) for a in node.names]
+    return found
+
+
+def _library_chain(name):
+    """The libraries that a notebook gets when it runs the library `name`."""
+    stems = [p.stem for p in _LIBRARIES]
+    return _LIBRARIES[: stems.index(name) + 1]
+
+
+def test_no_two_shared_libraries_define_the_same_name():
+    """All libraries share one namespace: the later definition would replace the
+    earlier one for every caller."""
+    owner, repeated = {}, []
+    for path in _LIBRARIES:
+        for name in sorted(_top_level_names(ast.parse(_read(path)))):
+            if name in owner:
+                repeated.append(f"{name}: {owner[name]} and {path.name}")
+            owner[name] = path.name
+    assert not repeated, repeated
+
+
+def test_the_shared_libraries_import_once_and_at_the_top():
+    things, names = [], []
+    for path in _LIBRARIES:
+        tree = ast.parse(_read(path))
+        top = _import_nodes(tree.body)
+        inner = [n.lineno for n in _import_nodes(ast.walk(tree)) if n not in top]
+        assert not inner, f"{path.name}: import inside a function, lines {inner}"
+        first = min(
+            n.lineno
+            for n in tree.body
+            if isinstance(n, (ast.FunctionDef, ast.ClassDef))
+        )
+        late = [n.lineno for n in top if n.lineno > first]
+        assert not late, f"{path.name}: import after a definition, lines {late}"
+        for thing, name in _imported(top):
+            things.append(thing)
+            names.append(name)
+    assert len(things) == len(set(things)), sorted(things)
+    assert len(names) == len(set(names)), sorted(names)
+
+
+@pytest.mark.parametrize("path", _IMPORT_NOTEBOOKS, ids=_name)
+def test_a_notebook_imports_once_in_its_first_cell_and_repeats_no_library(path):
+    """The imports stand in the first code cell after the `%run` of the library, and
+    none of them is already there from the library."""
+    text = _read(path)
+    run = list(_LIBRARY_RUN.finditer(text))[-1]
+    cells = [ast.parse(c) for c in text[run.end() :].split("# COMMAND ----------")]
+    code = [c for c in cells if c.body]
+    late = [n.lineno for c in code[1:] for n in _import_nodes(ast.walk(c))]
+    assert not late, f"{len(late)} import(s) after the first code cell"
+    own = _imported(code[0].body) if code else []
+    held = [
+        pair
+        for library in _library_chain(run.group(1))
+        for pair in _imported(ast.parse(_read(library)).body)
+    ]
+    things, names = {t for t, _ in held}, {n for _, n in held}
+    repeated = [f"{t} as {n}" for t, n in own if t in things or n in names]
+    assert not repeated, repeated
+
+
+def test_the_earth_radius_is_written_once():
+    holders = [p.name for p in _py(_DB) if re.search(r"\b637\d(\.\d+)?\b", _read(p))]
+    assert holders == ["_common.py"]
+    assert "EARTH_RADIUS_KM = 6371.0088" in _read(_DB / "_common.py")

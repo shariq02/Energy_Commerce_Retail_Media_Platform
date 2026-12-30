@@ -24,7 +24,6 @@
 # COMMAND ----------
 
 # DBTITLE 1,Configuration
-ML_ECOSYSTEMS = tuple(ML_SCHEMAS)
 # Every Gold table the ML notebooks read -- (schema, table).
 _REQUIRED_GOLD = (
     ("energy_gold", "energy_component"),
@@ -92,7 +91,7 @@ print(f"OK  {len(_REQUIRED_GOLD)} required Gold table(s) all present")
 # COMMAND ----------
 
 # DBTITLE 1,Object count per schema against the quota
-for eco in ML_ECOSYSTEMS:
+for eco in ECOSYSTEMS:
     n = _schema_object_count(eco)
     flag = "WARN" if n >= SCHEMA_OBJECT_WARN else "OK"
     print(f"{flag}  {ml_schema_for(eco)}: {n} of {SCHEMA_OBJECT_QUOTA} objects")
@@ -103,7 +102,7 @@ for eco in ML_ECOSYSTEMS:
 print("=" * 70)
 print("ML SETUP SUMMARY")
 print("=" * 70)
-for eco in ML_ECOSYSTEMS:
+for eco in ECOSYSTEMS:
     print(f"Schema : {CATALOG}.{ml_schema_for(eco)}")
 print(f"Schema : {CATALOG}.{ML_SHARED_SCHEMA}")
 print("RESULT: PASS")

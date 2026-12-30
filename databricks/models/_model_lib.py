@@ -12,20 +12,9 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** everything the model notebooks share, pulled in with `%run
-# MAGIC ./_model_lib` (`../_model_lib` from a stage folder). Definitions only; the one side effect is adding the model
-# MAGIC library folder to the import path. Libraries such as torch and lightgbm are imported
-# MAGIC inside the builders, so a missing one becomes a recorded skip, never an import
-# MAGIC error.
-# MAGIC
-# MAGIC Covers, in this order: the plumbing (the tasks of the task file, frozen-dataset
-# MAGIC reads, feature resolution, the feature encoder, the isolated candidate runner,
-# MAGIC result recording, MLflow logging, the metrics and the gate `guard`; no model logic);
-# MAGIC the baselines and candidates of every paradigm and `run_task`; the evaluation
-# MAGIC plumbing and the evaluator of every paradigm (the held-out partition is read here
-# MAGIC and in the evaluation notebook only); the approval rules, the model card and
-# MAGIC findings text, the registry rules and the reproducibility check; the monitoring
-# MAGIC rules, the window reads and the scoring of a request.
+# MAGIC **Purpose:** shared functions of the model notebooks: training, evaluation,
+# MAGIC approval, registry, monitoring and scoring. Definitions only, except that it
+# MAGIC adds the model library folder to the import path.
 
 # COMMAND ----------
 
@@ -42,48 +31,26 @@ RUN_STARTED = _time.time()
 # COMMAND ----------
 
 # DBTITLE 1,Imports
-import contextlib as _contextlib
-import datetime as _datetime
-import datetime as _dt
+# the names of `_common` and `_ml_lib` are here already
 import gc as _gc
-import hashlib as _hashlib
-import hashlib as _hashlib_registry
-import importlib as _importlib
 import importlib.metadata as _importlib_metadata
 import importlib.util as _importlib_util
-import json as _json
-import json as _json_operate
-import json as _json_registry
-import json as _json_text
 import logging as _logging
-import math as _math
-import math as _math_operate
-import math as _math_registry
-import math as _math_request
-import os as _os
 import pickle as _pickle
+import pickletools as _pickletools
 import platform as _platform
-import re as _re
 import signal as _signal
 import sys as _sys
 import tempfile as _tempfile
 import threading as _threading
-import time as _time
-import time as _time_request
 import traceback as _traceback
 import uuid as _uuid
-
-import numpy as np
-import pandas as pd
-from pyspark.sql import DataFrame
-from pyspark.sql import functions as F
 
 # COMMAND ----------
 
 # DBTITLE 1,Configuration constants
 MODEL_STAGE = "models"
 MODEL_SCHEMA = "ml_models"
-ECOSYSTEMS = tuple(ML_SCHEMAS)
 MODEL_SCHEMAS = dict.fromkeys(ECOSYSTEMS, MODEL_SCHEMA)
 # a check recorded per ecosystem carries the ecosystem after a colon
 OTHER_ECOSYSTEM_SUFFIXES = {
@@ -231,10 +198,7 @@ MODEL_DDL = {
         "frozen_delta_version bigint, run_id string, scored_at timestamp"
     ),
 }
-# Several kinds of rows share one physical table (14 tables, not 19). The code keeps
-# the logical table names above; a physical table holds the columns of all its kinds (a
-# column of another kind is null) and a `kind` column, and a logical table reads and
-# writes its own kind only.
+# several logical tables share one physical table; `kind` tells their rows apart
 KIND_COLUMN = "kind"
 SHARED_KINDS = {
     "task_run_context": ("run_context", "fit"),
@@ -306,8 +270,7 @@ def tasks_of(runner: str | tuple) -> list[dict]:
 
 
 def eval_spec(task_id: str) -> dict:
-    """The evaluation specification: the fit specification without the keys that
-    only the training reads (the baseline name included)."""
+    """The fit specification without the keys that only the training reads."""
     fit = TASK_BY_ID[task_id]["fit"]
     spec = {k: v for k, v in fit.items() if k not in FIT_ONLY_KEYS}
     if isinstance(spec.get("baseline"), dict):
@@ -340,8 +303,7 @@ def ddl_columns(ddl: str) -> list[tuple[str, str]]:
 
 
 def physical_ddl(table: str) -> str:
-    """The DDL of a physical table: the logical DDL, or the `kind` column and the
-    union of the columns of every kind that the table holds."""
+    """The DDL of a physical table; a shared one has `kind` and all columns."""
     kinds = [logical for logical, (name, _k) in SHARED_KINDS.items() if name == table]
     if not kinds:
         return MODEL_DDL[table]
@@ -358,12 +320,11 @@ def model_fqn(table: str, ecosystem: str) -> str:
 
 
 def model_run_id() -> str:
-    return stage_run_id("model")
+    return stage_run_id(MODEL_RUN_PREFIX)
 
 
 def read_model(table: str, *, ecosystem: str) -> DataFrame:
-    """The rows of one ecosystem; both ecosystems share each model table. A logical
-    table of a shared physical table returns its own kind and its own columns."""
+    """The rows of one ecosystem (and kind) of a logical model table."""
     frame = spark.table(model_fqn(table, ecosystem)).filter(
         F.col(ECOSYSTEM_COLUMN) == ecosystem
     )
@@ -390,8 +351,7 @@ _TABLE_FIELDS: dict = {}
 
 
 def create_model_table(table: str, ddl: str, ecosystem: str) -> str:
-    """Create the shared model table if it is missing; returns its full name. A table
-    is created once per session."""
+    """Create the shared model table if it is missing; returns its full name."""
     full = model_fqn(table, ecosystem)
     if full in _CREATED_TABLES:
         return full
@@ -410,8 +370,7 @@ def _table_fields(full: str) -> list:
 
 
 def _as_table_rows(df: DataFrame, table: str, full: str, ecosystem: str) -> DataFrame:
-    """The frame in the column order of the physical table: the kind of a logical
-    table is added, a column of another kind is a typed null."""
+    """The frame in the columns of the physical table, with its kind and typed nulls."""
     kind = table_kind(table)
     if kind is not None:
         df = df.withColumn(KIND_COLUMN, F.lit(kind))
@@ -439,9 +398,8 @@ _ROW_BUFFER = {"open": False, "frames": {}}
 def append_model_rows(
     df: DataFrame, table: str, *, ecosystem: str, immediate: bool = False
 ) -> None:
-    """Append rows to a shared model table, in the column order of the table. Inside
-    `buffered_model_rows` the rows are held and appended once at the end of the block,
-    unless `immediate` is set."""
+    """Append rows to a shared model table; `buffered_model_rows` holds them to the end
+    of its block unless `immediate` is set."""
     if _ROW_BUFFER["open"] and not immediate:
         _ROW_BUFFER["frames"].setdefault((table, ecosystem), []).append(df)
         return
@@ -463,8 +421,7 @@ def flush_model_rows() -> None:
 
 @_contextlib.contextmanager
 def buffered_model_rows():
-    """Hold the model rows of the block and append them once at its end, also when
-    the block fails, so the rows of a failed task are still stored."""
+    """Hold the model rows of the block and append them once, also when it fails."""
     if _ROW_BUFFER["open"]:
         yield
         return
@@ -512,14 +469,12 @@ def library_folder() -> str:
 
 
 def front_library_folder() -> str:
-    """Packages that must win over the environment's copy (a version check reads the
-    first copy on the path)."""
+    """Packages that must win over the environment's copy."""
     return f"{library_folder()}_front"
 
 
 def use_model_libraries() -> None:
-    """Append the installed-once library folder; packages already present win. The
-    small front folder goes first."""
+    """Append the library folder to the import path; the front folder goes first."""
     folder, front = library_folder(), front_library_folder()
     if _os.path.isdir(folder) and folder not in _sys.path:
         _sys.path.append(folder)
@@ -533,7 +488,7 @@ use_model_libraries()
 def library_available(name: str) -> bool:
     """True only when the library really imports; a half-copied folder does not."""
     try:
-        module = _importlib.import_module(LIBRARY_PROBES.get(name, name))
+        module = library_module(LIBRARY_PROBES.get(name, name))
     # any import failure means the library is not usable here
     except Exception:
         return False
@@ -541,8 +496,7 @@ def library_available(name: str) -> bool:
 
 
 def library_version(name: str) -> str | None:
-    """The installed version; a library that serverless installs under another
-    distribution name (mlflow as mlflow-skinny) is found under that name."""
+    """The installed version, also under another name (mlflow as mlflow-skinny)."""
     for dist in (LIBRARIES.get(name, name), *LIBRARY_OTHER_DISTRIBUTIONS.get(name, ())):
         try:
             return _importlib_metadata.version(dist)
@@ -564,8 +518,7 @@ _MANIFESTS: dict = {}
 
 
 def frozen_version(dataset_id: str, ecosystem: str) -> int:
-    """The frozen Delta version of a dataset. The manifest of an ecosystem is read
-    once per session."""
+    """The frozen Delta version of a dataset (manifest read once per session)."""
     if ecosystem not in _MANIFESTS:
         _MANIFESTS[ecosystem] = {
             r["dataset_id"]: r
@@ -637,13 +590,8 @@ REPLACEMENT_SUFFIXES = ("_imputed", "_is_missing")
 
 
 def own_columns(ctx: TaskContext, columns, spec=None) -> list[str]:
-    """The columns of the dataset of a task inside its family table: the declared
-    contract and null-class columns, the partition columns, the columns the
-    specification names and their fitted replacements. The other datasets of the
-    family add columns that hold no value for this dataset. A replacement
-    (`x_imputed`, `x_is_missing`) stays only for a column the imputer of this
-    dataset fitted: a family column of another dataset is empty here, and a model
-    that reads it loses the real column."""
+    """The columns of one dataset inside its family table; a replacement (`x_imputed`,
+    `x_is_missing`) only when the imputer of this dataset fitted `x`."""
     declared = {
         r["column_name"]
         for table in ("feature_contract", "null_class_registry")
@@ -669,8 +617,7 @@ def own_columns(ctx: TaskContext, columns, spec=None) -> list[str]:
 
 
 def dropped_replacements(have, kept) -> set:
-    """The replacement columns (`x_imputed`, `x_is_missing`) of a family table that
-    `own_columns` left out while the column `x` itself stays."""
+    """The replacement columns that `own_columns` left out while `x` itself stays."""
     kept = set(kept)
     return {
         c
@@ -687,9 +634,8 @@ def bundle_features(bundle) -> set:
 
 
 def models_read_dropped_columns(task_id: str, smoke: bool) -> bool:
-    """True when a stored model of the task reads a replacement column that the dataset
-    no longer gives: it was fitted before `own_columns` kept only the fitted
-    replacements, so it cannot score today's frame. The task then trains again."""
+    """True when a stored model reads a replacement column that the dataset no longer
+    gives; the task then trains again."""
     ctx = TaskContext(task_id, "check", smoke, record=False)
 
     def read() -> set:
@@ -733,8 +679,7 @@ def models_read_dropped_columns(task_id: str, smoke: bool) -> bool:
 
 
 def dataset_at_version(ctx: TaskContext, spec=None) -> DataFrame:
-    """The rows of the task's dataset at its frozen Delta version, with the columns
-    of that dataset only."""
+    """The rows and own columns of the task's dataset at its frozen Delta version."""
     full = ml_fqn(dataset_table(ctx.dataset_id), ctx.ecosystem)
     rows_of = getattr(ctx, "rows_dataset_id", ctx.dataset_id)
     df = spark.sql(f"SELECT * FROM {full} VERSION AS OF {ctx.frozen_version}").filter(
@@ -744,8 +689,7 @@ def dataset_at_version(ctx: TaskContext, spec=None) -> DataFrame:
 
 
 def with_tuning_folds(df: DataFrame, key_cols) -> DataFrame:
-    """Folds for tuning where the source gives none: a hash of the key columns, for
-    the train rows only (a dataset without a validation partition)."""
+    """Tuning folds from a hash of the key columns, for the train rows only."""
     fold = F.pmod(
         F.xxhash64(*[F.col(c).cast("string") for c in key_cols]),
         F.lit(TUNE_HASH_FOLDS),
@@ -773,7 +717,7 @@ def read_frozen(
 
 
 LOAD_KEYS = ["market_area_code", "load_kind"]
-CALENDAR_COLUMNS = [
+LOAD_CALENDAR_COLUMNS = [
     "day_of_week",
     "is_weekend",
     "month",
@@ -787,11 +731,10 @@ REALISED_LAGS = [2, 7, 14]
 
 
 def complete_load_features(frame, ctx):
-    """The frozen features exist for one market area only. Calendar columns come
-    from the calendar table for every area; realised load at least two days back
-    comes from the frame itself (earlier partitions included)."""
+    """Add calendar columns for every market area and the realised load of at least two
+    days back."""
     keys = ["market_area_code", "local_date"]
-    have = [c for c in CALENDAR_COLUMNS if c in frame.columns]
+    have = [c for c in LOAD_CALENDAR_COLUMNS if c in frame.columns]
     calendar = read_ml("features_calendar_market_area", ecosystem=ctx.ecosystem)
     out = frame.drop(*have).join(calendar.select(*keys, *have), keys, "left")
     realised = frame.select(
@@ -813,11 +756,8 @@ def complete_load_features(frame, ctx):
 
 
 def select_features(roles: dict, columns, *, id_features=(), drop=()) -> list[str]:
-    """Contract features, with the fitted replacement where one exists.
-
-    roles maps column -> contract role; `x_imputed` replaces `x` and
-    `x_is_missing` is kept alongside it. Keys, time, target and provenance
-    columns never enter; `id_features` promotes listed key columns."""
+    """Contract features, `x_imputed` and `x_is_missing` in place of `x`; `id_features`
+    adds listed key columns."""
     have = set(columns)
     out: list[str] = []
     for c, r in roles.items():
@@ -850,9 +790,7 @@ def driver_row_capacity(n_columns: int, ceiling: int) -> int:
     """Rows of this width that fit comfortably in driver memory, at most `ceiling`."""
     cap = ceiling
     if library_available("psutil"):
-        import psutil
-
-        avail = psutil.virtual_memory().available
+        avail = library_module("psutil").virtual_memory().available
         cap = min(cap, int(0.4 * avail / (8 * max(n_columns, 1) * 3)))
     return max(cap, 10_000)
 
@@ -863,8 +801,7 @@ def training_row_cap(n_columns: int) -> int:
 
 
 class TooManyRows(RuntimeError):
-    """A frame holds more rows than the driver can take. A runner with an all-rows
-    path on Spark catches it; the others stop. No rows are ever dropped."""
+    """A frame holds more rows than the driver can take."""
 
     def __init__(self, cap: int, n_columns: int):
         super().__init__(
@@ -874,9 +811,7 @@ class TooManyRows(RuntimeError):
 
 
 def to_training_frame(df: DataFrame, *, key_cols: list[str], columns=None):
-    """(pandas frame, row fraction). Every row is loaded; a frame above the memory-
-    derived cap raises TooManyRows. The fraction is always 1.0: no row is sampled.
-    `key_cols` stays for the callers."""
+    """(pandas frame of every row, 1.0); TooManyRows above the memory cap."""
     cols = list(dict.fromkeys(columns or df.columns))
     d = df.select(*cols)
     cap = training_row_cap(len(cols))
@@ -916,19 +851,15 @@ def compact_kind(type_name: str) -> str:
 
 
 def compact_row_capacity(row_bytes: int) -> int:
-    """Rows of this size that fit in driver memory with a feature matrix and the
-    work arrays of a fit: three times the frame, in four fifths of the free memory."""
+    """Rows whose frame, times three, fits in 80 percent of the free driver memory."""
     if not library_available("psutil"):
         return NARROW_ROW_CEILING
-    import psutil
-
-    free = psutil.virtual_memory().available
+    free = library_module("psutil").virtual_memory().available
     return min(NARROW_ROW_CEILING, int(0.8 * free / (3 * max(row_bytes, 1))))
 
 
 def compact_values(values: pd.Series, kind: str, levels: dict) -> np.ndarray:
-    """One column part in its compact type. Text becomes the codes of `levels`, which
-    grows with every new text; a missing text is -1."""
+    """One column part in its compact type; text as codes of `levels`, missing -1."""
     if kind == "text":
         codes, names = pd.factorize(values)
         ids = [levels.setdefault(str(v), len(levels)) for v in names]
@@ -939,10 +870,8 @@ def compact_values(values: pd.Series, kind: str, levels: dict) -> np.ndarray:
 
 
 def compact_frame(df: DataFrame, columns, session: str, step: str, hashed=()):
-    """Every row of `df` as a small pandas frame, ordered by session and step. The rows
-    are read in parts of whole sessions. A column of `hashed` is held as a 64-bit hash
-    of its text, another text column as a category. No row is dropped: a frame that
-    does not fit raises TooManyRows."""
+    """Every row of `df` as a compact pandas frame by session and step; `hashed` columns
+    as 64-bit hashes. TooManyRows when it does not fit."""
     types = {f.name: f.dataType.simpleString() for f in df.schema.fields}
     kinds = {c: compact_kind(types[c]) for c in dict.fromkeys(columns)}
     kinds |= dict.fromkeys(hashed, "hashed") | {step: "step"}
@@ -988,8 +917,7 @@ def compact_frame(df: DataFrame, columns, session: str, step: str, hashed=()):
 
 
 def session_rows(df: DataFrame, columns, spec: dict, required) -> DataFrame:
-    """A compact frame of a session task: the rows with every `required` column; the
-    session and the split group are held as hashes."""
+    """A compact frame of a session task; session and split group are hashes."""
     session, step = spec["session_col"], spec["step_col"]
     for c in required:
         df = df.filter(F.col(c).isNotNull())
@@ -1011,8 +939,7 @@ def session_partitions(df: DataFrame, columns, spec: dict, required) -> list:
 
 
 def mapped_levels(series: pd.Series, mapping: dict, missing, dtype="int64"):
-    """The mapped value of every row, `missing` for a value without one. A category
-    column is mapped once per category."""
+    """The mapped value of every row, `missing` for a value without one."""
     if isinstance(series.dtype, pd.CategoricalDtype):
         found = [mapping.get(v, missing) for v in series.cat.categories]
         return np.array([*found, missing], dtype=dtype)[series.cat.codes.to_numpy()]
@@ -1033,8 +960,7 @@ def level_counts(series: pd.Series) -> pd.Series:
 
 
 class FeatureEncoder:
-    """Frame to float matrix: numeric as is, bool to 0/1, dates to days, text to
-    train-fitted level codes (unseen level -> NaN). Plain Python, picklable."""
+    """Frame to float matrix; an unseen text level becomes NaN. Picklable."""
 
     def __init__(self, features, max_levels: int = 50, dtype: str = "float64"):
         self.features = list(features)
@@ -1122,11 +1048,8 @@ def fold_splits(
     gap_days: int = 0,
     max_folds: int = TUNE_MAX_FOLDS,
 ):
-    """[(train mask, validation mask)] from fold_id over training rows.
-
-    rolling: a fold trains on earlier rows only (rows without a fold are the
-    earliest data), with a gap before the block; grouped: a fold trains on all
-    other folds."""
+    """[(train mask, validation mask)] from fold_id: rolling trains on earlier rows with
+    a gap, grouped on all other folds."""
     if mode == "none" or "fold_id" not in pdf.columns:
         return []
     tr_rows = (pdf["partition"] == "train").to_numpy()
@@ -1197,9 +1120,9 @@ def _repo_relative(path):
     return path[i + 1 :] if i >= 0 else path
 
 
-def markdown_table(headers, rows) -> str:
-    """The shared table text with a cell cut to 160 characters."""
-    return table_text(headers, rows, width=160)
+def findings_table(headers, rows) -> str:
+    """`markdown_table` with a cell cut to 160 characters."""
+    return markdown_table(headers, rows, width=160)
 
 
 def _context_by_task(context, smoke: bool) -> dict:
@@ -1276,8 +1199,7 @@ BOUNDED_PRIMARY_METRICS = (
     "ndcg_at_10",
     "skill_mae_mean",
 )
-# a primary metric at or above this (bounded, higher is better), or an error of zero,
-# is a score a model does not reach on honest inputs
+# a bounded metric at or above this, or an error of zero, points to a leak
 NEAR_PERFECT = 0.995
 
 
@@ -1380,8 +1302,7 @@ def _model_flags(tid, m, v, stage, primary, higher) -> list:
 
 
 def _task_flags(t, results, rows) -> list:
-    """The flags of one task; `rows` are its run-context rows (None when there are
-    none)."""
+    """The flags of one task; `rows` are its run-context rows or None."""
     flags = []
     tid, primary, higher = t["task_id"], t["primary_metric"], t["higher_is_better"]
     by = {}
@@ -1528,7 +1449,7 @@ def _run_context_lines(tasks, by_task_context) -> list:
     if not run_rows:
         return out + ["_no run context recorded for this mode_", ""]
     out += [
-        markdown_table(
+        findings_table(
             [
                 "task",
                 "run id",
@@ -1566,7 +1487,7 @@ def _check_result_lines(checks) -> list:
     return [
         "## check results",
         "",
-        markdown_table(
+        findings_table(
             ["component", "check", "status", "detail", "recorded"],
             [
                 (
@@ -1584,9 +1505,8 @@ def _check_result_lines(checks) -> list:
 
 
 def _task_findings_lines(t, rows, chosen, context_rows, *, smoke, other) -> list:
-    """The section of one task: the candidates, the metrics per model and the models
-    forwarded for the test evaluation. `rows` are its results, `chosen` its selection,
-    `other` the rows of the other run mode (rows, last write) or None."""
+    """The findings section of one task; `rows` are its results, `chosen` its selection,
+    `other` (rows, last write) of the other run mode or None."""
     out = [f"## {t['task_id']}", ""]
     if not rows:
         out += ["_no results recorded_", ""]
@@ -1632,7 +1552,7 @@ def _task_findings_lines(t, rows, chosen, context_rows, *, smoke, other) -> list
     out += [
         "### candidates",
         "",
-        markdown_table(
+        findings_table(
             [
                 "model",
                 "stage",
@@ -1661,14 +1581,14 @@ def _task_findings_lines(t, rows, chosen, context_rows, *, smoke, other) -> list
         out += [
             "### metrics (validation partition)",
             "",
-            markdown_table(["metric", *ok], grid),
+            findings_table(["metric", *ok], grid),
             "",
         ]
     if chosen and not smoke:
         out += [
             "### forwarded for test evaluation",
             "",
-            markdown_table(
+            findings_table(
                 ["rank", "model", t["primary_metric"]],
                 [
                     (s["rank"], s["model_name"], _number(s["primary_value"]))
@@ -1691,15 +1611,8 @@ def render_findings(
     other_mode=None,
     checks=None,
 ) -> str:
-    """One markdown document: a summary table, then per task the candidates with
-    status and stored-artifact state, every metric per successful model, and the
-    models forwarded for test-partition evaluation.
-
-    results: dicts with task_id, model_name, stage, status, metric, value, n_rows,
-    detail, frozen_delta_version, artifact_status, run_id; selection: dicts with
-    task_id, model_name, rank, primary_value; context: task_run_context rows;
-    other_mode: {task_id: (rows, last write)} for the other run mode; checks:
-    quality-log rows of the model notebooks."""
+    """The training findings as markdown: a summary table, then one section per task.
+    `other_mode`: {task_id: (rows, last write)}, `checks`: quality-log rows."""
     tasks = [t for t in TASKS if t["ecosystem"] == ecosystem]
     by_task_context = _context_by_task(context, smoke)
     kind = "SMOKE RUN" if smoke else "MODEL"
@@ -1715,7 +1628,7 @@ def render_findings(
     out += [
         "## summary",
         "",
-        markdown_table(
+        findings_table(
             ["task", "baseline ran", "candidates ok", "failed", "skipped (library)"],
             _findings_summary(tasks, results),
         ),
@@ -1726,7 +1639,7 @@ def render_findings(
     flags = findings_flags(tasks, results, by_task_context)
     out += ["## flags", ""]
     if flags:
-        out += [markdown_table(["task", "model", "flag", "detail"], flags), ""]
+        out += [findings_table(["task", "model", "flag", "detail"], flags), ""]
     else:
         out += ["_no automatic flags raised_", ""]
     if checks:
@@ -1833,8 +1746,7 @@ def _notebook_identity():
 
 
 def train_side(fn) -> dict:
-    """Run a train-side metric computation; a failure is printed and never fails
-    the candidate."""
+    """Run a train-side metric computation; a failure is only printed."""
     try:
         return fn()
     # a train-side figure is a disclosure; it never fails the candidate
@@ -1850,9 +1762,7 @@ def record_task_context(
     data_notes=None,
     table: str | None = None,
 ) -> None:
-    """Append one run-context row (started, data_ready, finished). Never raises. The
-    started row is written at once, so a run that dies is seen as unfinished; the
-    other rows are held while rows are buffered."""
+    """Append one run-context row, the started row at once; never raises."""
     try:
         table = table or getattr(ctx, "context_table", "task_run_context")
         ddl = MODEL_DDL.get(table, RUN_CONTEXT_COLUMNS)
@@ -1891,8 +1801,7 @@ def record_task_context(
 
 
 def settings_fingerprint(*parts) -> str:
-    """Twelve characters that change when any of the settings a result depends on
-    change."""
+    """Twelve characters that change when a setting of the result changes."""
     text = _json.dumps(parts, sort_keys=True, default=str)
     return _hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
 
@@ -1903,9 +1812,8 @@ def finished_detail(baseline_ok: bool, fingerprint: str) -> str:
 
 
 def run_is_current(rows, frozen_version: int, fingerprint: str) -> bool:
-    """True when the latest context row of a task (one ecosystem, one run kind) is a
-    finished run with a working baseline, at this frozen version and with these
-    settings. A later started or data_ready row means a run that did not finish."""
+    """True when the latest context row of a task is a finished run with a working
+    baseline at this frozen version and with these settings."""
     if not rows:
         return False
     last = max(rows, key=lambda r: r["recorded_at"])
@@ -1922,8 +1830,7 @@ _SKIP_READS: dict = {}
 
 
 def _skip_read(key: tuple, read):
-    """One read of a table per session for the skip checks. The checks run before a
-    task writes its rows, so a later write never changes the answer for that task."""
+    """One read of a table per session for the skip checks."""
     if key not in _SKIP_READS:
         _SKIP_READS[key] = read()
     return _SKIP_READS[key]
@@ -1932,8 +1839,7 @@ def _skip_read(key: tuple, read):
 def context_rows(
     ecosystem: str, task_id: str, smoke: bool, table: str = "task_run_context"
 ) -> list:
-    """The context rows of one task and one run kind; empty before the first run.
-    The rows of every task are read once."""
+    """The context rows of one task and one run kind; empty before the first run."""
 
     def read() -> dict:
         if not spark.catalog.tableExists(model_fqn(table, ecosystem)):
@@ -1949,8 +1855,7 @@ def context_rows(
 
 
 def has_ok_baseline(table: str, ecosystem: str, task_id: str, smoke: bool) -> bool:
-    """True when the result table still holds a working baseline row of the task.
-    The tasks with a baseline are read once."""
+    """True when the result table still holds a working baseline row of the task."""
 
     def read() -> set:
         if not spark.catalog.tableExists(model_fqn(table, ecosystem)):
@@ -1972,8 +1877,7 @@ def has_ok_baseline(table: str, ecosystem: str, task_id: str, smoke: bool) -> bo
 
 
 def has_failed_model(table: str, ecosystem: str, task_id: str, smoke: bool) -> bool:
-    """True when the result table holds a failed row of the task. The tasks with a
-    failed row are read once."""
+    """True when the result table holds a failed row of the task."""
 
     def read() -> set:
         if not spark.catalog.tableExists(model_fqn(table, ecosystem)):
@@ -1991,8 +1895,7 @@ def has_failed_model(table: str, ecosystem: str, task_id: str, smoke: bool) -> b
 
 
 def train_is_current(task_id: str, rid: str, smoke: bool) -> bool:
-    """True when the training of the task finished earlier with the same frozen data
-    and the same task file entry, and its baseline row is still stored."""
+    """True when the task was trained with the same frozen data and task file entry."""
     ctx = TaskContext(task_id, rid, smoke, record=False)
     return run_is_current(
         context_rows(ctx.ecosystem, task_id, smoke),
@@ -2002,8 +1905,7 @@ def train_is_current(task_id: str, rid: str, smoke: bool) -> bool:
 
 
 def skip_notes(skipped, what: str) -> dict:
-    """A findings note per ecosystem for the tasks a run skipped. Each entry starts
-    with a task id; a label may follow after a space."""
+    """A findings note per ecosystem for the skipped entries (task id, then a label)."""
     eco_of = {t["task_id"]: t["ecosystem"] for t in (*TASKS, *CHECK_TASKS)}
     by_eco: dict = {}
     for entry in skipped:
@@ -2038,8 +1940,7 @@ def redo_task(task_id: str, redo: tuple) -> bool:
 
 
 def check_redo_names(setting: str, redo, tasks) -> None:
-    """Stop the notebook at its start when an override list is not a tuple, or names
-    something that is not a task or a dataset of `tasks`."""
+    """Stop when an override is no tuple or names no task or dataset of `tasks`."""
     if not isinstance(redo, tuple):
         raise TypeError(f'{setting} must be a tuple such as ("name",), not {redo!r}')
     known = {REBUILD_ALL, *(t["task_id"] for t in tasks)}
@@ -2056,9 +1957,8 @@ KEPT_MODELS: list = []
 
 
 def reusable_models(rows, frozen_version: int, fingerprint: str, names=None) -> dict:
-    """model name -> metrics of the stored models that need no new fit: a result with
-    its artifact, at this frozen version and with these settings. A baseline is always
-    fitted again. `names` limits the answer to these models."""
+    """model name -> metrics of the stored models that need no new fit (never a
+    baseline); `names` limits the answer to these models."""
     by_name: dict = {}
     for r in rows:
         by_name.setdefault(r["model_name"], []).append(r)
@@ -2078,8 +1978,7 @@ def reusable_models(rows, frozen_version: int, fingerprint: str, names=None) -> 
 
 
 def interrupted_models(ctx: TaskContext, table: str) -> dict:
-    """The reusable models of the task. A task of an override list keeps only the
-    models it stored since its own start."""
+    """The reusable models; an override task keeps only those stored since its start."""
     rows = (
         read_model(table, ecosystem=ctx.ecosystem)
         .filter((F.col("task_id") == ctx.task_id) & (F.col("smoke") == ctx.smoke))
@@ -2157,8 +2056,7 @@ def record_result(
 
 
 def start_task(ctx: TaskContext) -> None:
-    """Drop this task's earlier rows of the same kind (smoke or full). The models that
-    an interrupted run stored with the same data and settings stay."""
+    """Drop the earlier rows of the task and run kind, except the reusable models."""
     table = getattr(ctx, "results_table", "candidate_results")
     ctx.kept = interrupted_models(ctx, table)
     rule = f"task_id = '{ctx.task_id}' AND smoke = {str(ctx.smoke).lower()}"
@@ -2178,7 +2076,7 @@ def log_candidate_to_mlflow(ctx, name, family, params, metrics, bundle):
     if not library_available("mlflow"):
         return None, "skipped_mlflow_unavailable"
     try:
-        import mlflow
+        mlflow = library_module("mlflow")
 
         # serverless blocks the notebook-context call MLflow uses for run tags
         _logging.getLogger("mlflow.tracking.context.registry").setLevel(_logging.ERROR)
@@ -2203,7 +2101,7 @@ def log_candidate_to_mlflow(ctx, name, family, params, metrics, bundle):
                 return run.info.run_id, "none"
             if not library_available("cloudpickle"):
                 return run.info.run_id, "skipped_cloudpickle_unavailable"
-            import cloudpickle
+            cloudpickle = library_module("cloudpickle")
 
             with _tempfile.TemporaryDirectory() as tmp:
                 path = _os.path.join(tmp, "candidate.pkl")
@@ -2258,8 +2156,7 @@ def _keep_session_open() -> None:
 
 
 def require_spark_session(where: str) -> None:
-    """Stop the notebook when the Spark session does not answer. Called outside the
-    `try` of a task loop, so a lost session is not recorded as a failed task."""
+    """Stop the notebook when the Spark session does not answer."""
     error = session_error()
     if error is not None:
         raise RuntimeError(
@@ -2268,8 +2165,7 @@ def require_spark_session(where: str) -> None:
         ) from error
 
 
-# replaced: new sessions so far; at_task, at_attempt: that count when the task and its
-# current try began; saved: models the task stored; finished: tasks done in this run
+# replaced: new sessions so far; at_task, at_attempt: that count at their start
 _SESSION = {
     "replaced": 0,
     "at_task": 0,
@@ -2289,20 +2185,17 @@ def session_losses() -> int:
 
 
 def session_was_lost() -> bool:
-    """True when the session ended during the current try of a task. Its frames then
-    belong to the ended session, also when a new session already answers."""
+    """True when the session ended during the current try of a task."""
     return _SESSION["replaced"] != _SESSION["at_attempt"] or session_error() is not None
 
 
 def _new_spark_session():
-    from databricks.connect import DatabricksSession
-
-    return DatabricksSession.builder.serverless().getOrCreate()
+    connect = library_module("databricks.connect")
+    return connect.DatabricksSession.builder.serverless().getOrCreate()
 
 
 def ensure_spark_session(where: str) -> None:
-    """Replace the Spark session when it does not answer; an open session stays. The
-    notebook stops when no new session answers either."""
+    """Replace a Spark session that does not answer; stop when no new one answers."""
     error = session_error()
     if error is None:
         return
@@ -2317,7 +2210,7 @@ def ensure_spark_session(where: str) -> None:
             globals()["spark"] = _new_spark_session()
             error = session_error()
             if error is None:
-                set_utc_session()
+                ensure_utc_session()
         except Exception as exc:
             error = exc
         if error is None:
@@ -2347,11 +2240,8 @@ def with_progress(items, total: int, label: str):
 def candidate_guard(
     label: str, limit_seconds: int, stack_seconds: float = STACK_PRINT_SECONDS
 ):
-    """Guard for one candidate. Every `stack_seconds` it prints the stack of the
-    calling thread, so a wait shows its line. After `limit_seconds` it raises
-    TimeoutError in the calling thread (SIGALRM, main thread only). A wait inside a
-    native call is interrupted only when that call returns to Python; the stack print
-    still shows where it waits."""
+    """Print the stack every `stack_seconds`; TimeoutError after `limit_seconds` (main
+    thread only; a native call is interrupted when it returns)."""
     stop = _threading.Event()
     started = _time.time()
     main_id = _threading.get_ident()
@@ -2373,8 +2263,7 @@ def candidate_guard(
         int(limit_seconds) > 0
         and _threading.current_thread() is _threading.main_thread()
     )
-    # Without SIGALRM (Windows) a timer thread raises SIGINT in the main thread
-    # instead; this also wakes a sleep. The guard turns the interrupt into the timeout.
+    # without SIGALRM (Windows) a timer thread raises SIGINT in the main thread
     use_alarm = armed and hasattr(_signal, "SIGALRM")
     fired = _threading.Event()
     timer = None
@@ -2411,8 +2300,7 @@ def candidate_guard(
 
 @_contextlib.contextmanager
 def timed_stage(label: str):
-    """Prints the seconds of one stage inside a candidate, for example the checkpoint
-    load, the fit or one prediction batch."""
+    """Prints the seconds of one stage inside a candidate."""
     started = _time.time()
     print(f"  .. {label}")
     try:
@@ -2464,8 +2352,7 @@ def print_run_times() -> None:
 
 @_contextlib.contextmanager
 def timed_cell(label: str, last: bool = False):
-    """Print and keep the time of one notebook cell. The summary of all cells follows
-    the last cell and a cell that fails."""
+    """Print and keep the time of one cell; a summary follows the last or failed one."""
     cell = {"label": label, "seconds": 0.0, "state": "running", "items": []}
     RUN_TIMES.append(cell)
     started = _time.time()
@@ -2486,8 +2373,7 @@ def timed_cell(label: str, last: bool = False):
 
 
 def _try_task(run) -> tuple:
-    """(state, error text, session lost) of one try. The exception ends here, because
-    its frames hold the data of the task in memory."""
+    """(state, error text, session lost) of one try; the exception ends here."""
     _SESSION["at_attempt"] = _SESSION["replaced"]
     _take_notes()
     try:
@@ -2502,9 +2388,8 @@ def _try_task(run) -> tuple:
 
 
 def run_saved(label: str, run) -> str | None:
-    """Run one task, store its check rows and keep its time. `run` returns the state to
-    show. A session that ended is replaced and the task runs once more; the second
-    loss in one task is a failure. Returns the error text of a failure, else None."""
+    """Run one task and return the error text of a failure, else None; after a lost
+    session the task runs once more."""
     ensure_spark_session(label)
     _SESSION.update(at_task=_SESSION["replaced"], saved=set())
     started = _time.time()
@@ -2537,9 +2422,8 @@ def run_saved(label: str, run) -> str | None:
 
 
 def download_artifact(artifact_uri: str, **kwargs) -> str:
-    """The local path of a stored MLflow artifact, downloaded without a progress bar
-    (the bar fills the output of a loop over many models)."""
-    import mlflow
+    """The local path of a stored MLflow artifact, downloaded without a progress bar."""
+    mlflow = library_module("mlflow")
 
     _os.environ.setdefault("MLFLOW_ENABLE_ARTIFACTS_PROGRESS_BAR", "false")
     return mlflow.artifacts.download_artifacts(artifact_uri=artifact_uri, **kwargs)
@@ -2554,14 +2438,13 @@ def bundle_file(model: dict) -> str:
 
 def load_bundle(model: dict):
     """The stored fitted model of one candidate; the artifacts are our own runs."""
-    import cloudpickle
+    cloudpickle = library_module("cloudpickle")
 
     path = bundle_file(model)
     try:
         with open(path, "rb") as fh:
             loaded = cloudpickle.load(fh)
-    # a Spark pickle of the old form holds the session of its training run: its state
-    # is read as plain data; any other pickle that fails to load stops here
+    # a Spark pickle of the old form holds an ended session: read as plain data
     except Exception as exc:
         plain = old_spark_bundle(path)
         if plain is None:
@@ -2574,8 +2457,7 @@ def load_bundle(model: dict):
 
 
 def bundle_from_pickle(loaded):
-    """The bundle of a stored pickle. A Spark bundle is stored as plain data and built
-    here with the class of the running notebook, so it uses the current session."""
+    """The bundle of a stored pickle; a Spark bundle is built from plain data."""
     if isinstance(loaded, dict) and loaded.get(SPARK_BUNDLE_MARK):
         state = {k: v for k, v in loaded.items() if k != SPARK_BUNDLE_MARK}
         return SparkTabularBundle(**state)
@@ -2587,8 +2469,7 @@ def bundle_from_pickle(loaded):
     if type(loaded).__name__ == "BaselineModel" and not isinstance(
         loaded, BaselineModel
     ):
-        # a baseline stored by value has the class of its training notebook, so the
-        # type test of `_spark_expr` fails for it
+        # a baseline stored by value has the class of its training notebook
         return BaselineModel(loaded.kind, **loaded.state)
     return loaded
 
@@ -2618,8 +2499,7 @@ SPARK_BUNDLE_STATE = ("name", "task", "features", "stats", "model_path")
 
 
 class OldPickleStub:
-    """Stands in for each class, function or object of an old pickle that is not plain
-    data. It takes any arguments and holds nothing."""
+    """Stands in for each object of an old pickle that is not plain data."""
 
     def __init__(self, *args, **kwargs):
         pass
@@ -2656,8 +2536,7 @@ PICKLE_REBUILDERS = {
 
 
 class PlainUnpickler(_pickle.Unpickler):
-    """Reads the plain data of a pickle and never runs its code: a class held by value
-    becomes an empty class, and anything that is not plain data becomes a stub."""
+    """Reads the plain data of a pickle and never runs its code."""
 
     def find_class(self, module, name):
         if module.endswith("cloudpickle"):
@@ -2682,8 +2561,7 @@ def holds_stub(value) -> bool:
 
 
 def spark_bundle_from_state(state: dict):
-    """A Spark bundle of the running class from the state of a stored one; None when
-    a field is missing or a value is not plain data."""
+    """A Spark bundle from the state of a stored one; None when it is incomplete."""
     if not all(k in state for k in SPARK_BUNDLE_STATE):
         return None
     values = [state[k] for k in SPARK_BUNDLE_STATE]
@@ -2693,8 +2571,7 @@ def spark_bundle_from_state(state: dict):
 
 
 def old_spark_bundle(path: str):
-    """The Spark bundle in a stored pickle of the old form, read as plain data; None
-    for any other pickle."""
+    """The Spark bundle in a pickle of the old form; None for any other pickle."""
     try:
         with open(path, "rb") as fh:
             held = PlainUnpickler(fh).load()
@@ -2717,11 +2594,9 @@ _UUID_BYTES = _re.compile(rb"[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]
 
 def pickle_report(blob: bytes) -> dict:
     """What a stored pickle holds, read with pickletools; it is never loaded."""
-    import pickletools
-
     modules: set = set()
     try:
-        for op, arg, _position in pickletools.genops(blob):
+        for op, arg, _position in _pickletools.genops(blob):
             if isinstance(arg, str) and arg.split(".")[0] in ("pyspark", "databricks"):
                 modules.add(arg)
             if op.name == "STOP":
@@ -2741,8 +2616,7 @@ def pickle_report(blob: bytes) -> dict:
 
 
 def inspect_spark_bundles(ecosystems) -> None:
-    """Print what one stored pickle of each training run holds, so that a session id
-    inside it shows. One Spark model per run and ecosystem; a failure is printed."""
+    """Print what one stored Spark pickle of each training run and ecosystem holds."""
     for eco in ecosystems:
         rows = (
             read_model("candidate_results", ecosystem=eco)
@@ -2786,13 +2660,8 @@ def run_candidate(
     stage: str = "candidate",
     limit_seconds=None,
 ):
-    """Run one candidate in isolation and record exactly what happened.
-
-    fit_fn() returns (bundle, metrics dict, n_rows). A missing library, a timeout
-    (`limit_seconds`, default by family) or an exception becomes a recorded row and
-    the notebook goes on; a failing baseline is re-raised because it means the
-    plumbing is wrong. The rows are stored at once. A model that an interrupted run
-    stored is kept, and a lost Spark session is raised, never recorded."""
+    """Run one candidate and record its result or its failure; fit_fn() returns (bundle,
+    metrics dict, n_rows). A failing baseline and a lost Spark session are raised."""
     kept = getattr(ctx, "kept", {})
     if name in kept:
         metrics = kept.pop(name)
@@ -2906,9 +2775,7 @@ GUARD_SHOWN_OFFENDERS = 50
 
 
 def guard(component, rid, name, offenders, detail) -> None:
-    """A gate check that passes when `offenders` is empty; the detail shows every
-    offender up to `GUARD_SHOWN_OFFENDERS`, then the number left out, and the metric
-    value is their count."""
+    """A gate check that passes when `offenders` is empty; the metric is their count."""
     shown = list(offenders)[:GUARD_SHOWN_OFFENDERS]
     left_out = len(offenders) - len(shown)
     more = f" and {left_out} more" if left_out else ""
@@ -3072,7 +2939,7 @@ FINDINGS_GROUPED: dict = {}
 
 
 def _findings_dir() -> str:
-    return _os.path.join(find_repo_root(), NOTEBOOK_FINDINGS_SUBDIR)
+    return _os.path.join(repo_root(), NOTEBOOK_FINDINGS_SUBDIR)
 
 
 def findings_file_name(stem: str, smoke: bool) -> str:
@@ -3080,8 +2947,7 @@ def findings_file_name(stem: str, smoke: bool) -> str:
 
 
 def findings_file_text(heading: str, title: str, body: str, smoke: bool, now) -> str:
-    """One notebook, one file: no other notebook writes it, so parallel tasks of a
-    job cannot overwrite each other."""
+    """One findings file per notebook, so parallel tasks cannot overwrite each other."""
     return scrub_private(
         "\n".join(
             [
@@ -3153,8 +3019,7 @@ def merged_findings_text(prefix: str, sections: dict[str, str], smoke, now) -> s
 
 
 def merge_notebook_findings() -> list[str]:
-    """Merge notebooks/*.md into <prefix>_notebooks[_smoke].md, then delete them.
-    Only a gate task may call it: it is the single writer of the merged files."""
+    """Merge notebooks/*.md into one file and delete them; only for a gate task."""
     root = _findings_dir()
     folder = _os.path.join(root, "notebooks")
     names = (
@@ -3188,8 +3053,7 @@ def merge_notebook_findings() -> list[str]:
     return written
 
 
-# A stage with one notebook has no folder: stage -> (file in `databricks/models`,
-# stem of its check rows and findings, which keep the earlier numbered name).
+# stage without a folder -> (file in `databricks/models`, stem of its check rows)
 ROOT_NOTEBOOKS = {
     "train": ("train.py", "01_train"),
     "evaluate": ("evaluate.py", "01_evaluate"),
@@ -3198,9 +3062,7 @@ ROOT_NOTEBOOKS = {
 
 
 def notebook_stems(stages) -> set:
-    """Stems of the notebooks of the stages in this checkout: the file names in a stage
-    folder, or the stem of a stage notebook in `databricks/models`; a check row of a
-    notebook that is gone is no current check."""
+    """Stems of the notebooks of the stages in this checkout."""
     root = _os.path.dirname(_os.path.dirname(_os.path.dirname(_findings_dir())))
     models = _os.path.join(root, "databricks", "models")
     names = set()
@@ -3215,10 +3077,8 @@ def notebook_stems(stages) -> set:
 
 
 def current_check_rows(rows, stems) -> list:
-    """The latest row of every (component, check) whose component is `models/<stage>/
-    <name>` with a name that is a notebook of `stems`, a task or a check-only task.
-    Rows of earlier layouts and earlier runs stay in the audit table, not in the
-    findings."""
+    """The latest row of every (component, check) of a notebook of `stems`, a task or a
+    check-only task."""
     names = set(stems) | set(TASK_BY_ID) | {e["task_id"] for e in CHECK_ONLY.values()}
     latest: dict = {}
     for r in rows:
@@ -3241,7 +3101,7 @@ def table_findings(table, ecosystem, run_id, task_ids=None, smoke=None) -> str:
     if table in FINDINGS_GROUPED:
         keys = FINDINGS_GROUPED[table]
         rows = frame.groupBy(*keys).count().orderBy(*keys).collect()
-        return markdown_table([*keys, "rows"], [tuple(r) for r in rows])
+        return findings_table([*keys, "rows"], [tuple(r) for r in rows])
     if "run_id" in columns:
         frame = frame.filter(F.col("run_id") == run_id)
     if task_ids and "task_id" in columns:
@@ -3256,7 +3116,7 @@ def table_findings(table, ecosystem, run_id, task_ids=None, smoke=None) -> str:
     note = f"{total} row(s)"
     if total > FINDINGS_ROW_LIMIT:
         note += f", first {FINDINGS_ROW_LIMIT} shown"
-    table_text = markdown_table(
+    table_text = findings_table(
         shown,
         [tuple(round(v, 4) if isinstance(v, float) else v for v in r) for r in rows],
     )
@@ -3273,9 +3133,8 @@ def write_model_findings(
     smoke=None,
     notes=None,
 ) -> None:
-    """Write what one notebook run recorded in `tables`, one file per ecosystem
-    (notebooks/<ecosystem>__<notebook key>.md; smoke runs: ..._smoke.md).
-    `notes` maps an ecosystem to extra lines for the section."""
+    """Write what one notebook run recorded in `tables`, one file per ecosystem; `notes`
+    maps an ecosystem to extra lines."""
     now = _dt.datetime.now(tz=_dt.UTC)
     for eco in ecosystems:
         lines = (notes or {}).get(eco, [])
@@ -3335,8 +3194,7 @@ def pinball(y, q_pred, tau: float) -> float:
 
 
 def bias_metrics(y, pred) -> dict:
-    """Signed mean error, that error relative to the mean absolute target, and the
-    spread of the predictions relative to the spread of the target."""
+    """Signed mean error, absolute and relative, and the relative spread."""
     y_, p = _pair(y, pred)
     if not len(y_):
         return {}
@@ -3360,8 +3218,7 @@ def regression_metrics(y, pred, baseline_pred=None) -> dict:
 
 
 def quantile_metrics(y, preds: dict, baseline_preds: dict | None = None) -> dict:
-    """preds: {tau: predictions}; pinball per quantile plus coverage of the
-    central interval when tau 0.1 and 0.9 are both present."""
+    """Pinball loss per quantile and interval coverage; preds: {tau: predictions}."""
     out = {}
     for tau, q in preds.items():
         out[f"pinball_q{round(tau * 100):02d}"] = pinball(y, q, tau)
@@ -3438,8 +3295,7 @@ def classification_metrics(y_true, p) -> dict:
 
 
 def concordance_index(duration, event, risk) -> float:
-    """Harrell's C: among comparable pairs, the share where the higher risk
-    failed first; risk ties count one half."""
+    """Harrell's C; risk ties count one half."""
     d = np.asarray(duration, dtype="float64")
     e = np.asarray(event, dtype="float64") > 0
     r = np.asarray(risk, dtype="float64")
@@ -3505,8 +3361,7 @@ def brier_at(duration, event, surv_at_t, horizon: float) -> float:
 
 
 def survival_calibration_gap(duration, event, surv_at_t, horizon: float) -> float:
-    """Absolute gap between the mean predicted survival and the Kaplan-Meier
-    observed survival at the horizon."""
+    """Absolute gap of mean predicted and Kaplan-Meier survival at the horizon."""
     times, surv = kaplan_meier(duration, event)
     observed = float(km_at(times, surv, horizon)[0])
     s = np.asarray(surv_at_t, dtype="float64")
@@ -3539,8 +3394,7 @@ def ranking_metrics(ranks, ks=(5, 10, 20)) -> dict:
 
 
 def detection_metrics(injected, flagged, flagged_uninjected_rate: float) -> dict:
-    """Precision and recall of flags against injected anomalies, plus the flag
-    rate on the same series before injection."""
+    """Precision and recall on injected anomalies, flag rate before the injection."""
     inj = np.asarray(injected, dtype=bool)
     fl = np.asarray(flagged, dtype=bool)
     tp = float(np.sum(inj & fl))
@@ -3554,8 +3408,7 @@ def detection_metrics(injected, flagged, flagged_uninjected_rate: float) -> dict
 
 
 def agreement_metrics(logged, predicted, reward) -> dict:
-    """Top-1 action agreement and the logged reward where the policy agrees
-    and disagrees with the logged action."""
+    """Top-1 action agreement and the logged reward with and without agreement."""
     lg = np.asarray(logged)
     pr = np.asarray(predicted)
     rw = np.asarray(reward, dtype="float64")
@@ -3580,8 +3433,7 @@ def agreement_metrics(logged, predicted, reward) -> dict:
 
 
 def per_class_precision_recall(y_true, y_pred, labels, min_rows: int = 10) -> dict:
-    """{label: (precision, recall, n_true, estimable)}; a class with fewer than
-    min_rows true rows is marked not estimable and its scores are nan."""
+    """{label: (precision, recall, n_true, estimable)}; nan below min_rows true rows."""
     yt = np.asarray(y_true)
     yp = np.asarray(y_pred)
     out = {}
@@ -3602,8 +3454,7 @@ def per_class_precision_recall(y_true, y_pred, labels, min_rows: int = 10) -> di
 
 
 def multiclass_metrics(y_true, y_pred, labels) -> dict:
-    """Accuracy, balanced accuracy and, per class, precision, recall and the true
-    row count; a class below the minimum rows is marked not estimable."""
+    """Accuracy, balanced accuracy and, per class, precision, recall and true rows."""
     per = per_class_precision_recall(y_true, y_pred, labels, MIN_CLASS_ROWS)
     yt, yp = np.asarray(y_true), np.asarray(y_pred)
     out = {"accuracy": float(np.mean(yt == yp))}
@@ -3747,35 +3598,30 @@ LOGISTIC_GRID = [{"C": c} for c in (0.1, 1.0, 10.0)]
 MLP_GRID = [{"hidden": (32,)}, {"hidden": (64, 32)}]
 
 
-def _make_ridge(p):
-    from sklearn.linear_model import Ridge
-    from sklearn.pipeline import make_pipeline
-    from sklearn.preprocessing import StandardScaler
+def _scaled(model, **scaling):
+    """The model behind a standard scaler."""
+    scaler = library_module("sklearn.preprocessing").StandardScaler(**scaling)
+    return library_module("sklearn.pipeline").make_pipeline(scaler, model)
 
-    return make_pipeline(StandardScaler(), Ridge(alpha=p["alpha"]))
+
+def _make_ridge(p):
+    return _scaled(library_module("sklearn.linear_model").Ridge(alpha=p["alpha"]))
 
 
 def _make_mlp(p):
-    from sklearn.compose import TransformedTargetRegressor
-    from sklearn.neural_network import MLPRegressor
-    from sklearn.pipeline import make_pipeline
-    from sklearn.preprocessing import StandardScaler
-
-    net = make_pipeline(
-        StandardScaler(),
-        MLPRegressor(
-            hidden_layer_sizes=p["hidden"],
-            early_stopping=True,
-            max_iter=300,
-            random_state=MODEL_SEED,
-        ),
+    net = library_module("sklearn.neural_network").MLPRegressor(
+        hidden_layer_sizes=p["hidden"],
+        early_stopping=True,
+        max_iter=300,
+        random_state=MODEL_SEED,
     )
-    return TransformedTargetRegressor(regressor=net, transformer=StandardScaler())
+    return library_module("sklearn.compose").TransformedTargetRegressor(
+        regressor=_scaled(net),
+        transformer=library_module("sklearn.preprocessing").StandardScaler(),
+    )
 
 
 def _make_lgbm_regressor(p, objective="regression", alpha=None):
-    import lightgbm as lgb
-
     kw = {
         "objective": objective,
         "n_estimators": p["n_estimators"],
@@ -3787,12 +3633,10 @@ def _make_lgbm_regressor(p, objective="regression", alpha=None):
     }
     if alpha is not None:
         kw["alpha"] = alpha
-    return lgb.LGBMRegressor(**kw)
+    return library_module("lightgbm").LGBMRegressor(**kw)
 
 
 def _make_hgb_regressor(p, loss="squared_error", quantile=None):
-    from sklearn.ensemble import HistGradientBoostingRegressor
-
     kw = {
         "loss": loss,
         "max_iter": p["n_estimators"],
@@ -3803,21 +3647,16 @@ def _make_hgb_regressor(p, loss="squared_error", quantile=None):
     }
     if quantile is not None:
         kw["quantile"] = quantile
-    return HistGradientBoostingRegressor(**kw)
+    return library_module("sklearn.ensemble").HistGradientBoostingRegressor(**kw)
 
 
 def _make_logistic(p):
-    from sklearn.linear_model import LogisticRegression
-    from sklearn.pipeline import make_pipeline
-    from sklearn.preprocessing import StandardScaler
-
-    return make_pipeline(StandardScaler(), LogisticRegression(C=p["C"], max_iter=1000))
+    linear = library_module("sklearn.linear_model")
+    return _scaled(linear.LogisticRegression(C=p["C"], max_iter=1000))
 
 
 def _make_lgbm_classifier(p):
-    import lightgbm as lgb
-
-    return lgb.LGBMClassifier(
+    return library_module("lightgbm").LGBMClassifier(
         n_estimators=p["n_estimators"],
         learning_rate=p["learning_rate"],
         num_leaves=p["num_leaves"],
@@ -3828,9 +3667,7 @@ def _make_lgbm_classifier(p):
 
 
 def _make_hgb_classifier(p):
-    from sklearn.ensemble import HistGradientBoostingClassifier
-
-    return HistGradientBoostingClassifier(
+    return library_module("sklearn.ensemble").HistGradientBoostingClassifier(
         max_iter=p["n_estimators"],
         learning_rate=p["learning_rate"],
         max_leaf_nodes=p["num_leaves"],
@@ -3909,9 +3746,8 @@ class TabularBundle:
 
 
 def _prepare_columns(ctx, df, spec):
-    """(features, columns): the features of the task and every column a runner reads:
-    the target, partition, folds, keys and any baseline columns. `extra_features` are
-    columns added after the contract was registered (see the load notebook)."""
+    """(features of the task, every column a runner reads); `extra_features` are not in
+    the contract."""
     feats = resolve_features(
         ctx,
         df.columns,
@@ -3933,8 +3769,7 @@ def _prepare_columns(ctx, df, spec):
 
 
 def _prepare(ctx, df, spec):
-    """(pandas frame, features, row fraction): train and validation rows with
-    the target, features, folds and any baseline columns."""
+    """(pandas frame of the train and validation rows, features, row fraction)"""
     feats, cols = _prepare_columns(ctx, df, spec)
     pdf, fraction = to_training_frame(df, key_cols=spec["key_cols"], columns=cols)
     y = pd.to_numeric(pdf[spec["target"]], errors="coerce")
@@ -3979,8 +3814,7 @@ def _train_sample(tr_m):
 
 
 def _tune(ctx, spec, pdf, x, y, grid, build, scorer, tr_m):
-    """Best grid entry by rolling or grouped folds inside train; the first entry
-    when the frame is large or has no folds."""
+    """Best grid entry by folds inside train; the first if too large or no folds."""
     if int(tr_m.sum()) > TUNE_MAX_ROWS or len(grid) == 1:
         return grid[0]
     folds = fold_splits(
@@ -4023,9 +3857,8 @@ def _diagnostic_metrics(y, pred, frame, diag, diag_pred, skill=True):
 
 
 def _regression_baselines(ctx, spec, pdf, y, tr_m, va_m, price, fraction):
-    """Record the baseline, the diagnostic model and the empirical quantiles of a
-    regression task. Returns the baseline predictions on the validation rows, the
-    function of the group metrics and the quantile baseline (None without one)."""
+    """Record the baselines of a regression task; returns (baseline predictions on
+    validation, group metric function, quantile baseline or None)."""
     base = fit_baseline(pdf[tr_m], spec["target"], spec["baseline"])
     base_pred = base.predict(pdf[va_m])
     diag = spec.get("diagnostic")
@@ -4094,8 +3927,7 @@ def _regression_baselines(ctx, spec, pdf, y, tr_m, va_m, price, fraction):
 def _regression_point_fit(
     ctx, spec, frame, enc, price, base_pred, group_extras, model_spec, params
 ):
-    """The fit step of one point regressor. `frame` is (rows, target, train mask,
-    validation mask); the step adds the tuned settings to `params`."""
+    """Fit step of one regressor; frame: (rows, target, train mask, validation mask)."""
     pdf, y, tr_m, va_m = frame
     _requires, fill, grid, build = model_spec
 
@@ -4166,12 +3998,8 @@ def _regression_quantile_fit(frame, enc, base_pred, qbase, model_spec, params):
 
 
 def run_regression(ctx, df, spec):
-    """Baseline, point candidates and (spec["quantile"]) quantile candidates.
-
-    spec: target, key_cols, models, baseline{kind,...}, optional id_features,
-    extra_features, drop, fold_mode, date_col, gap_days, price, quantile,
-    quantile_cols, diagnostic{name, cols, group_col}: a group-mean model recorded
-    beside the baseline, with every model's skill over it and its error per group."""
+    """Baseline, point candidates and (spec["quantile"]) quantile candidates of a
+    regression task; `diagnostic` is a group-mean model beside the baseline."""
     try:
         pdf, feats, fraction = _prepare(ctx, df, spec)
     except TooManyRows:
@@ -4222,9 +4050,7 @@ def _class_metrics(y, p):
 
 
 def run_classification(ctx, df, spec):
-    """Base rate baseline and the logistic and boosted-tree candidates.
-
-    spec: target, key_cols, models, optional id_features, drop, fold_mode."""
+    """Base rate baseline and the logistic and boosted-tree candidates."""
     try:
         pdf, feats, fraction = _prepare(ctx, df, spec)
     except TooManyRows:
@@ -4295,9 +4121,7 @@ def run_classification(ctx, df, spec):
 # COMMAND ----------
 
 # DBTITLE 1,All-rows path on Spark (a task that does not fit driver memory)
-# A task whose rows do not fit in the driver is trained and scored on every row on the
-# cluster. The features are encoded once into a temporary table; each fit reads that
-# table; each model scores each partition once. Models: Spark ML, saved in a volume.
+# tasks whose rows do not fit in the driver: Spark ML on every row
 
 SPARK_CANDIDATE_LIMIT_SECONDS = 7200
 SPARK_MODELS = {
@@ -4328,21 +4152,17 @@ def spark_settings(spec_name: str) -> dict:
 
 
 def spark_logistic_penalty(c: float, rows: int) -> float:
-    """Spark's `regParam` for the sklearn setting C: Spark minimises the mean loss plus
-    regParam/2 times the squared weights; sklearn minimises C times the summed loss
-    plus half the squared weights."""
+    """Spark's `regParam` for the sklearn setting C (Spark uses the mean loss)."""
     return 1.0 / (float(c) * rows)
 
 
 def spark_ridge_penalty(alpha: float, rows: int) -> float:
-    """Spark's `regParam` for the sklearn Ridge `alpha` (summed squared error plus alpha
-    times the squared weights)."""
+    """Spark's `regParam` for the sklearn Ridge `alpha`."""
     return float(alpha) / rows
 
 
 def spark_boosting_settings(p: dict) -> dict:
-    """Spark tree settings for the LightGBM grid entry: trees as deep as `num_leaves`
-    needs, 255 bins as LightGBM."""
+    """Spark tree settings for a LightGBM grid entry (depth from `num_leaves`)."""
     return {
         "maxIter": int(p["n_estimators"]),
         "stepSize": float(p["learning_rate"]),
@@ -4370,8 +4190,7 @@ def spark_kind(dtype) -> str:
 
 
 def filled_moments(rows, count, total, total_sq, median):
-    """(median, mean, std) of a column after its missing values take the median. A
-    column with no spread keeps the std 1, as the scaler of the pandas path."""
+    """(median, mean, std) after the median fill; std 1 for a column without spread."""
     med = float(median) if median is not None else 0.0
     missing = rows - int(count or 0)
     mean = (float(total or 0.0) + missing * med) / rows
@@ -4380,9 +4199,8 @@ def filled_moments(rows, count, total, total_sq, median):
 
 
 def spark_model_pairs(ctx, spec, task: str) -> list[tuple[str, str]]:
-    """(name in the task file, name on Spark) for each model of the task. A task with a
-    model, a baseline or a setting that has no all-rows path stops here, before any
-    data is read."""
+    """(name in the task file, name on Spark) for each model; stops when a model, a
+    baseline or a setting has no Spark path."""
     allowed = SPARK_TASK_MODELS[task]
     bad = [n for n in spec["models"] if n not in allowed]
     unsupported = [k for k in ("quantile", "diagnostic", "price") if spec.get(k)]
@@ -4397,8 +4215,7 @@ def spark_model_pairs(ctx, spec, task: str) -> list[tuple[str, str]]:
 
 
 def spark_value(name: str, stats: dict):
-    """The column as a double, null where it is missing. A text column is read as a
-    number when most of it parses, else as the code of its most frequent levels."""
+    """The column as a double; text as a number or as the code of its level."""
     kind, col = stats["kinds"][name], F.col(name)
     if kind == "num":
         x = col.cast("double")
@@ -4429,11 +4246,8 @@ def spark_finite(name: str):
 
 
 def spark_statistics(train, feats: list[str], target: str) -> dict:
-    """The encoder figures of the train rows: the kind of each column, the levels of a
-    text column, and the median, mean and spread of every column after the missing
-    values take the median. One aggregation over all train rows for each group of
-    `SPARK_STATISTICS_COLUMNS` columns, so that no statement carries thousands of
-    median sketches, and one query for each text column's levels."""
+    """The encoder figures of the train rows: kind, levels, median, mean and spread of
+    each column."""
     schema = {f.name: f.dataType for f in train.schema.fields}
     kinds = {c: spark_kind(schema[c]) for c in feats}
     texts = [c for c in feats if kinds[c] == "text"]
@@ -4497,8 +4311,7 @@ def spark_statistics(train, feats: list[str], target: str) -> dict:
 
 
 def spark_baseline(spec, stats: dict, columns) -> tuple:
-    """(prediction column, fitted baseline) of a task: the train mean, zero, or the
-    value of a column with the train median where the column has no value."""
+    """(prediction column, fitted baseline): the train mean, zero or a column."""
     base = spec.get("baseline") or {}
     kind = base.get("kind", "base_rate")
     if kind == "column":
@@ -4512,8 +4325,7 @@ def spark_baseline(spec, stats: dict, columns) -> tuple:
 
 
 def spark_encoded_columns(feats: list[str], stats: dict) -> list:
-    """The features as scaled float columns xf0, xf1, ...: missing values take the
-    train median, then the train mean and spread."""
+    """The features as median-filled, scaled float columns xf0, xf1, ..."""
     return [
         (
             (
@@ -4530,23 +4342,21 @@ def spark_encoded_columns(feats: list[str], stats: dict) -> list:
 
 def spark_assemble(sdf: DataFrame, n_features: int) -> DataFrame:
     """The encoded columns as one `features` vector."""
-    from pyspark.ml.feature import VectorAssembler
-
     names = [f"{SPARK_FEATURE}{i}" for i in range(n_features)]
-    return VectorAssembler(
+    assembler = library_module("pyspark.ml.feature").VectorAssembler(
         inputCols=names, outputCol="features", handleInvalid="keep"
-    ).transform(sdf)
+    )
+    return assembler.transform(sdf)
 
 
 def spark_estimator(name: str, task: str, settings: dict, rows: int):
     """The Spark ML estimator of a model on the features vector and the label."""
-    from pyspark.ml.classification import GBTClassifier, LogisticRegression
-    from pyspark.ml.regression import GBTRegressor, LinearRegression
-
+    classification = library_module("pyspark.ml.classification")
+    regression = library_module("pyspark.ml.regression")
     cols = {"featuresCol": "features", "labelCol": "label"}
     if name == "logistic_spark":
         penalty = spark_logistic_penalty(settings["C"], rows)
-        return LogisticRegression(
+        return classification.LogisticRegression(
             **cols,
             regParam=penalty,
             elasticNetParam=0.0,
@@ -4555,38 +4365,36 @@ def spark_estimator(name: str, task: str, settings: dict, rows: int):
         )
     if name == "ridge_spark":
         penalty = spark_ridge_penalty(settings["alpha"], rows)
-        return LinearRegression(
+        return regression.LinearRegression(
             **cols, regParam=penalty, elasticNetParam=0.0, standardization=False
         )
-    trees = GBTClassifier if task == "classification" else GBTRegressor
+    trees = (
+        classification.GBTClassifier
+        if task == "classification"
+        else regression.GBTRegressor
+    )
     return trees(**cols, **spark_boosting_settings(settings))
 
 
 def load_spark_model(name: str, task: str, path: str):
     """A fitted Spark model from its folder."""
-    from pyspark.ml.classification import (
-        GBTClassificationModel,
-        LogisticRegressionModel,
-    )
-    from pyspark.ml.regression import GBTRegressionModel, LinearRegressionModel
-
+    classification = library_module("pyspark.ml.classification")
+    regression = library_module("pyspark.ml.regression")
     classes = {
-        ("logistic_spark", "classification"): LogisticRegressionModel,
-        ("ridge_spark", "regression"): LinearRegressionModel,
-        ("gbt_spark", "classification"): GBTClassificationModel,
-        ("gbt_spark", "regression"): GBTRegressionModel,
+        ("logistic_spark", "classification"): classification.LogisticRegressionModel,
+        ("ridge_spark", "regression"): regression.LinearRegressionModel,
+        ("gbt_spark", "classification"): classification.GBTClassificationModel,
+        ("gbt_spark", "regression"): regression.GBTRegressionModel,
     }
     return classes[(name, task)].load(path)
 
 
 def spark_apply(model, sdf: DataFrame, task: str, out: str) -> DataFrame:
-    """The frame with the score of the model in column `out`: the probability of the
-    positive class, or the estimate."""
+    """The frame with the model's probability or estimate in column `out`."""
     scored = model.transform(sdf)
     if task == "classification":
-        from pyspark.ml.functions import vector_to_array
-
-        return scored.withColumn(out, vector_to_array(F.col("probability"))[1])
+        to_array = library_module("pyspark.ml.functions").vector_to_array
+        return scored.withColumn(out, to_array(F.col("probability"))[1])
     return scored.withColumn(out, F.col("prediction"))
 
 
@@ -4601,9 +4409,8 @@ SPARK_BUNDLE_MARK = "spark_tabular_bundle"
 
 
 class SparkTabularBundle:
-    """A model fitted on Spark: the statistics of its encoder and the folder of the
-    saved model. Picklable. predict() takes a pandas frame: a frame that the evaluator
-    built already holds the score of this bundle, any other frame is scored on Spark."""
+    """A model fitted on Spark: encoder statistics and folder of the saved model.
+    Picklable; predict() takes a pandas frame."""
 
     def __init__(self, name, task, features, stats, model_path):
         self.name = name
@@ -4656,9 +4463,8 @@ def _spark_train_metrics(model, train: DataFrame, task: str) -> dict:
         p = F.least(F.greatest(score, F.lit(1e-15)), F.lit(1 - 1e-15))
         loss = -(label * F.log(p) + (F.lit(1.0) - label) * F.log(F.lit(1.0) - p))
         row = scored.agg(F.avg(loss).alias("log_loss")).first()
-        from pyspark.ml.evaluation import BinaryClassificationEvaluator
-
-        area = BinaryClassificationEvaluator(
+        evaluation = library_module("pyspark.ml.evaluation")
+        area = evaluation.BinaryClassificationEvaluator(
             rawPredictionCol="score", labelCol="label", metricName="areaUnderPR"
         ).evaluate(scored)
         return {"train_log_loss": float(row["log_loss"]), "train_pr_auc": float(area)}
@@ -4696,8 +4502,7 @@ def _note_spark_frame(stats: dict, y_valid, n_columns: int, task: str) -> None:
 
 
 def _spark_fit(ctx, task, name, settings, data):
-    """The fit step of one model on Spark: fit on every train row, save the model,
-    score the validation rows once and the train rows once."""
+    """The fit step of one model on Spark: fit, save and score on every row."""
     train, valid, feats, stats = data
     model = spark_estimator(name, task, settings, stats["rows"]).fit(train)
     path = spark_model_path(ctx, name)
@@ -4717,12 +4522,8 @@ def _spark_fit(ctx, task, name, settings, data):
 
 
 def run_spark_tabular(ctx, df, spec, task: str) -> None:
-    """The baseline and the candidates of a classification or regression task whose
-    rows do not fit in the driver, on every row.
-
-    The encoder figures come from one aggregation over the train rows; the encoded
-    train and validation rows are written once to a temporary table that every fit
-    reads; the validation rows are scored once for each model."""
+    """The baseline and the candidates of a classification or regression task on Spark,
+    on every row."""
     pairs = spark_model_pairs(ctx, spec, task)
     feats, cols = _prepare_columns(ctx, df, spec)
     target = spec["target"]
@@ -4920,23 +4721,17 @@ def _train_concordance(bundle, train, dur_tr, ev_tr):
 
 
 def _make_cox(penalizer=0.1):
-    from lifelines import CoxPHFitter
-
-    return CoxPHFitter(penalizer=penalizer)
+    return library_module("lifelines").CoxPHFitter(penalizer=penalizer)
 
 
 def _make_forest():
-    from sksurv.ensemble import RandomSurvivalForest
-
-    return RandomSurvivalForest(
+    return library_module("sksurv.ensemble").RandomSurvivalForest(
         n_estimators=200, min_samples_leaf=15, n_jobs=-1, random_state=MODEL_SEED
     )
 
 
 def _make_boosted_cox():
-    import xgboost as xgb
-
-    return xgb.XGBRegressor(
+    return library_module("xgboost").XGBRegressor(
         objective="survival:cox",
         n_estimators=300,
         learning_rate=0.05,
@@ -4946,9 +4741,8 @@ def _make_boosted_cox():
 
 
 def _survival_inputs(ctx, df, spec):
-    """The feature names, the diagnostic feature, the row fraction and the arrays of a
-    survival task: (train rows, validation rows, duration, event, entry time, train
-    mask, validation mask)."""
+    """(features, diagnostic feature, row fraction, (train rows, validation rows,
+    duration, event, entry time, train mask, validation mask)) of a survival task."""
     dcol, ecol, ncol = spec["duration_col"], spec["event_col"], spec["entry_col"]
     feats = resolve_features(ctx, df.columns, drop=spec.get("drop", ()))
     diag = spec.get("diagnostic_feature")
@@ -4981,8 +4775,7 @@ def _survival_inputs(ctx, df, spec):
 
 
 def _survival_scored(bundle, sv):
-    """The validation metrics of a fitted survival bundle, with the training-side
-    concordance."""
+    """The validation metrics of a survival bundle, with the train concordance."""
     train, valid, dur, ev, _entry, tr_m, va_m = sv
     metrics = _score(dur[va_m], ev[va_m], bundle.risk(valid), bundle.survival(valid))
     metrics.update(
@@ -5032,12 +4825,8 @@ def _survival_boosted(sv, enc):
 
 
 def run_survival(ctx, df, spec):
-    """Kaplan-Meier baseline plus Cox, survival forest and boosted Cox.
-
-    spec: duration_col, event_col, entry_col, key_cols, group_col, drop, models,
-    optional diagnostic_feature: a Cox model on that one column, recorded beside the
-    baseline, because with one calendar censor date the duration of a censored unit
-    follows from its start year."""
+    """Kaplan-Meier baseline plus Cox, survival forest and boosted Cox;
+    `diagnostic_feature` adds a Cox model on that one column."""
     dcol, ecol = spec["duration_col"], spec["event_col"]
     feats, diag, fraction, sv = _survival_inputs(ctx, df, spec)
     train, valid, dur, ev, _entry, _tr_m, va_m = sv
@@ -5118,11 +4907,8 @@ AUTOENCODER_BATCH = 512
 def inject_anomalies(
     values, groups, sd, lengths, weights, kinds, magnitudes, rate, seed
 ):
-    """(modified values, injected mask). Rows must be sorted by group then time.
-
-    Windows of the given lengths are placed at random inside each group, never
-    overlapping, as a spike (+m sd), a drop (-m sd) or a flat line at the value
-    where the window starts; m is drawn from the magnitude range."""
+    """(values with random spikes, drops and flat lines, injected mask); needs rows
+    sorted by group and time."""
     rng = np.random.default_rng(seed)
     vals = np.asarray(values, dtype="float64").copy()
     injected = np.zeros(len(vals), dtype=bool)
@@ -5230,7 +5016,7 @@ class AutoencoderModel:
         self.encoder, self.mean, self.std, self.net = encoder, mean, std, net
 
     def score(self, pdf):
-        import torch
+        torch = library_module("torch")
 
         z = (self.encoder.transform(pdf, fill=True) - self.mean) / self.std
         self.net.eval()
@@ -5243,7 +5029,7 @@ class AutoencoderModel:
 
 
 def _make_autoencoder(width):
-    from torch import nn
+    nn = library_module("torch.nn")
 
     return nn.Sequential(
         nn.Linear(width, 32),
@@ -5257,7 +5043,7 @@ def _make_autoencoder(width):
 
 
 def _train_autoencoder(z):
-    import torch
+    torch = library_module("torch")
 
     torch.manual_seed(MODEL_SEED)
     net = _make_autoencoder(z.shape[1])
@@ -5282,8 +5068,7 @@ def _train_autoencoder(z):
 def _evaluate(
     ctx, name, family, make_scorer, data, params, requires=(), stage="candidate"
 ):
-    """Build the scorer inside the isolated candidate, threshold at a train score
-    quantile, then report precision, recall and flag rate on the injected series."""
+    """Build the scorer, set the threshold on train, score the injected series."""
     train, valid, valid_injected, injected = data
 
     def fit():
@@ -5304,8 +5089,7 @@ def _evaluate(
 
 
 def _anomaly_frames(ctx, df, spec):
-    """The feature names, the seasonal columns, the row fraction and the train and
-    validation rows of an anomaly task."""
+    """(features, seasonal columns, row fraction, train rows, validation rows)"""
     sc, tc, yc = spec["series_cols"], spec["time_col"], spec["target"]
     feats = resolve_features(ctx, df.columns, drop=spec.get("drop", ()))
     seasonal = [*sc, "hour_of_day", "day_of_week"]
@@ -5319,8 +5103,7 @@ def _anomaly_frames(ctx, df, spec):
 
 
 def _anomaly_injected(ctx, spec, fraction, train, valid):
-    """The validation rows with injected anomalies: ((train, valid, valid with the
-    injection, injected flags), the run parameters)."""
+    """((train, valid, valid with the injection, injected flags), run parameters)"""
     sc, yc = spec["series_cols"], spec["target"]
     lengths, weights, kinds, magnitudes = read_injection_spec(
         ctx.ecosystem, ctx.dataset_id
@@ -5364,9 +5147,9 @@ def _anomaly_residual(builder, enc, train, y_tr, sc, yc):
 
 
 def _anomaly_isolation(enc_y, train):
-    from sklearn.ensemble import IsolationForest
-
-    model = IsolationForest(n_estimators=200, random_state=MODEL_SEED, n_jobs=-1)
+    model = library_module("sklearn.ensemble").IsolationForest(
+        n_estimators=200, random_state=MODEL_SEED, n_jobs=-1
+    )
     model.fit(enc_y.transform(train, fill=True))
     return IsolationModel(enc_y, model)
 
@@ -5379,9 +5162,7 @@ def _anomaly_autoencoder(enc_y, train):
 
 
 def run_anomaly(ctx, df, spec):
-    """Seasonal z-score baseline, forecast-residual, isolation forest, autoencoder.
-
-    spec: series_cols, time_col, target, key_cols, models, drop."""
+    """Seasonal z-score baseline, forecast-residual, isolation forest, autoencoder."""
     sc, yc = spec["series_cols"], spec["target"]
     feats, seasonal, fraction, train, valid = _anomaly_frames(ctx, df, spec)
     data, params = _anomaly_injected(ctx, spec, fraction, train, valid)
@@ -5462,8 +5243,7 @@ CIRCULAR_DEGREES = 360.0
 
 
 class SeriesSet:
-    """Regular-grid series of one family: values (T, V) per series, a forward
-    filled copy (for the last observation before a block) and calendar arrays."""
+    """Regular-grid series of one family: values, forward-filled copy, calendar."""
 
     def __init__(self, name, ids, arrays, calendars, variables, period, circular=()):
         self.name, self.ids, self.arrays = name, ids, arrays
@@ -5519,8 +5299,7 @@ def read_mask_spec(ecosystem, dataset_id):
 
 
 def sample_events(rng, lengths_steps, weights, series_len, eligible, n):
-    """[(series index, block start, block length)] placed inside eligible series,
-    starting at step 1 or later so a last observation can exist before the block."""
+    """[(series index, block start from step 1, block length)] in eligible series."""
     w = np.asarray(weights, dtype="float64")
     w = w / w.sum()
     out = []
@@ -5537,8 +5316,7 @@ def sample_events(rng, lengths_steps, weights, series_len, eligible, n):
 
 
 def event_features(sset, series_i, var_j, start, length):
-    """(features, truth) for each masked step; only data before `start` is used
-    for the anchor and the seasonal carry."""
+    """(features, truth) per masked step; anchor and season only from before `start`."""
     arr, filled = sset.arrays[series_i], sset.filled[series_i]
     hour, dow, month = sset.calendars[series_i]
     p = np.arange(start, start + length)
@@ -5584,7 +5362,7 @@ def masked_abs_error(variable, circular, truth, pred):
 
 
 def _make_reconstruction_net(channels, n_vars):
-    from torch import nn
+    nn = library_module("torch.nn")
 
     class Net(nn.Module):
         def __init__(self):
@@ -5607,8 +5385,7 @@ def series_stats(sset):
 
 
 def make_windows(sset, events, var_js, window, stats):
-    """(inputs, target, loss mask) for a batch: the block is the last `length`
-    steps of the window; the masked variable is zeroed there and flagged."""
+    """(inputs, target, loss mask) of a batch; the block ends the window."""
     mean, std = stats
     n_vars = len(sset.variables)
     x = np.zeros((len(events), window, 2 * n_vars + 1), dtype="float32")
@@ -5633,7 +5410,7 @@ def make_windows(sset, events, var_js, window, stats):
 
 
 def _sequence_predict(net, sset, events, var_js, window, stats):
-    import torch
+    torch = library_module("torch")
 
     mean, std = stats
     net.eval()
@@ -5664,7 +5441,7 @@ class SequenceReconstructor:
 
 
 def train_sequence(sset, events, var_js, window):
-    import torch
+    torch = library_module("torch")
 
     torch.manual_seed(MODEL_SEED)
     stats = series_stats(sset)
@@ -5701,8 +5478,7 @@ def train_sequence(sset, events, var_js, window):
 
 
 class FeatureReconstructor:
-    """One fitted estimator per variable; predict() takes that variable's
-    event feature matrix."""
+    """One fitted estimator per variable."""
 
     def __init__(self, models, medians, fill):
         self.models, self.medians, self.fill = models, medians, fill
@@ -5779,8 +5555,7 @@ def _prepare_set(df, cfg, n_train, n_eval, steps, weights, held, smoke=False):
 
 
 def _reconstruction_prepared(ctx, df, spec):
-    """The prepared series sets of a reconstruction task, with the mask weights, the
-    held-out ids and the smoke divisor."""
+    """(prepared series sets, mask weights, held-out ids, smoke divisor)"""
     lengths, weights, held = read_mask_spec(ctx.ecosystem, ctx.dataset_id)
     div = SMOKE_DIVISOR if ctx.smoke else 1
     prepared = []
@@ -5801,8 +5576,7 @@ def _reconstruction_prepared(ctx, df, spec):
 
 
 def _reconstruction_data(prepared) -> dict:
-    """(train inputs, train truth, validation inputs, validation truth, validation
-    positions) of each series set and variable."""
+    """Train and validation inputs and truth per series set and variable."""
     data = {}
     for cfg, tr, va, ev, _ in prepared:
         for j in range(len(cfg["variables"])):
@@ -5850,8 +5624,7 @@ def _reconstruction_score(predict, prepared, data, base_mae, held) -> dict:
 
 
 def _reconstruction_train_skill(spec, fallbacks, examples, predict) -> dict:
-    """Skill over the baseline on the training events, averaged over variables.
-    examples(key) -> (inputs, truth); predict(key, inputs) -> predictions."""
+    """Skill over the baseline on the training events, averaged over variables."""
     skills = []
     for cfg in spec["sets"]:
         circ = cfg.get("circular", ())
@@ -5869,8 +5642,7 @@ def _reconstruction_train_skill(spec, fallbacks, examples, predict) -> dict:
 
 
 def _reconstruction_regressor_fit(spec, data, score, train_skill, build, fill, params):
-    """The fit step of one cross-variable regressor: one model per series set and
-    variable, with median fill of the missing inputs when `fill` is true."""
+    """Fit step of a cross-variable regressor; `fill` sets the median fill of inputs."""
 
     def fit():
         models, medians = {}, {}
@@ -5949,12 +5721,8 @@ def _reconstruction_sequence_fit(prepared, weights, div, data, score, train_skil
 
 
 def run_reconstruction(ctx, df, spec):
-    """Causal baseline, cross-variable ridge and boosted trees, masked GRU.
-
-    spec: sets (one config per series family: name, id_col, ts_col, variables,
-    freq, period, step_hours, baseline, optional circular, filter_col,
-    filter_value) and models. The mask specification is read for ctx.dataset_id."""
-    set_utc_session()
+    """Causal baseline, cross-variable ridge and boosted trees, masked GRU."""
+    ensure_utc_session()
     prepared, weights, held, div = _reconstruction_prepared(ctx, df, spec)
     start_task(ctx)
 
@@ -6117,7 +5885,7 @@ class QPolicy:
         self.net, self.centres = net, centres
 
     def action(self, pdf):
-        import torch
+        torch = library_module("torch")
 
         z = (self.encoder.transform(pdf, fill=True) - self.mean) / self.std
         self.net.eval()
@@ -6127,8 +5895,8 @@ class QPolicy:
 
 
 def _train_cql(z, action_idx, reward, n_actions):
-    import torch
-    from torch import nn
+    torch = library_module("torch")
+    nn = library_module("torch.nn")
 
     torch.manual_seed(MODEL_SEED)
     net = nn.Sequential(
@@ -6172,9 +5940,8 @@ def _episode_net_abs(frame, action, episode_col):
 
 
 def pumped_metrics(valid, action, spec):
-    """Actions are clipped to the logged range. reward_policy values any size of
-    action; reward_timing keeps the logged size and scores only the direction, since
-    no storage state or power limit is modelled."""
+    """Reward of actions clipped to the logged range; reward_timing scores only the
+    direction (no storage state is modelled)."""
     lo, hi = spec.get("action_bounds", (-np.inf, np.inf))
     action = np.clip(np.asarray(action, dtype="float64"), lo, hi)
     logged = valid[spec["action_col"]].to_numpy(dtype="float64")
@@ -6200,8 +5967,7 @@ RL_TRAIN_EVAL_ROWS = 200_000
 
 
 def _train_eval_frame(train, session_col=None):
-    """The training rows the train-side scores are computed on: all of them, or an
-    evenly spaced sample (whole sessions when the policy reads session history)."""
+    """The training rows of the train-side scores: all or an even sample."""
     if len(train) <= RL_TRAIN_EVAL_ROWS:
         return train
     step = len(train) // RL_TRAIN_EVAL_ROWS + 1
@@ -6235,9 +6001,8 @@ def _policy_scores(policy, valid, train_eval, spec, kind):
 
 
 def _pumped_inputs(df, spec):
-    """The rows, the encoder and the arrays of a pumped-storage task: (spec with the
-    action bounds, (train rows, validation rows, train evaluation rows, encoder,
-    actions, reward weights), the fraction of rows kept)."""
+    """(spec with the action bounds, (train, validation, train evaluation rows, encoder,
+    actions, reward weights), row fraction) of a pumped-storage task."""
     cols = list(
         dict.fromkeys(
             [
@@ -6303,9 +6068,7 @@ def _pumped_conservative_q_fit(pin):
 
 
 def run_pumped_storage(ctx, df, spec):
-    """Rule baseline, behaviour cloning, reward-weighted regression, conservative Q.
-
-    spec: state_cols, action_col, reward_col, price_col, key_cols, models."""
+    """Rule baseline, behaviour cloning, reward-weighted regression, conservative Q."""
     spec, arrays, fraction = _pumped_inputs(df, spec)
     train, valid, train_eval, _enc, y, _w = arrays
     pin = (spec, arrays)
@@ -6377,8 +6140,7 @@ def run_pumped_storage(ctx, df, spec):
 
 
 class ClassPolicy:
-    """Predicts the logged action class from the state. A model fitted on class
-    positions gets the class names in `classes`."""
+    """Predicts the logged action class; `classes` names the class positions."""
 
     def __init__(self, encoder, model, fill, classes=None):
         self.encoder, self.model, self.fill = encoder, model, fill
@@ -6431,8 +6193,7 @@ def _fit_policy_model(model, x, y, w, weighted):
 
 
 def _action_inputs(ctx, df, spec):
-    """The arrays of an action-policy task: (train rows, validation rows, train
-    evaluation rows, encoder, actions, reward weights) and the run parameters."""
+    """((train, validation, train evaluation, encoder, actions, weights), params)"""
     feats = resolve_features(
         ctx,
         df.columns,
@@ -6480,9 +6241,7 @@ def _action_classifier_fit(build, grid, fill, weighted, pin):
 
 
 def run_action_policy(ctx, df, spec):
-    """Majority baseline, behaviour cloning and reward-weighted classifiers.
-
-    spec: action_col, reward_col, key_cols, models, drop, id_features."""
+    """Majority baseline, behaviour cloning and reward-weighted classifiers."""
     arrays, params = _action_inputs(ctx, df, spec)
     train, valid, train_eval, _enc, _y, _w = arrays
     pin = (spec, arrays)
@@ -6534,10 +6293,8 @@ def run_action_policy(ctx, df, spec):
 
 
 class SessionHistory:
-    """The last `length` ids of the session at each event, oldest first, zero padded.
-    `lag` 0 ends with the event itself, `lag` 1 with the event before it. Rows are
-    numbered by session and step (`order` holds the frame positions); a batch is built
-    when it is read, so the histories of all rows are never in memory together."""
+    """The last `length` ids of the session at each event, zero padded, built per batch;
+    `lag` 0 ends with the event itself, `lag` 1 with the event before it."""
 
     def __init__(self, session, step, ids, length, lag=0):
         codes = pd.factorize(session)[0]
@@ -6573,7 +6330,7 @@ def row_batches(n: int, size: int) -> list:
 
 def first_ranked(net, history: SessionHistory, size: int) -> np.ndarray:
     """The class with the highest score of every row, in the order of the frame."""
-    import torch
+    torch = library_module("torch")
 
     net.eval()
     out = [np.zeros(0, dtype="int64")]
@@ -6601,7 +6358,7 @@ class SequencePolicy:
 
 
 def _make_event_net(n_types, n_classes):
-    from torch import nn
+    nn = library_module("torch.nn")
 
     class Net(nn.Module):
         def __init__(self):
@@ -6633,7 +6390,7 @@ def shuffled_batches(rows, size: int, epochs: int, label: str):
 
 def _train_event_net(history, labels, weights, n_types, n_classes):
     """`labels` and `weights` are in the order of the frame of `history`."""
-    import torch
+    torch = library_module("torch")
 
     torch.manual_seed(MODEL_SEED)
     net = _make_event_net(n_types, n_classes)
@@ -6657,8 +6414,7 @@ def _train_event_net(history, labels, weights, n_types, n_classes):
 
 
 class MarkovPolicy:
-    """Most frequent event type after the previous event type. `table` is previous
-    event type -> action."""
+    """Most frequent event type after the previous one (`table`: previous -> action)."""
 
     def __init__(self, table: dict, fallback, prev_col):
         self.table, self.fallback, self.prev_col = table, fallback, prev_col
@@ -6668,9 +6424,8 @@ class MarkovPolicy:
 
 
 def _session_inputs(ctx, df, spec):
-    """The rows and arrays of a session-policy task: (train rows, validation rows,
-    train evaluation rows, encoder, action classes, class position of each train row,
-    reward weights) and the run parameters."""
+    """((train rows, validation rows, train evaluation rows, encoder, action classes,
+    class positions, reward weights), run parameters) of a session-policy task."""
     feats = resolve_features(
         ctx,
         df.columns,
@@ -6742,11 +6497,7 @@ def _session_gru_fit(weighted, spec, arrays):
 
 
 def run_session_policy(ctx, df, spec):
-    """Frequent-event baseline, Markov, boosted behaviour cloning (plain and reward
-    weighted) and the GRU policies over the previous event types.
-
-    spec: action_col, reward_col, session_col, step_col, prev_col, key_cols,
-    drop, id_features, models."""
+    """Frequent-event baseline, Markov, boosted behaviour cloning and GRU policies."""
     arrays, params = _session_inputs(ctx, df, spec)
     train, valid, train_eval = arrays[:3]
     ac = spec["action_col"]
@@ -6851,9 +6602,8 @@ def item_pairs(pdf, src_col, truth_col, item_ids: dict) -> np.ndarray:
 
 
 class CooccurrenceRanker:
-    """Next items seen after the current item, most frequent first; items never
-    seen after it fall back to popularity behind the listed ones. `pairs` holds the
-    listed item pairs in rising order and `rank` the rank of each."""
+    """Next items after the current item, most frequent first, then by popularity;
+    `pairs` holds the item pairs in rising order, `rank` the rank of each."""
 
     def __init__(self, item_ids, pairs, rank, popularity, src_col, truth_col, top):
         self.item_ids, self.pairs, self.rank = item_ids, pairs, rank
@@ -6900,8 +6650,7 @@ def fit_cooccurrence(train, src_col, truth_col, popularity, top=COOCCURRENCE_TOP
 
 
 def item_diagnostics(train, valid, session_col, step_col, item_col, truth_col):
-    """Item vocabulary, and how often the target item already occurred earlier in
-    the same session (which a ranker can exploit by repeating its history)."""
+    """Item vocabulary and how often the target item was already in the session."""
     seen = {*valid[item_col].unique(), *valid[truth_col].unique()}
     ids = {item: i for i, item in enumerate(seen)}
     rows = pd.DataFrame(
@@ -6944,8 +6693,8 @@ def item_history(pdf, item_ids, session_col, step_col, item_col) -> SessionHisto
 
 
 def _make_sequence_net(kind, vocab, dim=SEQ_DIM, length=SEQ_LENGTH):
-    import torch
-    from torch import nn
+    torch = library_module("torch")
+    nn = library_module("torch.nn")
 
     class Net(nn.Module):
         def __init__(self):
@@ -6976,8 +6725,7 @@ def _make_sequence_net(kind, vocab, dim=SEQ_DIM, length=SEQ_LENGTH):
 
 
 def drawn_items(rng, n: int, vocab: int) -> np.ndarray:
-    """`n` item ids from 1 to `vocab`; an id is drawn with the probability
-    log(1 + 1 / id) / log(1 + vocab), so popular items (low ids) come more often."""
+    """`n` item ids, each drawn with probability log(1 + 1 / id) / log(1 + vocab)."""
     drawn = np.exp(rng.random(n) * np.log(vocab + 1)).astype("int64")
     return np.clip(drawn, 1, vocab)
 
@@ -6991,10 +6739,9 @@ def draw_log_rates(n: int, vocab: int) -> np.ndarray:
 
 
 def _drawn_items_loss(net, x, y, drawn, log_rates):
-    """Cross entropy of the true item against the drawn items. Each score is corrected
-    by the log rate of its item, so the network learns the scores of the full
-    vocabulary; a drawn item that is the true item is left out."""
-    import torch
+    """Cross entropy of the true item against drawn items, corrected by the log rate of
+    each item; a drawn true item is left out."""
+    torch = library_module("torch")
 
     h = net.hidden(x)
     weight, bias = net.out.weight, net.out.bias
@@ -7006,9 +6753,8 @@ def _drawn_items_loss(net, x, y, drawn, log_rates):
 
 
 def _train_sequence(kind, history, target_ids, vocab):
-    """Train on every row with a known next item; `target_ids` is in the order of the
-    numbered rows of `history`. A small vocabulary uses the full loss."""
-    import torch
+    """Train on every row with a known next item; `target_ids` in `history` order."""
+    torch = library_module("torch")
 
     torch.manual_seed(MODEL_SEED)
     net = _make_sequence_net(kind, vocab)
@@ -7033,7 +6779,7 @@ def _train_sequence(kind, history, target_ids, vocab):
 
 def sequence_ranks(net, history, truth_ids):
     """The rank of the true item of every numbered row of `history` among all items."""
-    import torch
+    torch = library_module("torch")
 
     net.eval()
     ranks = np.full(len(history), np.inf)
@@ -7072,8 +6818,7 @@ class SequenceRanker:
 
 
 def _ranking_inputs(df, spec):
-    """Every train and validation row of a ranking task, and the train rows of the
-    train-side figures (whole sessions)."""
+    """The train, validation and train-side evaluation rows of a ranking task."""
     sc, tc, ic, yc = (
         spec["session_col"],
         spec["step_col"],
@@ -7085,8 +6830,7 @@ def _ranking_inputs(df, spec):
 
 
 def _ranking_scored(ranker, valid, train_eval) -> dict:
-    """The ranking metrics of a ranker on the validation rows, with the training-side
-    metrics on the train evaluation rows."""
+    """The ranking metrics on the validation rows and on the train evaluation rows."""
     metrics = ranking_metrics(ranker.ranks(valid), RANK_KS)
 
     def fitted():
@@ -7100,8 +6844,7 @@ def _ranking_scored(ranker, valid, train_eval) -> dict:
 
 
 def _ranking_sequences(spec, train):
-    """The item ids (the most frequent item first), the training histories and the
-    next item of each history row for the sequence models."""
+    """(item ids by frequency, training histories, next item of each history row)"""
     sc, tc, ic, yc = (
         spec["session_col"],
         spec["step_col"],
@@ -7135,9 +6878,7 @@ def _ranking_sequence_fit(kind, spec, sequences, scored, n_valid):
 
 
 def run_ranking(ctx, df, spec):
-    """Popularity baseline and the co-occurrence and sequence candidates.
-
-    spec: session_col, step_col, src_col, truth_col, key_cols, models."""
+    """Popularity baseline and the co-occurrence and sequence candidates."""
     sc, tc, ic, yc = (
         spec["session_col"],
         spec["step_col"],
@@ -7232,19 +6973,14 @@ class MajorityClass:
 
 
 def _make_multiclass_logistic():
-    from sklearn.linear_model import LogisticRegression
-    from sklearn.pipeline import make_pipeline
-    from sklearn.preprocessing import StandardScaler
-
-    return make_pipeline(
-        StandardScaler(with_mean=False),
-        LogisticRegression(C=1.0, max_iter=1000, class_weight="balanced"),
+    model = library_module("sklearn.linear_model").LogisticRegression(
+        C=1.0, max_iter=1000, class_weight="balanced"
     )
+    return _scaled(model, with_mean=False)
 
 
 def run_multiclass(ctx, df, spec):
-    """Majority-class baseline, logistic regression on the numeric features and
-    boosted trees; precision and recall per class."""
+    """Majority-class baseline, logistic regression and boosted trees."""
     feats = resolve_features(ctx, df.columns)
     cols = list(dict.fromkeys([*feats, spec["target"], "partition"]))
     pdf, fraction = to_training_frame(df, key_cols=spec["key_cols"], columns=cols)
@@ -7333,8 +7069,7 @@ RUNNERS = {
 
 
 def prepare_frame(task: dict, df: DataFrame, ctx) -> DataFrame:
-    """The frame of a task as its candidates read it: the calendar and realised lags
-    of the load, or the event days of the redispatch energy."""
+    """The frame of a task as its candidates read it (load lags, event days)."""
     if task.get("prepare") == "load_features":
         return complete_load_features(df, ctx)
     if task.get("prepare") == "event_days":
@@ -7345,8 +7080,7 @@ def prepare_frame(task: dict, df: DataFrame, ctx) -> DataFrame:
 
 
 def run_task(task_id: str, rid: str, smoke: bool, redo: bool = False) -> None:
-    """Read the frozen dataset of one task and run its candidates. The rows of each
-    model are stored when the model ends. `redo` ignores the models of earlier runs."""
+    """Run the candidates of one task; `redo` ignores the models of earlier runs."""
     task = TASK_BY_ID[task_id]
     ctx = TaskContext(task_id, rid, smoke)
     ctx.redo = redo
@@ -7423,8 +7157,7 @@ def read_thresholds(ecosystem: str) -> dict:
 
 
 class EvalContext(TaskContext):
-    """One task evaluated on the held-out partition. A smoke run scores the
-    validation partition instead, so the held-out rows are not touched."""
+    """One task on the held-out partition; a smoke run uses the validation partition."""
 
     def __init__(self, task_id: str, rid: str, smoke: bool = False):
         super().__init__(task_id, rid, smoke, record=False)
@@ -7433,8 +7166,7 @@ class EvalContext(TaskContext):
         self.thresholds = read_thresholds(self.ecosystem)
 
     def fingerprint(self) -> str:
-        """Changes when the task file entry, the check entry, the forwarded models
-        (name, rank, stored run, version) or the evaluation settings change."""
+        """Changes with the task, the check, the forwarded models or the settings."""
         selected = sorted(
             (
                 s["model_name"],
@@ -7451,8 +7183,7 @@ class EvalContext(TaskContext):
 
 
 def read_partitions(ctx: EvalContext, partitions) -> DataFrame:
-    """The dataset at its frozen Delta version, restricted to the given partitions
-    (None keeps every row)."""
+    """The frozen dataset, restricted to the given partitions (None: every row)."""
     allowed = {*ALLOWED_PARTITIONS, ctx.partition}
     if partitions is not None and not set(partitions) <= allowed:
         raise RuntimeError(f"{ctx.task_id} reads {sorted(allowed)}, not {partitions}")
@@ -7504,8 +7235,7 @@ def evaluation_limit(spec: dict) -> int:
     return EVALUATION_LIMIT_SECONDS
 
 
-# (part of the model name, libraries its stored bundle needs); a name without a match
-# needs only the base environment
+# (part of the model name, libraries its stored bundle needs)
 MODEL_LIBRARY_PARTS = (
     ("lightgbm", ("lightgbm",)),
     ("xgboost", ("xgboost",)),
@@ -7529,8 +7259,7 @@ def model_libraries(model: dict) -> list[str]:
 
 
 def library_origin(name: str) -> str | None:
-    """The folder of an installed library, or None. Found without an import; a
-    half-copied folder is a namespace package without an origin and counts as absent."""
+    """The folder of an installed library; None when it is absent or half-copied."""
     top = LIBRARY_PROBES.get(name, name).split(".")[0]
     try:
         spec = _importlib_util.find_spec(top)
@@ -7542,8 +7271,7 @@ def library_origin(name: str) -> str | None:
 
 
 def check_model_libraries(task_id: str, models: list[dict]) -> None:
-    """Print each library the forwarded models need, with version and folder, and stop
-    before any data is read when one is not installed."""
+    """Print each library the forwarded models need; stop when one is missing."""
     needs: dict[str, list[str]] = {}
     for m in models:
         for lib in model_libraries(m):
@@ -7566,9 +7294,8 @@ def check_model_libraries(task_id: str, models: list[dict]) -> None:
 
 
 def table_rows(table: str, ctx: EvalContext, *, smoke: bool | None = None) -> list:
-    """The rows of one task from a model table; an empty list while the table does
-    not exist yet. The tables of the training are read once per session, because the
-    evaluation, the approval and the registry never write them."""
+    """The rows of one task from a model table, empty without the table; the tables of
+    the training are read once per session."""
     task_id = getattr(ctx, "selection_task_id", ctx.task_id)
     if table in TRAINING_TABLES:
         by_task = _skip_read(
@@ -7612,8 +7339,7 @@ def _selection_rows(ctx: EvalContext) -> list[dict]:
 
 
 def forwarded_models(ctx: EvalContext) -> list[dict]:
-    """The selected models of the task (baseline first), each with its stored run id
-    and recorded validation metrics, plus any other baseline kept for its metrics."""
+    """The selected models of the task (baseline first) with run id and metrics."""
     sel = _selection_rows(ctx)
     rows = [
         r
@@ -7679,8 +7405,7 @@ def block_labels(frame, rule: dict) -> np.ndarray:
 
 
 class BlockSampler:
-    """Draws whole blocks with replacement and returns the row positions. Above
-    max_rows a seeded subset of blocks is used and the figures say so."""
+    """Row positions of blocks drawn with replacement; a block subset above max_rows."""
 
     def __init__(self, labels, max_rows: int, seed: int):
         if not isinstance(labels, np.ndarray):
@@ -7724,8 +7449,7 @@ def bootstrap_interval(stat_fn, resamples: int, seed: int):
 
 
 def orient_skill(model_value, base_value, higher: bool) -> float:
-    """Positive means better than the baseline: the difference for scores where
-    higher is better, the relative error reduction otherwise."""
+    """Difference to the baseline or relative error reduction; positive is better."""
     if model_value is None or base_value is None:
         return float("nan")
     if higher:
@@ -7734,8 +7458,7 @@ def orient_skill(model_value, base_value, higher: bool) -> float:
 
 
 def degradation(test_value, validation_value, higher: bool) -> float:
-    """Relative worsening from validation to the evaluated partition; positive
-    means worse."""
+    """Relative worsening from validation to evaluation; positive means worse."""
     if test_value is None or validation_value is None:
         return float("nan")
     t, v = float(test_value), float(validation_value)
@@ -7809,8 +7532,7 @@ class Scored:
 
 
 class Evaluator:
-    """Per-paradigm scoring. A subclass reads and converts its frames in load(),
-    inspects the stored models in attach(), and returns Scored from score()."""
+    """Scoring of one paradigm; a subclass defines load(), attach() and score()."""
 
     can_reproduce = True
     needs_all_bundles = False
@@ -7828,8 +7550,7 @@ class Evaluator:
         self.recorded: dict = {}
 
     def load(self, df_eval, df_validation, validation_fraction: float = 1.0):
-        """Convert the evaluated partition and the validation partition with the
-        subclass `_frame`."""
+        """Convert the evaluated and the validation partition with `_frame`."""
         self.frames["eval"] = self._frame(df_eval)
         note_read(
             self.ctx,
@@ -7882,8 +7603,7 @@ class Evaluator:
         return sc.row_stat is not None
 
     def interval(self, sc: Scored, base: Scored):
-        """(low, high, valid resamples, blocks, rows used) of the skill difference
-        against the baseline on resampled blocks."""
+        """(low, high, valid resamples, blocks, rows used) of the skill difference."""
         sampler = self.block_sampler()
         higher = self.ctx.higher_is_better
 
@@ -8007,9 +7727,8 @@ def enrich(ctx, evaluator, model, bundle, sc, base_sc, bundles) -> dict:
 
 
 def group_column(held, earlier, rule: dict):
-    """The column that names the group of a row in both partitions: `group_key` when
-    it holds values, else the block column of the rule (for a calendar split, which
-    has no group key, the date). None when neither holds values."""
+    """`group_key` when it holds values in both partitions, else the block column of the
+    rule, else None."""
     for col in dict.fromkeys(("group_key", rule.get("col"))):
         both = col and col in held.columns and col in earlier.columns
         if both and (held[col].notna().any() or earlier[col].notna().any()):
@@ -8018,8 +7737,7 @@ def group_column(held, earlier, rule: dict):
 
 
 def check_partition_integrity(ctx: EvalContext, evaluator: Evaluator) -> None:
-    """The evaluated partition lies after validation in time and shares no group
-    with it. Skipped in a smoke run, where both are the validation partition."""
+    """The evaluated partition is after validation and shares no group with it."""
     held, earlier = evaluator.integrity_frames()
     if ctx.smoke or held is None or earlier is None:
         return
@@ -8053,8 +7771,7 @@ def check_partition_integrity(ctx: EvalContext, evaluator: Evaluator) -> None:
 
 
 def evaluate_task(ctx: EvalContext, evaluator: Evaluator) -> None:
-    """Score every forwarded model of the task once and record the results. The
-    evaluator has already read its frames."""
+    """Score every forwarded model of the task once and record the results."""
     record_task_context(ctx, "started", table=EVAL_CONTEXT_TABLE)
     check_partition_integrity(ctx, evaluator)
     models = forwarded_models(ctx)
@@ -8156,8 +7873,7 @@ def _flag(flags, key, flag, detail, value=None, limit=None) -> None:
 
 
 def evaluation_flag_rows(results, thresholds: dict) -> list:
-    """(task, model, stage, flag, detail, value, threshold) for results a reader
-    should look at first. Diagnostic only; nothing here rejects a model."""
+    """(task, model, stage, flag, detail, value, threshold); diagnostic only."""
     by: dict = {}
     for r in results:
         by.setdefault((r["task_id"], r["model_name"]), []).append(r)
@@ -8299,7 +8015,7 @@ def _task_section(t, models, reads) -> list:
     heads = ["model", "stage", "status", "validation", "evaluated", "change"]
     heads += ["skill", "ci low", "ci high", "detail"]
     table = [_model_row(m, models[m], t["primary_metric"]) for m in order]
-    out += ["### models", "", markdown_table(heads, table), ""]
+    out += ["### models", "", findings_table(heads, table), ""]
     ok = [m for m in order if models[m][0]["status"] == "ok"]
     names = list(
         dict.fromkeys(r["metric"] for m in ok for r in models[m] if r["metric"])
@@ -8317,7 +8033,7 @@ def _task_section(t, models, reads) -> list:
                 x = next((r["value"] for r in models[m] if r["metric"] == name), None)
                 row.append(_number(x))
             grid.append(row)
-        out += [f"### {title}", "", markdown_table(["metric", *ok], grid), ""]
+        out += [f"### {title}", "", findings_table(["metric", *ok], grid), ""]
     return out
 
 
@@ -8351,7 +8067,7 @@ def _evaluation_run_lines(tasks, reads) -> list:
     if not run_rows:
         return ["_no run context recorded for this mode_", ""]
     heads = ["task", "run id", "steps", "runs", "notebook", "first", "last"]
-    return [markdown_table(heads, run_rows), ""]
+    return [findings_table(heads, run_rows), ""]
 
 
 def _evaluation_flag_lines(flags) -> list:
@@ -8369,15 +8085,13 @@ def _evaluation_flag_lines(flags) -> list:
     if not flag_rows:
         return ["_no flags raised_", ""]
     heads = ["task", "model", "flag", "detail", "value", "threshold"]
-    return [markdown_table(heads, flag_rows), ""]
+    return [findings_table(heads, flag_rows), ""]
 
 
 def render_evaluation_findings(
     ecosystem, results, flags, context, checks, spec, *, smoke, stamp
 ) -> str:
-    """One markdown document: settings, run context, flags, check results, then per
-    task the validation and evaluated-partition values side by side and every
-    metric of every model."""
+    """The evaluation findings as markdown: settings, flags, checks, then each task."""
     tasks = [t for t in (*TASKS, *CHECK_TASKS) if t["ecosystem"] == ecosystem]
     kind = "EVALUATION SMOKE RUN" if smoke else "EVALUATION"
     out = [
@@ -8390,7 +8104,7 @@ def render_evaluation_findings(
         "",
         "## settings",
         "",
-        markdown_table(
+        findings_table(
             ["setting", "value", "recorded"],
             [
                 (s["spec_key"], s["spec_value"], str(s["recorded_at"])[:19])
@@ -8409,7 +8123,7 @@ def render_evaluation_findings(
     out += [
         "## summary",
         "",
-        markdown_table(["task", "models", "evaluated", "failed", "flags"], summary),
+        findings_table(["task", "models", "evaluated", "failed", "flags"], summary),
         "",
         "## run context",
         "",
@@ -8458,9 +8172,8 @@ def spark_text(column: str):
 
 
 def ap_from_ordered_groups(pos, count) -> float:
-    """Average precision from groups of rows with the same score, listed from the
-    highest score down: each group is one step of the curve. `pos` and `count` hold
-    the positive rows and all rows of each group."""
+    """Average precision from the positive rows and all rows of each group of equal
+    scores, highest score first."""
     pos = np.asarray(pos, dtype="float64")
     count = np.asarray(count, dtype="float64")
     n_pos = float(pos.sum())
@@ -8476,8 +8189,8 @@ def level_keys(counts: dict, limit: int) -> list:
 
 
 def bin_matrix(frame: pd.DataFrame, levels: list, n_bins: int):
-    """(positive rows, rows) of each level and score bin, the bins from the highest
-    score down. `frame` has the columns lv, b (bin of the score), pos and cnt."""
+    """(positive rows, rows) per level and score bin, highest first; columns lv, b, pos,
+    cnt."""
     index = {lv: i for i, lv in enumerate(levels)}
     pos, cnt = np.zeros((len(levels), n_bins)), np.zeros((len(levels), n_bins))
     rows = frame["lv"].map(index).to_numpy(dtype="int64")
@@ -8497,24 +8210,16 @@ def spark_score_edges(table, score, bins: int = SPARK_SCORE_BINS) -> list:
 
 
 def spark_bucket(sdf: DataFrame, column: str, edges: list, name: str) -> DataFrame:
-    """The frame with the score bin of each row: 0 below the first cut point, up to
-    the number of cut points for the highest scores."""
-    from pyspark.ml.feature import Bucketizer
-
+    """The frame with the score bin of each row; 0 is below the first cut point."""
     splits = [float("-inf"), *edges, float("inf")]
-    bucketizer = Bucketizer(
+    bucketizer = library_module("pyspark.ml.feature").Bucketizer(
         splits=splits, inputCol=column, outputCol=name, handleInvalid="keep"
     )
     return bucketizer.transform(sdf)
 
 
 def spark_average_precision(table, score) -> float:
-    """Average precision of one score over every row of the stored table, with no row
-    in the driver. The rows are split into score bins of equal size; each bin is put in
-    order on its own and starts at the counts of the bins above it. Rows with the same
-    score stand in an arbitrary order, as in the driver."""
-    from pyspark.sql import Window
-
+    """Average precision of one score over the stored table, no row in the driver."""
     rows = table.filter(spark_finite_of(score)).select(
         score.cast("double").alias("s"), (F.col(EV_Y) > 0).cast("int").alias("h")
     )
@@ -8558,8 +8263,7 @@ def spark_average_precision(table, score) -> float:
 
 
 def spark_regression_figures(table, value, y_range=None) -> dict:
-    """The figures of one prediction column over every row where it is finite:
-    `regression_metrics` and, with the range of the target, `prediction_sanity`."""
+    """`regression_metrics` and `prediction_sanity` of one column on Spark."""
     y, ok = F.col(EV_Y), spark_finite_of(value)
     err = value - y
     aggs = [
@@ -8593,9 +8297,7 @@ def spark_regression_figures(table, value, y_range=None) -> dict:
 
 
 def spark_class_figures(table, value) -> dict:
-    """The figures of one score column over every row where it is finite:
-    `classification_metrics` and `prediction_sanity`, with the exact average
-    precision."""
+    """`classification_metrics` and `prediction_sanity` of one score column on Spark."""
     y, ok = F.col(EV_Y), spark_finite_of(value)
     eps = 1e-15
     q = F.least(F.greatest(value, F.lit(eps)), F.lit(1 - eps))
@@ -8642,9 +8344,8 @@ def spark_class_figures(table, value) -> dict:
 
 
 def spark_level_errors(table, values: dict, level: str) -> pd.DataFrame:
-    """Rows of each level, and for each prediction column in `values` the rows where it
-    is finite and their summed absolute error (columns n_<name> and s_<name>). A row
-    without a level forms the level nan."""
+    """Per level (nan without one) the rows, and per prediction column the finite rows
+    n_<name> and their summed absolute error s_<name>."""
     aggs = [F.count(F.lit(1)).alias("rows")]
     for name, value in values.items():
         ok = spark_finite_of(value)
@@ -8655,8 +8356,7 @@ def spark_level_errors(table, values: dict, level: str) -> pd.DataFrame:
 
 
 def spark_level_bins(table, value, edges: list, level: str) -> pd.DataFrame:
-    """Positive rows and rows of each level and score bin (columns lv, b, pos, cnt). A
-    row without a level forms the level nan."""
+    """Positive rows and rows per level (or nan) and score bin: lv, b, pos, cnt."""
     rows = table.filter(spark_finite_of(value)).select(
         spark_text(level).alias("lv"),
         value.cast("double").alias("s"),
@@ -8670,8 +8370,7 @@ def spark_level_bins(table, value, edges: list, level: str) -> pd.DataFrame:
 
 
 class SparkPartition:
-    """One partition scored on Spark: the stored table of its rows and scores, the
-    column that holds the block of a row, and the figures read once from it."""
+    """One partition scored on Spark: its stored table, block column and figures."""
 
     def __init__(self, table, block: str, figures: dict):
         self.table = table
@@ -8684,8 +8383,7 @@ class SparkPartition:
 
 
 class SparkScored(Scored):
-    """One model scored on a partition on Spark: its figures and the column
-    expression that the interval and the breakdowns read again."""
+    """One model scored on a partition on Spark: its figures and score column."""
 
     def __init__(self, metrics, n_rows, name: str, part: str, expr):
         super().__init__(metrics, n_rows)
@@ -8714,10 +8412,8 @@ class TabularEvaluator(Evaluator):
         self.spark_cache: dict = {}
 
     def load(self, df_eval, df_validation, validation_fraction: float = 1.0):
-        """The frames of the two partitions. With models fitted on Spark, no row
-        reaches the driver: the rows and the scores of every model go to one stored
-        table for each partition, and the frames hold only the distinct values the
-        partition checks read."""
+        """The frames of the two partitions; with Spark models they hold only the
+        distinct values that the partition checks read."""
         if not self.spark_models:
             return super().load(df_eval, df_validation, validation_fraction)
         self.spark_bundles = {
@@ -8738,9 +8434,7 @@ class TabularEvaluator(Evaluator):
             self.frames["validation"] = earlier.checks
 
     def _spark_partition(self, df, label: str) -> SparkPartition:
-        """Score every row of the partition with every Spark model in one query and
-        store the result: the target, the column of the baseline, the time, the block
-        and the segment columns, and the score of each model."""
+        """Score every row of the partition with every Spark model and store them."""
         rule, time_col = self.cfg["blocks"], self.cfg.get("time_col")
         have = set(df.columns)
         if rule["by"] == "row" or rule["col"] not in have:
@@ -8775,9 +8469,7 @@ class TabularEvaluator(Evaluator):
         return SparkPartition(table, block, self._spark_checks(table, block))
 
     def _block_column(self) -> str:
-        """The stored column that holds the block of a row: the month column when the
-        blocks are the months of the time column, the group key when the blocks are
-        the group keys, else a column of its own."""
+        """The stored column that holds the block of a row."""
         rule = self.cfg["blocks"]
         if rule["by"] == "month" and rule["col"] == self.cfg.get("time_col"):
             return EV_MONTH
@@ -8786,9 +8478,7 @@ class TabularEvaluator(Evaluator):
         return EV_BLOCK
 
     def _spark_checks(self, table, block: str) -> dict:
-        """What the partition checks and the read note need from one stored table: the
-        rows, the range of the target, the first and last day, the group count, and
-        the distinct values of the time, group and block columns."""
+        """What the partition checks and the read note need from one stored table."""
         rule, time_col = self.cfg["blocks"], self.cfg.get("time_col")
         have = set(table.columns)
         aggs = [
@@ -8902,8 +8592,7 @@ class TabularEvaluator(Evaluator):
         return Scored(metrics, len(y), row_stat, p, None)
 
     def _spark_expr(self, bundle):
-        """The prediction of a forwarded model as a column of the stored table: the
-        score column of a Spark model, or the baseline as a constant or a column."""
+        """The prediction of a forwarded model as a column of the stored table."""
         if hasattr(bundle, "score_column"):
             return F.col(bundle.score_column())
         if isinstance(bundle, BaselineModel) and bundle.kind == "constant":
@@ -8917,8 +8606,7 @@ class TabularEvaluator(Evaluator):
         )
 
     def _score_spark(self, bundle, part, bundles):
-        """One model on one partition: every figure comes from Spark queries over the
-        stored table, as the driver code computes it from the rows."""
+        """The figures of one model on one partition from the stored table."""
         held = self.spark_parts[part]
         base_bundle = bundles[self.base_name]
         expr = self._spark_expr(bundle)
@@ -8951,10 +8639,7 @@ class TabularEvaluator(Evaluator):
         return self.spark_cache[key]
 
     def _spark_levels(self, sc, level: str):
-        """The figures of one model for each level of a stored column: the rows, the
-        summed absolute error and the rows where the prediction is finite for a
-        regression, the positive rows and rows of each score bin for a
-        classification."""
+        """The figures of one model for each level of a stored column."""
         key = ("levels", sc.part, sc.name, level)
         if key not in self.spark_cache:
             table = self.spark_parts[sc.part].table
@@ -8970,8 +8655,7 @@ class TabularEvaluator(Evaluator):
         return isinstance(sc, SparkScored) or super().can_interval(sc)
 
     def interval(self, sc, base):
-        """The interval of the skill difference on resampled blocks. On Spark the rows
-        of a block are summed once, and the blocks are drawn again in the driver."""
+        """The interval of the skill difference on resampled blocks."""
         if not isinstance(sc, SparkScored):
             return super().interval(sc, base)
         level = self.spark_parts[sc.part].block
@@ -9011,8 +8695,7 @@ class TabularEvaluator(Evaluator):
         return low, high, n, n_blocks, rows
 
     def _block_bins(self, scored: list, level: str):
-        """(blocks, [(positives, rows) per block and score bin] of each model): every
-        model on the same block list, a block without a finite score has no rows."""
+        """(blocks, [(positives, rows) per block and score bin] of each model)"""
         found = [self._spark_levels(sc, level) for sc in scored]
         labels = sorted(set().union(*(set(f["lv"]) for f in found)))
         out = []
@@ -9022,8 +8705,7 @@ class TabularEvaluator(Evaluator):
         return labels, out
 
     def segments(self, sc) -> dict:
-        """The primary metric by level of each segment column and by month, from one
-        grouped query for each column."""
+        """The primary metric by level of each segment column and by month."""
         if not isinstance(sc, SparkScored):
             return super().segments(sc)
         groupings = [(c, EV_SEGMENT + c) for c in self.cfg.get("segments", [])]
@@ -9129,8 +8811,7 @@ class RankingEvaluator(Evaluator):
 
 
 class AnomalyEvaluator(Evaluator):
-    """Precision, recall and flag rate on injected anomalies. The injection is drawn
-    again, so the validation result cannot be reproduced."""
+    """Precision, recall and flag rate on newly injected anomalies."""
 
     can_reproduce = False
 
@@ -9209,8 +8890,7 @@ class AnomalyEvaluator(Evaluator):
 
 
 def abs_error_full(variable, circular, truth, pred):
-    """Absolute error per event step, circular where the variable is an angle; a
-    missing value stays missing so the rows keep their series."""
+    """Absolute error per event step, circular for an angle; missing stays missing."""
     err = np.abs(np.asarray(truth, dtype="float64") - np.asarray(pred, dtype="float64"))
     if variable in circular:
         err = np.minimum(err, CIRCULAR_DEGREES - err)
@@ -9221,8 +8901,7 @@ def abs_error_full(variable, circular, truth, pred):
 
 # DBTITLE 1,Event cap settings for a slow reconstruction model
 
-# MOMENT reads one 512-value window per mask event, about 0.2 to 0.5 s on a CPU, so a
-# task that forwards it scores the first events of each variable, for every model
+# MOMENT needs about 0.2 to 0.5 s per mask event on a CPU: a cap for every model
 SLOW_RECON_MODELS = ("moment_zero_shot",)
 SLOW_RECON_EVENTS_PER_VARIABLE = 500
 
@@ -9238,8 +8917,7 @@ def recon_event_cap(models):
 
 
 def cap_events(events: dict, cap) -> tuple:
-    """(events, kept, drawn, digest). The draw is random, so the first `cap` events of
-    a variable are a random subset, and a larger cap keeps them."""
+    """(events, kept, drawn, digest) of the first `cap` random events per variable."""
     drawn = sum(len(v) for v in events.values())
     if not cap:
         return events, drawn, drawn, ""
@@ -9255,8 +8933,7 @@ def cap_events(events: dict, cap) -> tuple:
 
 
 class ReconstructionEvaluator(Evaluator):
-    """Masked-value error per variable and the skill over the causal baseline. The
-    events are drawn again, so the validation result cannot be reproduced."""
+    """Masked-value error per variable and skill over the baseline on new events."""
 
     can_reproduce = False
     event_cap = None
@@ -9280,7 +8957,7 @@ class ReconstructionEvaluator(Evaluator):
         )
 
     def load(self, df_eval, df_validation, validation_fraction: float = 1.0):
-        set_utc_session()
+        ensure_utc_session()
         lengths, weights, self.held = read_mask_spec(
             self.ctx.ecosystem, self.ctx.dataset_id
         )
@@ -9393,8 +9070,7 @@ class ReconstructionEvaluator(Evaluator):
 
 
 class PumpedEvaluator(Evaluator):
-    """Numeric action policy: reward under a price-taker assumption, with actions
-    clipped to the range logged on the training rows."""
+    """Numeric action policy: price-taker reward, actions clipped to the train range."""
 
     def _frame(self, df):
         spec = self.spec
@@ -9449,8 +9125,7 @@ class PumpedEvaluator(Evaluator):
 
 
 class ActionEvaluator(Evaluator):
-    """Predicted action against the logged action, with the logged reward where the
-    policy agrees and disagrees. Covers the redispatch and session policies."""
+    """Predicted against logged action (redispatch and session policies)."""
 
     def __init__(self, ctx, cfg):
         super().__init__(ctx, cfg)
@@ -9500,8 +9175,7 @@ class ActionEvaluator(Evaluator):
 
 
 class MulticlassEvaluator(Evaluator):
-    """Multi-class classification; a class with fewer than the minimum rows stays
-    not estimable, as in the candidate record."""
+    """Multi-class classification."""
 
     needs_all_bundles = True
 
@@ -9550,8 +9224,7 @@ class MulticlassEvaluator(Evaluator):
 
 
 def eval_config(task_id: str) -> dict:
-    """How the evaluated partition is read and scored: the evaluator kind, the
-    resampling rule, the segments and the evaluation specification."""
+    """Evaluator kind, resampling rule, segments and evaluation specification."""
     task = TASK_BY_ID[task_id]
     cfg = dict(task["eval"])
     if isinstance(cfg["blocks"], str):
@@ -9603,16 +9276,14 @@ def task_frame(ctx, partition: str) -> DataFrame:
 
 
 def evaluate_by_id(task_id: str, rid: str, smoke: bool) -> None:
-    """Read the frames of the task, build its evaluator and score the forwarded
-    models."""
+    """Read the frames of the task and score its forwarded models."""
     ctx = EvalContext(task_id, rid, smoke)
     ctx.config = EVAL_TASKS[task_id]
     run_evaluator(ctx)
 
 
 class CheckContext(EvalContext):
-    """A dataset without train rows. The model of another task scores its held-out
-    partition once; the rows go to the evaluation results under the check name."""
+    """A dataset without train rows, scored once by the model of another task."""
 
     def __init__(self, name: str, rid: str, smoke: bool = False):
         entry = CHECK_ONLY[name]
@@ -9641,8 +9312,7 @@ def validation_frame(ctx: ReproContext) -> DataFrame:
 
 
 def evaluate_check_only(name: str, rid: str, smoke: bool) -> None:
-    """Score a check-only dataset with the forwarded models of the task that scores
-    it. A disclosure only: the check has no approval."""
+    """Score a check-only dataset with the forwarded models of its scoring task."""
     ctx = CheckContext(name, rid, smoke)
     ctx.config = eval_config(ctx.spec_task_id)
     ctx.config["spec"] = {
@@ -9665,9 +9335,8 @@ def _evaluation_is_current(ctx) -> bool:
 
 
 def evaluation_is_current(task_id: str, rid: str, smoke: bool) -> bool:
-    """True when the task was evaluated earlier on the same partition with the same
-    frozen data, forwarded models and settings, its baseline row is still stored and
-    no model of it failed. A failed evaluation stores no metric, so it is run again."""
+    """True when the task was evaluated with the same data, models and settings and no
+    model of it failed."""
     return _evaluation_is_current(EvalContext(task_id, rid, smoke))
 
 
@@ -9711,7 +9380,6 @@ def run_evaluator(ctx) -> None:
 # COMMAND ----------
 
 # DBTITLE 1,Decisions and the rule table
-APPROVAL_CONTEXT_TABLE = "evaluation_run_context"
 DECISIONS = ("approved", "approved_with_conditions", "not_approved", "deferred")
 RESTRICTIONS = ("diagnostic_only", "offline_only")
 ROLES = ("selected", "runner_up", "baseline_fallback")
@@ -9719,8 +9387,7 @@ APPROVED = ("approved", "approved_with_conditions")
 BLOCKING_RULES = ("R03", "R05", "R07", "R15")
 DECIDER_ENGINE = "rule_engine"
 DECIDER_OWNER = "owner"
-# (rule id, class, description, parameter, default value); the knowledge corpus reads this
-# table as text, so it holds literal values only
+# literal values only: the knowledge corpus reads this table as text
 APPROVAL_RULES = (
     (
         "R01",
@@ -10200,8 +9867,7 @@ def _row_for(task, sel, rows, role, decision) -> dict:
 
 
 def _baseline_of(task, selection) -> dict:
-    """The forwarded baseline: the one named like the registry baseline, else the
-    only baseline row (a runner records its baseline under its own name)."""
+    """The forwarded baseline: the one with the registry name, else the only one."""
     bases = [s for s in selection if s["is_baseline"]]
     named = [s for s in bases if s["model_name"] == task["baseline"]]
     if named:
@@ -10214,8 +9880,7 @@ def _baseline_of(task, selection) -> dict:
 
 
 def recommend_task(task, selection, results, spec, reads) -> list:
-    """Rows for the selected candidate, the runner-up and the baseline fallback.
-    The selected candidate is the best forwarded candidate by validation rank."""
+    """Rows for the best candidate by validation rank, the runner-up and baseline."""
     by_model: dict = {}
     for r in results:
         by_model.setdefault(r["model_name"], []).append(r)
@@ -10310,12 +9975,9 @@ def approval_tuples(rows, rid, now, decided_by=DECIDER_ENGINE) -> list:
 
 def _loads(text, default):
     try:
-        return _json_text.loads(text) if text else default
+        return _json.loads(text) if text else default
     except ValueError:
         return default
-
-
-_OTHER_ECOSYSTEM_SUFFIX = OTHER_ECOSYSTEM_SUFFIXES
 
 
 def _bullets(items) -> list:
@@ -10335,7 +9997,7 @@ def _approval_rule_lines(spec_rows) -> list:
     return [
         "## rules",
         "",
-        markdown_table(
+        findings_table(
             ["rule", "class", "description", "parameter", "value"],
             [
                 (
@@ -10360,14 +10022,14 @@ def _approval_decision_lines(rows, chosen) -> list:
         counts[key] = counts.get(key, 0) + 1
     lines = ["## summary", ""]
     lines.append(
-        markdown_table(
+        findings_table(
             ["decision", "restriction", "tasks"],
             [(d, rs, n) for (d, rs), n in sorted(counts.items())],
         )
     )
     lines += ["", "## decisions", ""]
     lines.append(
-        markdown_table(
+        findings_table(
             [
                 "task",
                 "model",
@@ -10415,7 +10077,7 @@ def _approval_task_lines(r) -> list:
     )
     lines += ["", "### rules", ""]
     lines.append(
-        markdown_table(
+        findings_table(
             ["rule", "outcome", "detail"],
             [(x["rule"], x["outcome"], x["detail"]) for x in _loads(r["rules"], [])],
         )
@@ -10425,7 +10087,7 @@ def _approval_task_lines(r) -> list:
     if segments:
         lines += ["", "### segments", ""]
         lines.append(
-            markdown_table(
+            findings_table(
                 ["segment", "skill", "decision", "detail"],
                 [
                     (s["segment"], _number(s["skill"]), s["decision"], s["detail"])
@@ -10458,7 +10120,7 @@ def render_approval_findings(eco, rows, spec_rows, checks, stamp) -> str:
         lines += _approval_task_lines(r)
     lines += ["", "## check results", ""]
     lines.append(
-        markdown_table(
+        findings_table(
             ["component", "check", "status", "detail", "recorded"],
             [
                 (
@@ -10469,7 +10131,7 @@ def render_approval_findings(eco, rows, spec_rows, checks, stamp) -> str:
                     c["recorded_at"],
                 )
                 for c in sorted(checks, key=lambda c: str(c["recorded_at"]))
-                if not c["metric_name"].endswith(_OTHER_ECOSYSTEM_SUFFIX[eco])
+                if not c["metric_name"].endswith(OTHER_ECOSYSTEM_SUFFIXES[eco])
             ],
         )
     )
@@ -10840,7 +10502,7 @@ def _metric_table(selected, baseline, results) -> str:
         f"{selected['model_name']} validation",
         f"{baseline['model_name']} held-out",
     ]
-    return markdown_table(heads, rows)
+    return findings_table(heads, rows)
 
 
 def _intended_use_lines(task, selected) -> list:
@@ -10864,7 +10526,7 @@ def _card_segment_lines(segments) -> list:
         "",
         "## Segments",
         "",
-        markdown_table(
+        findings_table(
             ["segment", "skill", "decision", "detail"],
             [
                 (s["segment"], _number(s["skill"]), s["decision"], s["detail"])
@@ -10896,8 +10558,7 @@ def _card_closing_lines(task, baseline, limit) -> list:
 
 
 def render_model_card(task, selected, baseline, facts, spec, stamp) -> str:
-    """One card for an approved model, with its baseline fallback. `facts` holds
-    results, flags, eval_context, fit_context, params and extra lines."""
+    """One card for an approved model, with its baseline fallback."""
     rules = _loads(selected["rules"], [])
     conditions = _loads(selected["conditions"], [])
     segments = _loads(selected["segments"], [])
@@ -10974,9 +10635,7 @@ def render_model_card(task, selected, baseline, facts, spec, stamp) -> str:
 
 # DBTITLE 1,Registry constants
 LIFECYCLE = ("registered", "deprecated", "retired")
-# Recorded for each new version: the code of the training run (a commit), the data it
-# read, the model file and the task definition. Versions made before these columns
-# existed hold NULL in all of them and are reported as not recorded.
+# all NULL in a version made before these columns existed: reported as not recorded
 VERSION_FIELDS = (
     "code_version",
     "data_fingerprint",
@@ -11000,7 +10659,6 @@ LINK_FIELDS = (
 REPRODUCED = ("matched", "not_comparable")
 CHECK_PASSED = "passed"
 CHECK_FAILED = "failed"
-_OTHER_ECOSYSTEM = OTHER_ECOSYSTEM_SUFFIXES
 
 # COMMAND ----------
 
@@ -11027,8 +10685,7 @@ def card_path(ecosystem: str, task_id: str) -> str:
 
 
 def entries_without_card(rows, root: str) -> list:
-    """The (task, model, role) of each row that is not retired and has no card file.
-    A task that is not approved has no card, and its entries are retired."""
+    """The (task, model, role) of each row that is not retired and has no card file."""
     return [
         (r["task_id"], r["model_name"], r["role"])
         for r in rows
@@ -11067,8 +10724,7 @@ def _entry_fields(row, fit_versions, versions=None) -> dict:
 
 
 def registry_entries(approvals, fit_versions, versions=None) -> list:
-    """The approved selected model of each task and the baseline fallback of that
-    task, as registry fields. Nothing else may be registered."""
+    """The registry fields of each approved selected model and its baseline fallback."""
     out = []
     for sel in approvals:
         if sel["role"] != "selected" or sel["decision"] not in APPROVED:
@@ -11104,8 +10760,7 @@ def latest_versions(rows) -> dict:
 
 
 def _replaced_entries(latest, wanted) -> list:
-    """A retired version of each entry whose (task, role) the approval gives to
-    another model. Only the registry roles are replaced."""
+    """A retired version of each entry whose (task, role) now has another model."""
     taken = {
         (w["task_id"], w["role"]): w for w in wanted if w["role"] in REGISTRY_ROLES
     }
@@ -11143,8 +10798,7 @@ def _replaced_links(replaced_rows) -> dict:
 
 
 def withdrawn_changes(existing, approvals) -> dict:
-    """A lifecycle change that retires each entry of a task whose selected model the
-    owner does not approve any more."""
+    """The changes that retire each entry of a task that is no longer approved."""
     text = "approval withdrawn: {decision} (approval run {run_id})"
     reasons = {
         a["task_id"]: text.format(**a)
@@ -11161,11 +10815,8 @@ def withdrawn_changes(existing, approvals) -> dict:
 
 
 def plan_versions(existing, wanted, changes, rid, now) -> list:
-    """New registry rows only. A first entry is version 1. A changed link creates the
-    next version with the changed fields as reason, and a retired entry that is
-    wanted again is registered as the next version. A lifecycle change from `changes`
-    ({(task, model, role): {"status", "reason"}}) creates the next version too. A
-    version row is never edited."""
+    """New registry rows, never an edit: version 1, or the next one after a new link or
+    an entry of `changes` ({(task, model, role): {"status", "reason"}})."""
     latest = latest_versions(existing)
     replaced = _replaced_entries(latest, wanted)
     links = _replaced_links(replaced)
@@ -11230,15 +10881,13 @@ def plan_versions(existing, wanted, changes, rid, now) -> list:
 
 def task_spec_hash(task_id: str) -> str:
     """SHA-256 of the task definition (dataset, target, kind, baseline, metric)."""
-    text = _json_registry.dumps(TASK_BY_ID[task_id], sort_keys=True, default=str)
-    return _hashlib_registry.sha256(text.encode("utf-8")).hexdigest()
+    text = _json.dumps(TASK_BY_ID[task_id], sort_keys=True, default=str)
+    return _hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def data_fingerprint(task_id: str, version: int) -> str:
-    """A fingerprint of the frozen dataset at its Delta version: the row count, the
-    schema, and the sum of a hash of the partition and the target of every row. It
-    reads two columns. A changed or truncated dataset gives another value. The rows
-    are those of the task's dataset in its family table."""
+    """A fingerprint of the frozen dataset: row count, schema and a hash sum of the
+    partition and the target of every row."""
     task = TASK_BY_ID[task_id]
     full = ml_fqn(dataset_table(task["dataset_id"]), task["ecosystem"])
     df = spark.sql(f"SELECT * FROM {full} VERSION AS OF {int(version)}").filter(
@@ -11249,18 +10898,16 @@ def data_fingerprint(task_id: str, version: int) -> str:
         columns.append(F.col(task["target"]))
     hashed = F.pmod(F.xxhash64(*columns), F.lit(2147483647))
     row = df.agg(F.count(F.lit(1)).alias("n"), F.sum(hashed).alias("h")).first()
-    schema = _hashlib_registry.sha256(df.schema.json().encode("utf-8")).hexdigest()
+    schema = _hashlib.sha256(df.schema.json().encode("utf-8")).hexdigest()
     text = f"{row['n']}|{row['h']}|{schema}"
-    return _hashlib_registry.sha256(text.encode("utf-8")).hexdigest()[:32]
+    return _hashlib.sha256(text.encode("utf-8")).hexdigest()[:32]
 
 
 def artifact_digest(run_id: str) -> str:
     """SHA-256 of the stored model file of a run, read in blocks."""
-    import tempfile
-
-    with tempfile.TemporaryDirectory() as folder:
+    with _tempfile.TemporaryDirectory() as folder:
         path = download_artifact(artifact_uri(run_id), dst_path=folder)
-        digest = _hashlib_registry.sha256()
+        digest = _hashlib.sha256()
         with open(path, "rb") as handle:
             while block := handle.read(8 * 1024 * 1024):
                 digest.update(block)
@@ -11269,7 +10916,7 @@ def artifact_digest(run_id: str) -> str:
 
 def training_commit(run_id: str):
     """The git commit that MLflow recorded for the training run, or None."""
-    import mlflow
+    mlflow = library_module("mlflow")
 
     tags = mlflow.tracking.MlflowClient().get_run(run_id).data.tags
     return next((tags[t] for t in COMMIT_TAGS if tags.get(t)), None)
@@ -11277,8 +10924,6 @@ def training_commit(run_id: str):
 
 def version_fields_of(entry: dict) -> dict:
     """The four version fields of a new entry; each step prints its time."""
-    import time as _time_registry
-
     out = {}
     for name, step in (
         ("task_spec_hash", lambda: task_spec_hash(entry["task_id"])),
@@ -11289,18 +10934,17 @@ def version_fields_of(entry: dict) -> dict:
         ("artifact_sha256", lambda: artifact_digest(entry["mlflow_run_id"])),
         ("code_version", lambda: training_commit(entry["mlflow_run_id"])),
     ):
-        started = _time_registry.monotonic()
+        started = _time.monotonic()
         out[name] = step()
         print(
             f"  {entry['task_id']} {entry['model_name']} {name}: "
-            f"{_time_registry.monotonic() - started:.1f} s"
+            f"{_time.monotonic() - started:.1f} s"
         )
     return out
 
 
 def version_field_problems(rows) -> list:
-    """(task, model, role, version, what) for a row that holds some of the required
-    version fields but not all of them. A row with none is older than the fields."""
+    """(task, model, role, version, what) of a row with only some version fields."""
     problems = []
     for r in rows:
         held = [f for f in REQUIRED_VERSION_FIELDS if r.get(f)]
@@ -11318,8 +10962,7 @@ def versions_not_recorded(rows) -> int:
 
 
 def version_field_mismatches(rows) -> list:
-    """Recompute the fields of each row that holds them and list the differences.
-    The artifact is read again, so only rows with a recorded hash cost time."""
+    """Recompute the fields of each row that holds them and list the differences."""
     out = []
     for r in rows:
         if not r.get("data_fingerprint"):
@@ -11343,10 +10986,8 @@ def version_field_mismatches(rows) -> list:
 
 
 def planned_registry_problems(existing, planned, approvals) -> list:
-    """What the registry guards would find after the planned rows are written:
-    (task, what, detail) for every approved task without exactly one entry in each
-    registry role, every registered entry that differs from its approval row and
-    every registered entry of a task that is not approved."""
+    """(task, what, detail) of the problems the registry guards would find after the
+    planned rows are written."""
     latest = latest_versions([*existing, *planned])
     approved = {
         a["task_id"]
@@ -11388,20 +11029,19 @@ def environment_record() -> dict:
     return {
         "processor_type": _platform.machine(),
         "python_version": _platform.python_version(),
-        "library_versions": _json_registry.dumps(
+        "library_versions": _json.dumps(
             {name: library_version(name) for name in sorted(LIBRARIES)}, sort_keys=True
         ),
     }
 
 
 def reproduction_outcome(recorded, rescored, tolerance, comparable=True):
-    """(rescore status, relative gap) of one validation re-score against the
-    recorded validation value."""
+    """(rescore status, relative gap) of a re-score against the recorded value."""
     if not comparable:
         return "not_comparable", None
-    if recorded is None or not _math_registry.isfinite(recorded):
+    if recorded is None or not _math.isfinite(recorded):
         return "no_recorded_value", None
-    if rescored is None or not _math_registry.isfinite(rescored):
+    if rescored is None or not _math.isfinite(rescored):
         return "score_failed", None
     gap = abs(rescored - recorded) / max(abs(recorded), 1e-12)
     return ("matched" if gap <= tolerance else "not_matched"), gap
@@ -11441,16 +11081,14 @@ def _library_table(checks) -> str:
     for r in sorted(checks, key=lambda r: str(r["checked_at"])):
         by_type[r["processor_type"]] = r
     types = sorted(by_type)
-    versions = {
-        t: _json_registry.loads(by_type[t]["library_versions"] or "{}") for t in types
-    }
+    versions = {t: _json.loads(by_type[t]["library_versions"] or "{}") for t in types}
     names = sorted({n for v in versions.values() for n in v})
     header = ["item", *types]
     rows = [
         ("python", *[by_type[t]["python_version"] for t in types]),
         *[(n, *[versions[t].get(n) or "not installed" for t in types]) for n in names],
     ]
-    return markdown_table(header, rows)
+    return findings_table(header, rows)
 
 
 def _check_order(c) -> tuple:
@@ -11458,7 +11096,7 @@ def _check_order(c) -> tuple:
 
 
 def _registry_latest_table(latest) -> str:
-    return markdown_table(
+    return findings_table(
         [
             "task",
             "model",
@@ -11490,7 +11128,7 @@ def _registry_latest_table(latest) -> str:
 
 
 def _registry_history_table(registry) -> str:
-    return markdown_table(
+    return findings_table(
         ["task", "model", "role", "version", "lifecycle", "reason", "registered"],
         [
             (
@@ -11509,7 +11147,7 @@ def _registry_history_table(registry) -> str:
 
 
 def _reproducibility_table(current) -> str:
-    return markdown_table(
+    return findings_table(
         [
             "task",
             "model",
@@ -11548,7 +11186,7 @@ def _reproducibility_table(current) -> str:
 
 def _check_results_table(results, other_suffix) -> str:
     """The check rows of the notebooks of one stage, without the other ecosystems'."""
-    return markdown_table(
+    return findings_table(
         ["component", "check", "status", "detail", "recorded"],
         [
             (
@@ -11609,7 +11247,7 @@ def render_registry_findings(eco, registry, checks, results, stamp) -> str:
         "",
         "## check results",
         "",
-        _check_results_table(results, _OTHER_ECOSYSTEM[eco]),
+        _check_results_table(results, OTHER_ECOSYSTEM_SUFFIXES[eco]),
     ]
     return scrub_private("\n".join(lines))
 
@@ -11774,10 +11412,8 @@ def passed_checks(stored: list, entries: list) -> list:
 
 
 def reproduce_ecosystem(ecosystem: str, rid: str, redo: tuple = ()) -> list:
-    """Check rows for the latest version of every entry that is not retired. The rows
-    of a task are stored when the task ends. An entry that passed at the same version
-    on this processor type keeps its row, unless `redo` names its task or dataset. A
-    task that fails as a whole gets a failed row for each of its entries."""
+    """Check rows for the latest version of every entry that is not retired; a passed
+    entry keeps its row unless `redo` names its task or dataset."""
     latest = latest_versions(registry_rows(ecosystem))
     by_task: dict = {}
     for entry in latest.values():
@@ -11849,8 +11485,7 @@ def check_predicate(processor: str, keys) -> str:
 
 
 def record_checks(ecosystem: str, rows: list) -> None:
-    """Replace the check rows of these entries on this processor type; the rows of
-    other entries and of other processor types stay."""
+    """Replace only the check rows of these entries on this processor type."""
     if not rows:
         return
     cols = row_columns("registry_check", ecosystem=ecosystem)
@@ -11895,8 +11530,8 @@ def check_request(
         raise ValueError("give keys or a window")
     if (window_start or window_end) and not time_col:
         raise ValueError(f"{task_id} has no time column, so a window cannot be used")
-    start = _datetime.date.fromisoformat(window_start) if window_start else None
-    end = _datetime.date.fromisoformat(window_end) if window_end else None
+    start = _dt.date.fromisoformat(window_start) if window_start else None
+    end = _dt.date.fromisoformat(window_end) if window_end else None
     return cfg, time_col, start, end
 
 
@@ -11932,7 +11567,7 @@ def key_sample(df, key_cols: list, rows: int):
     bucket = F.pmod(
         F.xxhash64(*[F.col(c).cast("string") for c in key_cols]), F.lit(1_000_000)
     )
-    return df.filter(bucket < _math_request.ceil(rows / total * 1_000_000))
+    return df.filter(bucket < _math.ceil(rows / total * 1_000_000))
 
 
 # COMMAND ----------
@@ -11943,9 +11578,8 @@ def key_sample(df, key_cols: list, rows: int):
 def request_frame(
     ctx, cfg, task_id, keys, time_col, start, end, latest_days, row_limit=None
 ):
-    """The Spark frame of the request and its window. With `latest_days` and no
-    window, the window is the newest days of the data. A task without a time column
-    and without keys is sampled to `row_limit` rows before it is scored."""
+    """(Spark frame of the request, window); `latest_days` takes the newest days, a task
+    without time and keys is sampled to `row_limit` rows."""
     df = read_partitions(ctx, None)
     if cfg.get("history"):
         df = complete_load_features(df, ctx)
@@ -11956,7 +11590,7 @@ def request_frame(
     if latest_days and time_col and not (start or end):
         end = df.agg(F.max(F.to_date(F.col(time_col)))).first()[0]
         if end is not None:
-            start = end - _datetime.timedelta(days=latest_days - 1)
+            start = end - _dt.timedelta(days=latest_days - 1)
     if time_col and start:
         df = df.filter(F.to_date(F.col(time_col)) >= F.lit(start.isoformat()))
     if time_col and end:
@@ -11970,8 +11604,7 @@ def request_frame(
 
 
 def request_positions(frame, row_keys_list, time_col, start, end, row_limit):
-    """Positions of the frame rows inside the window. With `row_limit` only the
-    last rows are kept, in time order (key order without a time column)."""
+    """Positions of the rows inside the window; `row_limit` keeps only the last ones."""
     keep = np.ones(len(frame), dtype=bool)
     if time_col:
         day = pd.to_datetime(frame[time_col], errors="coerce").dt.date
@@ -11995,8 +11628,7 @@ def request_positions(frame, row_keys_list, time_col, start, end, row_limit):
 
 
 def _request_scores(raw):
-    """The median and the 10% and 90% quantile of a prediction: a dict of quantile
-    predictions, or one array of point predictions (no interval, so NaN)."""
+    """(median, 10%, 90% quantile) of a prediction; NaN interval for points."""
     if isinstance(raw, dict):
         median = np.asarray(raw[0.5], dtype="float64")
         low = np.asarray(raw[0.1], dtype="float64")
@@ -12113,8 +11745,7 @@ def default_task_ids() -> list:
 
 
 def score_default_request(task_id: str, rid: str, request_id: str = "") -> dict:
-    """The default request of one task: the newest DEFAULT_WINDOW_DAYS days, all keys,
-    at most DEFAULT_ROW_LIMIT rows, REQUEST_LIMIT_SECONDS at most."""
+    """The default request of one task: the newest days, all keys, limited rows."""
     with candidate_guard(
         f"request {task_id}", REQUEST_LIMIT_SECONDS, REQUEST_STACK_SECONDS
     ):
@@ -12136,16 +11767,15 @@ def score_default_request(task_id: str, rid: str, request_id: str = "") -> dict:
 
 
 def score_default_requests(rid: str):
-    """One request per tabular task: the newest DEFAULT_WINDOW_DAYS days, all keys,
-    at most DEFAULT_ROW_LIMIT rows. A task that fails is listed; the others run."""
+    """The default request of every tabular task; a task that fails is listed."""
     results, failed = [], []
     for task_id in default_task_ids():
         require_spark_session(task_id)
-        started = _time_request.monotonic()
+        started = _time.monotonic()
         try:
             out = score_default_request(task_id, rid)
             results.append(out)
-            took = _time_request.monotonic() - started
+            took = _time.monotonic() - started
             print(f"OK   {task_id}: {out['rows']} row(s) in {took:.0f} s")
         # a failed task is listed and the others run
         except Exception as exc:
@@ -12227,7 +11857,7 @@ def psi(expected, actual) -> float:
 
 
 def psi_level(value, spec: dict) -> str:
-    if value is None or not _math_operate.isfinite(value):
+    if value is None or not _math.isfinite(value):
         return "not_applicable"
     if value >= spec["psi_flag"]:
         return "flag"
@@ -12235,7 +11865,7 @@ def psi_level(value, spec: dict) -> str:
 
 
 def null_level(increase_pp, spec: dict) -> str:
-    if increase_pp is None or not _math_operate.isfinite(increase_pp):
+    if increase_pp is None or not _math.isfinite(increase_pp):
         return "not_applicable"
     return "flag" if increase_pp >= spec["null_rate_increase_pp"] else "ok"
 
@@ -12272,9 +11902,7 @@ def _is_number(series: pd.Series) -> bool:
 
 
 def _is_date(series: pd.Series) -> bool:
-    """Text is read as dates only when it parses as dates. A window that is mostly
-    text (a contig such as `X`) stays numbers and its text counts as missing; it is not
-    turned into dates, which made every value missing."""
+    """True when nearly every value of the text parses as a date."""
     non_null = series.dropna()
     parsed = pd.to_datetime(non_null, errors="coerce", format="mixed")
     return bool(parsed.notna().mean() >= 0.95)
@@ -12331,8 +11959,8 @@ def profile_series(subject: str, series: pd.Series, spec: dict) -> dict:
         row = _profile_row(subject, "categorical", n, nulls / n if n else None)
         top = pd.Series(text).value_counts().head(spec["max_categories"])
         levels = [str(i) for i in top.index]
-        row["bin_edges"] = _json_operate.dumps(levels)
-        row["bin_shares"] = _json_operate.dumps(_level_shares(text, levels))
+        row["bin_edges"] = _json.dumps(levels)
+        row["bin_shares"] = _json.dumps(_level_shares(text, levels))
         return row
     values = numeric_array(series)
     finite = values[np.isfinite(values)]
@@ -12342,8 +11970,8 @@ def profile_series(subject: str, series: pd.Series, spec: dict) -> dict:
     cuts = np.linspace(0.0, 1.0, spec["reference_bins"] + 1)[1:-1]
     edges = np.unique(np.quantile(finite, cuts))
     row["min_value"], row["max_value"] = float(finite.min()), float(finite.max())
-    row["bin_edges"] = _json_operate.dumps(edges.tolist())
-    row["bin_shares"] = _json_operate.dumps(_numeric_shares(finite, edges))
+    row["bin_edges"] = _json.dumps(edges.tolist())
+    row["bin_shares"] = _json.dumps(_numeric_shares(finite, edges))
     return row
 
 
@@ -12378,14 +12006,13 @@ def _result(kind, subject, value, level, ref, n_window, detail, spec=None) -> di
 
 
 def compare_series(ref: dict, subject: str, series: pd.Series, spec: dict, prefix=""):
-    """Result rows of one column or of the predictions against the reference. The
-    kinds are `feature_drift`, `null_rate` and one informational check; the
-    prediction kinds carry the prefix `prediction_`."""
+    """Result rows of one column, or of the predictions (prefix `prediction_`), against
+    the reference."""
     drift = "prediction_drift" if prefix else "feature_drift"
     nulls = f"{prefix}null_rate"
     n = len(series)
-    shares = _json_operate.loads(ref["bin_shares"])
-    edges = _json_operate.loads(ref["bin_edges"])
+    shares = _json.loads(ref["bin_shares"])
+    edges = _json.loads(ref["bin_edges"])
     if ref["value_kind"] == "categorical":
         text, null_count = level_values(series)
         actual = _level_shares(text, edges)
@@ -12447,8 +12074,7 @@ def compare_series(ref: dict, subject: str, series: pd.Series, spec: dict, prefi
 
 
 def compare_window(ref_by_subject: dict, features, prediction, spec: dict) -> list:
-    """All result rows of one window; a column without a reference row is not
-    applicable, and a model without feature columns says so."""
+    """All result rows of one window; no reference row means not applicable."""
     rows = []
     for column in features.columns:
         ref = ref_by_subject.get(column)
@@ -12492,19 +12118,17 @@ def compare_window(ref_by_subject: dict, features, prediction, spec: dict) -> li
 
 
 def relative_degradation(held_out_value, validation_value, higher: bool):
-    """Relative worsening from the validation value to the held-out value; positive
-    means worse. None when a value is missing or the validation value is zero."""
+    """Relative worsening from validation to held-out (positive is worse) or None."""
     if held_out_value is None or validation_value is None:
         return None
     t, v = float(held_out_value), float(validation_value)
-    if not (_math_operate.isfinite(t) and _math_operate.isfinite(v)) or v == 0:
+    if not (_math.isfinite(t) and _math.isfinite(v)) or v == 0:
         return None
     return ((v - t) if higher else (t - v)) / abs(v)
 
 
 def performance_result(approval: dict, limit: float) -> dict:
-    """The result row of the degradation check of one registered model. It reads
-    the recorded evaluation and approval values only."""
+    """The degradation check row of one registered model, from recorded values only."""
     higher = TASK_BY_ID[approval["task_id"]]["higher_is_better"]
     value = relative_degradation(
         approval["evaluated_value"], approval["validation_value"], higher
@@ -12537,7 +12161,7 @@ def performance_result(approval: dict, limit: float) -> dict:
 
 def rule_detail(approval: dict, rule_id: str):
     """The recorded text of one rule on the approval row, or None."""
-    for r in _json_operate.loads(approval.get("rules") or "[]"):
+    for r in _json.loads(approval.get("rules") or "[]"):
         if r.get("rule") == rule_id:
             return r.get("detail") or None
     return None
@@ -12555,8 +12179,7 @@ def _trigger(kind, source, condition, detail, value=None, threshold=None) -> dic
 
 
 def build_triggers(approval, results, current_frozen, limit) -> list:
-    """Trigger records of one registered model. A trigger is a record only: it never
-    changes a decision, a status or a model."""
+    """Trigger records of one registered model; a trigger changes nothing."""
     out = []
     perf = [
         r for r in results if r["check_kind"] == "performance" and r["level"] == "flag"
@@ -12708,8 +12331,7 @@ def stored_models(ecosystem: str) -> set:
 
 
 def remove_rows_without_entry(ecosystem: str) -> list:
-    """Delete the rows of every model that is not a current operate entry (a model
-    that the registry retired). Returns the (task, model) pairs removed."""
+    """Delete the rows of retired models; returns the (task, model) pairs removed."""
     stored = stored_models(ecosystem)
     if not stored:
         return []
@@ -12760,7 +12382,6 @@ def entry_predicate(entry: dict, extra: str = "") -> str:
 
 # DBTITLE 1,Monitoring findings text
 MAX_FINDING_ROWS = 500
-_OTHER_ECOSYSTEM_OPERATE = OTHER_ECOSYSTEM_SUFFIXES
 
 
 def _level_counts(results) -> dict:
@@ -12798,7 +12419,7 @@ def _reference_table(reference) -> str:
         )
         for (task, model), items in sorted(by_entry.items())
     ]
-    return markdown_table(
+    return findings_table(
         ["task", "model", "version", "frozen version", "columns", "reference rows"],
         rows,
     )
@@ -12811,7 +12432,7 @@ def _level_table(results) -> str:
         w = worst.get((task, model, window))
         subject, value = (w["subject"], _number(w["value"])) if w else ("", "")
         rows.append((task, model, window, *[c[lv] for lv in LEVELS], subject, value))
-    return markdown_table(
+    return findings_table(
         ["task", "model", "window", *LEVELS, "worst PSI subject", "worst PSI"], rows
     )
 
@@ -12822,7 +12443,7 @@ def _flag_table(results) -> list:
         key=lambda r: (r["level"] != "flag", r["task_id"], r["window_id"]),
     )
     shown = flagged[:MAX_FINDING_ROWS]
-    table = markdown_table(
+    table = findings_table(
         [
             "task",
             "model",
@@ -12859,7 +12480,7 @@ def _flag_table(results) -> list:
 
 
 def _monitoring_settings_table(spec) -> str:
-    return markdown_table(
+    return findings_table(
         ["parameter", "value", "description", "recorded"],
         [
             (
@@ -12874,7 +12495,7 @@ def _monitoring_settings_table(spec) -> str:
 
 
 def _stored_prediction_table(predictions) -> str:
-    return markdown_table(
+    return findings_table(
         ["task", "model", "window", "rows"],
         [
             (c["task_id"], c["model_name"], c["window_id"], c["rows"])
@@ -12887,7 +12508,7 @@ def _stored_prediction_table(predictions) -> str:
 
 
 def _performance_table(results) -> str:
-    return markdown_table(
+    return findings_table(
         ["task", "model", "metric", "degradation", "limit", "level", "detail"],
         [
             (
@@ -12906,7 +12527,7 @@ def _performance_table(results) -> str:
 
 
 def _trigger_table(triggers) -> str:
-    return markdown_table(
+    return findings_table(
         [
             "task",
             "model",
@@ -12934,9 +12555,7 @@ def _trigger_table(triggers) -> str:
 
 
 def render_monitoring_findings(eco, data: dict, stamp: str) -> str:
-    """The monitoring record of one ecosystem as markdown. `data` holds the rows of
-    the spec, the reference profile, the prediction counts, the results, the
-    triggers and the check results."""
+    """The monitoring record of one ecosystem as markdown, from the rows in `data`."""
     results = data["results"]
     models = {(r["task_id"], r["model_name"]) for r in data["reference"]}
     lines = [
@@ -12990,7 +12609,7 @@ def render_monitoring_findings(eco, data: dict, stamp: str) -> str:
         "",
         "## check results",
         "",
-        _check_results_table(data["checks"], _OTHER_ECOSYSTEM_OPERATE[eco]),
+        _check_results_table(data["checks"], OTHER_ECOSYSTEM_SUFFIXES[eco]),
     ]
     return scrub_private("\n".join(lines))
 
@@ -13058,8 +12677,7 @@ def sample_positions(n: int, cap: int) -> np.ndarray:
 
 
 def row_keys(cfg: dict, frame: pd.DataFrame) -> list:
-    """The key columns of each row joined by a bar; the row number if a key column
-    is not in the frame."""
+    """The key columns of each row joined by a bar, or the row number."""
     spec = cfg["spec"]
     cols = key_columns(cfg)
     if "step_col" in spec:
@@ -13078,8 +12696,7 @@ def row_keys(cfg: dict, frame: pd.DataFrame) -> list:
 
 
 def monitored_columns(kind: str, ctx, evaluator, frame: pd.DataFrame) -> list:
-    """The model input columns present in the window frame. A kind without such
-    columns (reconstruction) has none."""
+    """The model input columns present in the window frame."""
     spec = evaluator.spec
     if kind == "pumped":
         return [c for c in spec["state_cols"] if c in frame.columns]
@@ -13103,7 +12720,7 @@ def monitored_columns(kind: str, ctx, evaluator, frame: pd.DataFrame) -> list:
 
 def sequence_top_items(bundle, frame: pd.DataFrame) -> np.ndarray:
     """The item the sequence network ranks first after each event."""
-    import torch
+    torch = library_module("torch")
 
     history = item_history(frame, bundle.item_ids, *bundle.cols[:3])
 
@@ -13148,8 +12765,7 @@ def chunked_risk(bundle, frame: pd.DataFrame) -> np.ndarray:
 
 
 def predict_window(kind: str, evaluator, bundle):
-    """(numeric predictions, text predictions, row keys) of the window frame. One of
-    the first two is None. Row keys are None where the frame rows carry them."""
+    """(numeric predictions or None, text predictions or None, row keys or None)"""
     frame = evaluator.frames["eval"]
     if kind == "reconstruction":
         return _reconstruction_predictions(evaluator, bundle)
@@ -13273,9 +12889,7 @@ ENTRY_KEY = ("task_id", "model_name", "registry_version")
 
 
 def _key_set(table: str, eco: str, columns: tuple, condition=None) -> set:
-    """The distinct values of the columns in a model table, read once per session.
-    A row written later is not in the set, so a check can only ask for work again,
-    never skip work that is missing."""
+    """The distinct values of the columns in a model table, read once per session."""
 
     def read() -> set:
         if not spark.catalog.tableExists(model_fqn(table, eco)):
@@ -13312,8 +12926,7 @@ def predictions_exist(entry: dict, window_id: str) -> bool:
 
 
 def profile_is_current(entry: dict) -> bool:
-    """True when the reference profile of the registered version is stored at the
-    frozen version, with the predictions of the train window."""
+    """True when the profile and the predictions of this version are stored."""
     eco = TASK_BY_ID[entry["task_id"]]["ecosystem"]
     if not spark.catalog.tableExists(model_fqn("reference_profile", eco)):
         return False
@@ -13330,8 +12943,7 @@ def profile_is_current(entry: dict) -> bool:
 
 
 def window_is_current(entry: dict, window_id: str) -> bool:
-    """True when the window has monitoring results of the registered version and its
-    predictions. The results are written last, so they show a finished window."""
+    """True when the window has monitoring results and predictions of this version."""
     eco = TASK_BY_ID[entry["task_id"]]["ecosystem"]
     results = _key_set(
         "monitoring_results",
@@ -13347,8 +12959,7 @@ def window_is_current(entry: dict, window_id: str) -> bool:
 
 
 def profile_entry(entry: dict, rid: str, spec: dict, redo: bool = False) -> dict:
-    """Profile the train window of one registered model and store its predictions
-    and its reference profile. A stored profile of the same version is kept."""
+    """Store the train predictions and the reference profile of one registered model."""
     eco = TASK_BY_ID[entry["task_id"]]["ecosystem"]
     if not redo and profile_is_current(entry):
         OPERATE_SKIPPED.append(f"{entry['task_id']} (profile)")
@@ -13378,9 +12989,8 @@ def reference_by_subject(ecosystem: str, entry: dict) -> dict:
 
 
 def monitor_entry(entry: dict, rid: str, spec: dict, redo: bool = False) -> dict:
-    """Score the validation and held-out windows of one registered model, store the
-    predictions and compare each window with the recorded reference profile. A window
-    already monitored at the same version is kept."""
+    """Score the validation and held-out windows of one registered model and compare
+    them with the reference profile; a window of the same version is kept."""
     eco = TASK_BY_ID[entry["task_id"]]["ecosystem"]
     reference = reference_by_subject(eco, entry)
     if not reference:
@@ -13424,10 +13034,8 @@ def monitor_entry(entry: dict, rid: str, spec: dict, redo: bool = False) -> dict
 
 
 def operate_ecosystem(ecosystem: str, rid: str, step: str, redo: tuple = ()) -> list:
-    """Run `profile_entry` or `monitor_entry` for every registered selected model of
-    the ecosystem. A model that fails is listed; the others still run. Work stored
-    at the same registered and frozen version is kept unless `redo` names the task or
-    its dataset."""
+    """Run `profile_entry` or `monitor_entry` for every selected model of the ecosystem;
+    stored work is kept unless `redo` names the task or its dataset."""
     rows = read_model("monitoring_spec", ecosystem=ecosystem).collect()
     spec = operate_spec_from_rows([r.asDict() for r in rows])
     run = profile_entry if step == "profile" else monitor_entry

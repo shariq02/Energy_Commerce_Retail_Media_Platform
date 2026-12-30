@@ -12,8 +12,9 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** exploratory analysis of the genomics data in one notebook. Each section profiles one group of
-# MAGIC tables and writes its findings to `src/schemas/profiling/<source>.md` (one section key per group).
+# MAGIC **Purpose:** exploratory analysis of the genomics data in one notebook. Each
+# MAGIC section profiles one group of tables and writes its findings to
+# MAGIC `src/schemas/profiling/<source>.md` (one section key per group).
 
 # COMMAND ----------
 
@@ -24,18 +25,14 @@
 # MAGIC %md
 # MAGIC ## EDA -- GENOMICS VARIANT LABEL AND BALANCE
 # MAGIC
-# MAGIC **Purpose:** Profile `variant_profile` and
-# MAGIC `clinvar_classification_change` in genomics Gold: nulls, constant columns, key,
-# MAGIC the label text and the class flags, class balance, review quality against the
-# MAGIC class, flag and score association with the class, snapshot history and the
-# MAGIC variants whose term changed -- as evidence.
+# MAGIC **Purpose:** Profile `variant_profile` and `clinvar_classification_change`:
+# MAGIC nulls, constant columns, key, class balance, review quality, flag and score
+# MAGIC association with the class, snapshot history and changed variants.
 
 # COMMAND ----------
 
 # DBTITLE 1,Configuration, tables and standard profile
-from pyspark.sql import functions as F
 
-CATALOG = "energy_commerce_retail_media"
 SCHEMA = "genomics_gold"
 SOURCE = "genomics"
 NB_KEY = "01_variant_label_and_balance"
@@ -48,7 +45,7 @@ POSITIVE = "is_pathogenic"
 NEGATIVE = "is_benign"
 CLASS_FLAGS = (POSITIVE, NEGATIVE, "is_vus", "has_no_review_stars")
 OWN_LABEL_COLUMNS = {LABEL_TEXT, *CLASS_FLAGS}
-print(f"OK  repo root: {_repo_root()}")
+print(f"OK  repo root: {repo_root()}")
 print(f"OK  profiling directory: {_profiling_dir()}")
 FRAMES, *STD = open_group(CATALOG, SCHEMA, TABLES, coverage=False)
 KINDS, PROFILES, KEYS, BOOLEANS, NUMERICS, COVERAGE = STD
@@ -361,16 +358,13 @@ export_group(
 # MAGIC %md
 # MAGIC ## EDA -- GENOMICS VARIANT FEATURE TABLES
 # MAGIC
-# MAGIC **Purpose:** Profile the variant feature tables of genomics Gold
-# MAGIC (`variant_profile`, `structural_variant_profile`): nulls, constant
-# MAGIC columns, key, rates per column kind, coverage by source, and which flags and
-# MAGIC scores carry the pathogenic or benign class of `variant_profile` -- as
-# MAGIC evidence.
+# MAGIC **Purpose:** Profile the variant feature tables (`variant_profile`,
+# MAGIC `structural_variant_profile`): nulls, constant columns, key, rates per column
+# MAGIC kind, coverage by source, and the flags and scores that carry the class.
 
 # COMMAND ----------
 
 # DBTITLE 1,Configuration, tables, standard profile and null-rate bands
-CATALOG = "energy_commerce_retail_media"
 SCHEMA = "genomics_gold"
 SOURCE = "genomics"
 NB_KEY = "02_variant_features"
@@ -485,16 +479,13 @@ export_group(
 # MAGIC %md
 # MAGIC ## EDA -- GENOMICS GENE TABLES
 # MAGIC
-# MAGIC **Purpose:** Profile the gene tables of genomics Gold (`gene_profile`,
-# MAGIC `relation_record`): nulls, constant columns,
-# MAGIC key, rates per column kind, coverage by source, the genes each table covers,
-# MAGIC the diseases per gene, and which gene columns carry the pathogenic or benign
-# MAGIC class of the variants of the gene -- as evidence.
+# MAGIC **Purpose:** Profile the gene tables (`gene_profile`, `relation_record`): nulls,
+# MAGIC constant columns, key, rates per column kind, coverage by source, genes covered,
+# MAGIC diseases per gene and the gene columns that carry the variant class.
 
 # COMMAND ----------
 
 # DBTITLE 1,Configuration, tables, standard profile and gene coverage
-CATALOG = "energy_commerce_retail_media"
 SCHEMA = "genomics_gold"
 SOURCE = "genomics"
 NB_KEY = "03_gene_tables"
@@ -621,13 +612,9 @@ export_group(
 # MAGIC %md
 # MAGIC ## EDA -- GENOMICS DISEASE, DRUG, PROTEIN AND OTHER ENTITY TABLES
 # MAGIC
-# MAGIC **Purpose:** Profile the entity tables of genomics Gold (`disease_profile`,
-# MAGIC `drug_profile`, `protein_profile`, `transcript_profile`, `epitope_profile`,
-# MAGIC `genetic_test_profile`, `clinical_trial_profile`,
-# MAGIC `clinical_trial_outcome_record`, `entity_article_link`,
-# MAGIC `article_lead_component`): nulls, constant columns,
-# MAGIC key, rates per column kind, coverage by source, the fill of the link columns,
-# MAGIC date-like columns and the shape of the text columns -- as evidence.
+# MAGIC **Purpose:** Profile the disease, drug, protein, transcript, epitope, test,
+# MAGIC trial and article-link tables: nulls, constant columns, key, rates per column
+# MAGIC kind, coverage by source, link fill, date-like and text columns.
 
 # COMMAND ----------
 
@@ -661,16 +648,13 @@ run_groups(
 # MAGIC %md
 # MAGIC ## EDA -- GENOMICS CANCER AND SOMATIC TABLES
 # MAGIC
-# MAGIC **Purpose:** Profile the cancer tables of genomics Gold (`cell_line_profile`,
-# MAGIC `tumor_sample_profile`, `somatic_mutation_profile`, `somatic_site_profile`):
-# MAGIC nulls, constant columns, key, rates per column kind, coverage by source, the
-# MAGIC fill of the link columns, mutations per sample and per gene, and consistency
-# MAGIC checks inside the somatic mutation rows -- as evidence.
+# MAGIC **Purpose:** Profile the cancer tables (cell line, tumor sample, somatic
+# MAGIC mutation and somatic site): nulls, constant columns, key, link fill, mutations
+# MAGIC per sample and per gene, and consistency checks of the mutation rows.
 
 # COMMAND ----------
 
 # DBTITLE 1,Configuration, tables, standard profile and mutations per sample and gene
-CATALOG = "energy_commerce_retail_media"
 SCHEMA = "genomics_gold"
 SOURCE = "genomics"
 NB_KEY = "05_cancer_and_somatic"
@@ -790,17 +774,13 @@ export_group(
 # MAGIC %md
 # MAGIC ## EDA -- GENOMICS BENCHMARK TABLES
 # MAGIC
-# MAGIC **Purpose:** Profile the benchmark tables of genomics Gold
-# MAGIC (`benchmark_variant`, `dms_assay`, `dms_assay_mutant`,
-# MAGIC `embedding_split`): nulls, constant columns, key, rates per column kind,
-# MAGIC coverage by source, label balance per split, keys that sit in more than one
-# MAGIC split, overlap with the labelled ClinVar variants, and the assay rows against
-# MAGIC their mutant rows -- as evidence.
+# MAGIC **Purpose:** Profile the benchmark tables (`benchmark_variant`, `dms_assay`,
+# MAGIC `dms_assay_mutant`, `embedding_split`): nulls, constant columns, key, coverage,
+# MAGIC label balance per split, keys in more than one split and assay rows.
 
 # COMMAND ----------
 
 # DBTITLE 1,Configuration, tables, standard profile and label balance per split
-CATALOG = "energy_commerce_retail_media"
 SCHEMA = "genomics_gold"
 SOURCE = "genomics"
 NB_KEY = "06_benchmarks"
@@ -967,16 +947,13 @@ export_group(
 # MAGIC %md
 # MAGIC ## EDA -- GENOMICS RELATIONSHIPS AND FINDINGS
 # MAGIC
-# MAGIC **Purpose:** Cross-table checks over the genomics Gold tables. It checks that
-# MAGIC the schema holds exactly the tables the EDA notebooks cover, matches every key
-# MAGIC column to its parent table (orphans, repeated parent keys), profiles the two
-# MAGIC multi-value tables and measures how many cells hold more than one value --
-# MAGIC as evidence.
+# MAGIC **Purpose:** Cross-table checks of the genomics Gold tables: table coverage,
+# MAGIC key columns against parent tables, the two multi-value tables and cells with
+# MAGIC more than one value.
 
 # COMMAND ----------
 
 # DBTITLE 1,Configuration, schema check, tables and standard profile
-CATALOG = "energy_commerce_retail_media"
 SCHEMA = "genomics_gold"
 SOURCE = "genomics"
 NB_KEY = "07_relationships_and_findings"
@@ -1020,9 +997,7 @@ EXTRA_LINKS = [
     ("structural_variant_profile", "overlapping_gene_key", "gene_profile", "gene_key"),
     ("dms_assay_mutant", "assay_id", "dms_assay", "assay_id"),
 ]
-# `gene_disease_profile` has no writer any more: `relation_record` holds its rows. It
-# stays in the schema until it is dropped, so the check below accepts it as covered and
-# accepts its absence.
+# `gene_disease_profile` has no writer: `relation_record` holds its rows.
 RETIRED = ["gene_disease_profile"]
 IN_SCHEMA = sorted(
     r["tableName"] for r in spark.sql(f"SHOW TABLES IN {CATALOG}.{SCHEMA}").collect()
@@ -1121,7 +1096,7 @@ FIGURES = (
     if drawn
     else []
 )
-inventory = md_table(
+inventory = markdown_table(
     ("table", "rows", "columns"),
     [(n, f"{ROWS[n]:,}", len(FRAMES_ALL[n].columns)) for n in ALL_TABLES],
 )
@@ -1136,7 +1111,7 @@ link_rows = [
     )
     for k, m in MATCHES.items()
 ]
-link_table = md_table(
+link_table = markdown_table(
     ("child", "parent", "distinct keys", "orphans", "match rate", "parent repeats"),
     link_rows,
 )

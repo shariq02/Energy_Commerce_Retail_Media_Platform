@@ -12,22 +12,9 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** baseline and candidates of every task of the task file on the frozen
-# MAGIC datasets (train and validation partitions only), one cell per paradigm. A task that
-# MAGIC fails does not stop the others; the cell after the training fails the run when any
-# MAGIC task failed. Each model is stored when it ends. A task that finished earlier with
-# MAGIC the same frozen data and the same task file entry is skipped, and an interrupted task
-# MAGIC continues with its missing models (RETRAIN names what trains again). A Spark session
-# MAGIC that ends is replaced. The findings of each ecosystem are written after the
-# MAGIC training. The candidate gate then checks the
-# MAGIC candidate record, chooses per task the models forwarded for evaluation on the test
-# MAGIC partition (the best candidates by the primary validation metric whose fitted
-# MAGIC artifact was stored, plus the baseline) and writes the candidate record of each
-# MAGIC ecosystem to the repository as markdown. Hard failures of the gate: a task without a
-# MAGIC baseline, results at a version other than the frozen one, a task without a
-# MAGIC candidate, a regression candidate without skill, a forwarded candidate without a
-# MAGIC stored artifact. Failed and skipped candidates are reported, not failed. A smoke run
-# MAGIC ends before the gate, because the gate reads the full record.
+# MAGIC **Purpose:** train the baseline and the candidates of every task on the frozen
+# MAGIC datasets, then choose the models that go to the evaluation and write the findings.
+# MAGIC A finished task is skipped; RETRAIN names what trains again.
 
 # COMMAND ----------
 
@@ -38,8 +25,7 @@
 
 # DBTITLE 1,Run settings (SMOKE = short test on a small sample; RETRAIN = what trains again)
 SMOKE = False
-# (): only what is missing or out of date trains. ("dataset",) or ("dataset.task",):
-# these train from the beginning at each start of the notebook. ("all",): everything.
+# (): what is missing or out of date; ("dataset",) or ("dataset.task",): these; ("all",)
 RETRAIN = ()
 
 # COMMAND ----------
@@ -145,11 +131,6 @@ if SMOKE:
     dbutils.notebook.exit(
         "smoke run: the gate checks the full record and runs in a full run only"
     )
-
-# COMMAND ----------
-
-# DBTITLE 1,Imports
-import os as _os
 
 # COMMAND ----------
 

@@ -12,17 +12,9 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** score a window of one task with the registered selected model and
-# MAGIC write one row per scored row, with a request id, to `scoring_requests`. A request
-# MAGIC carries keys and a window, never feature values: the rows are read from the
-# MAGIC frozen dataset and prepared as the evaluation does. It is a replay of stored
-# MAGIC data in batch; no endpoint is involved. Without keys and a window, the default
-# MAGIC request scores the newest day (at most 100 rows) of the task in `task_id`, or of
-# MAGIC every tabular task of the energy and commerce ecosystems when `task_id` is empty.
-# MAGIC Settings, all optional, in the settings cell: `TASK_ID`, `KEYS` (key columns and
-# MAGIC values), `WINDOW_START` and `WINDOW_END` (dates, only for a task with a time
-# MAGIC column), `REQUEST_ID` (empty gives a new one). Run on the compute type of the
-# MAGIC registered model.
+# MAGIC **Purpose:** score stored rows of one task with its registered model and write them
+# MAGIC to `scoring_requests`. The default request scores the newest day (at most 100
+# MAGIC rows). Run on the compute type of the registered model.
 
 # COMMAND ----------
 

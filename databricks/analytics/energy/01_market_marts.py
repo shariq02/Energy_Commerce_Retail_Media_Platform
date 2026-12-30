@@ -12,11 +12,9 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** 7 `energy_analytics` tables from Gold: generation by carrier per
-# MAGIC day, price statistics and price formation per day (`market_price_daily`), one
-# MAGIC row per market window, negative price events, cross-border trade, grid
-# MAGIC interventions per operator and day and forecast errors per day, against a simple
-# MAGIC baseline. Values come from `analytics_rules.yml`.
+# MAGIC **Purpose:** 7 `energy_analytics` tables: generation by carrier, daily prices,
+# MAGIC market windows, negative price events, cross-border trade, grid interventions and
+# MAGIC forecast errors. The limits come from `analytics_rules.yml`.
 
 # COMMAND ----------
 
@@ -139,8 +137,6 @@ TABLES["market_timeseries"] = (add_provenance(market_timeseries, SOURCE, RID), W
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- market_price_daily (price statistics, price against load)
-# One row per market area, day and resolution: the price statistics of the priced
-# windows and the day sums of the market window table.
 percentiles = RULES["price_percentiles"]
 price_statistics = (
     market_price.groupBy(*DAY)
@@ -331,8 +327,7 @@ TABLES["grid_intervention_daily"] = (
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- forecast windows with their actual and baseline values
-# A scope without an actual value of its own takes the sum of its parts. The baseline
-# is the actual value of the same local time some days before.
+# Baseline: the actual value of the same local time some days before.
 window_key = [
     "source_system",
     "market_area_code",
@@ -380,8 +375,6 @@ forecast_window = forecast_window.join(baseline, [*series, "_local_time"], "left
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- forecast_accuracy (errors of the matched windows per day)
-# The sums and errors use only windows with a forecast and an actual value; the
-# baseline and the forecast are compared on the windows that have all three values.
 forecast_mwh, actual_mwh = F.col("energy_mwh"), F.col("actual_energy_mwh")
 error = forecast_mwh - actual_mwh
 baseline_error = F.when(error.isNotNull(), F.col("_baseline_mwh") - actual_mwh)

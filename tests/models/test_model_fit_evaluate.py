@@ -870,10 +870,11 @@ def _row(
     }
 
 
-def test_markdown_table_escapes_pipes_and_newlines(c):
-    out = c["markdown_table"](["a", "b"], [("x|y", "line1\nline2")])
+def test_findings_table_escapes_pipes_and_newlines_and_cuts_a_long_cell(c):
+    out = c["findings_table"](["a", "b"], [("x|y", "line1\nline2"), ("z", "w" * 500)])
     assert out.splitlines()[0] == "| a | b |"
     assert out.splitlines()[2] == "| x/y | line1 line2 |"
+    assert len(out.splitlines()[3]) < 200
 
 
 def test_findings_list_baseline_candidates_failures_and_selection(c):

@@ -12,12 +12,9 @@
 # MAGIC
 # MAGIC **Date:** December 2026
 # MAGIC
-# MAGIC **Purpose:** the 9 `logistics_gold` tables from the 13 Silver tables. Four typed
-# MAGIC tables hold two Silver tables each (`record_kind` names the Silver table of a
-# MAGIC row): marketplace orders and details, places and roads, parcel tasks and tracked
-# MAGIC positions, carriers and company relations. Orders, parcel tasks, stations and
-# MAGIC train stops carry the key of the place whose weather they use. The last cells
-# MAGIC check that no Silver row and no Silver table is left out.
+# MAGIC **Purpose:** the 9 `logistics_gold` tables from the 13 Silver tables. Four of them
+# MAGIC hold two Silver tables each (`record_kind` names the Silver table of a row). The
+# MAGIC last cells check that no Silver row is left out.
 
 # COMMAND ----------
 
@@ -152,8 +149,7 @@ weather_places = read_silver("weather_location").select(
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- the weather place of an order, a parcel task and a place
-# Orders and postal code areas take the capital of the state, parcel tasks their city,
-# railway stations the nearest station of the German weather service.
+# Weather place: capital of the state, city of the parcel task, or nearest DWD station.
 
 
 def weather_city_key(city):

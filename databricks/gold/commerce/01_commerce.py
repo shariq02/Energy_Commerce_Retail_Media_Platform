@@ -12,17 +12,9 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** the 6 `commerce_gold` tables: sessions (with the columns of their
-# MAGIC user), products, `commerce_event` (REES46 view, cart and purchase events
-# MAGIC and GA4 web events) and `commerce_event_item` (one row per item of a GA4
-# MAGIC event), all with the conformed session, user and product keys;
-# MAGIC `economic_statistic` (the German retail trade volume per month, with the
-# MAGIC calendar attributes of its month, and the regional gross domestic product and
-# MAGIC population per year); and `experiment_record` (the customers of the e-mail
-# MAGIC experiment and the results of the product experiments). `record_kind` names the
-# MAGIC Silver table of a row in the last two. The last cells check that every Silver
-# MAGIC event, item, statistic and experiment row is in a Gold table and that every
-# MAGIC Silver commerce table feeds a Gold table.
+# MAGIC **Purpose:** the 6 `commerce_gold` tables: sessions, products, events, event items,
+# MAGIC economic statistics and experiment records. `record_kind` names the Silver table of
+# MAGIC a row. The last cells check that no Silver row is left out.
 
 # COMMAND ----------
 
@@ -106,7 +98,6 @@ TABLES["commerce_event"] = (add_provenance(events, SOURCE, RID), ["event_key"])
 
 # DBTITLE 1,Transform -- commerce_event_item (the keys of its event, the product key)
 # item_id is a campaign id on promotions: only a product item has a product key
-# (only GA4 events have items, so the REES46 events are not read here)
 item_events = events.filter(F.col("source_system") == "ga4")
 items = event_item.join(
     item_events.select("event_key", "session_key", "user_key"), "event_key", "left"

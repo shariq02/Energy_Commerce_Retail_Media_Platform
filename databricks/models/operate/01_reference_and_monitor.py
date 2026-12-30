@@ -12,29 +12,9 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** profile the train partition of each registered model of every ecosystem
-# MAGIC at its frozen version (the reference profile of each model column and of the
-# MAGIC predictions, and the predictions of the train window), then replay the validation
-# MAGIC and held-out partitions: batch scoring into the prediction table and the comparison
-# MAGIC of each window with the recorded reference (feature drift, input quality, prediction
-# MAGIC drift). The references of all ecosystems are recorded before any other window is
-# MAGIC read. No target value is scored. A breach is a record, never a status change. A
-# MAGIC profile or a window already stored at the registered and frozen version is kept
-# MAGIC (RERUN names what is done again). A Spark session that ends is replaced. Then record
-# MAGIC the performance check and the
-# MAGIC retraining triggers of each registered model: the check compares the recorded held-
-# MAGIC out value with the recorded validation value against the recorded degradation limit;
-# MAGIC a trigger is a record and never changes a decision, a status or a model. The operate
-# MAGIC gate then checks the reference, prediction and monitoring record and writes the
-# MAGIC monitoring record of each ecosystem to the repository as markdown. Hard failures of
-# MAGIC the gate: a registered model without a reference profile at its registered version,
-# MAGIC a reference recorded after a window was scored, a model without predictions in every
-# MAGIC window, a prediction at another registry or frozen version, a row in any operate
-# MAGIC table for a model that is not a registered, not retired selected model, more stored
-# MAGIC rows than the limit, a registered model without results in both windows or without a
-# MAGIC performance result, a result level that is not valid, a threshold that differs from
-# MAGIC the recorded setting, flag rows that do not match the results, and a flag without
-# MAGIC its trigger. The number of flags is reported; a flag never fails a guard.
+# MAGIC **Purpose:** record the reference profile of each registered model on the train rows,
+# MAGIC score the later windows, and compare them (drift, input quality, performance). A
+# MAGIC breach is only a record. RERUN names what is done again.
 
 # COMMAND ----------
 
@@ -45,8 +25,7 @@
 
 # DBTITLE 1,Configuration
 COMPONENT = "models/operate/01_reference_and_monitor"
-# (): a profile or a window stored at the registered and frozen version is kept.
-# ("dataset",) or ("dataset.task",): these are done again. ("all",): everything.
+# (): what is missing or out of date; ("dataset",) or ("dataset.task",): these; ("all",)
 RERUN = ()
 PERFORMANCE_WINDOW = "held_out"
 
@@ -247,11 +226,6 @@ with timed_cell("Findings of the performance"):
         ["monitoring_results", "monitoring_flags", "monitoring_triggers"],
         rid,
     )
-
-# COMMAND ----------
-
-# DBTITLE 1,Imports
-import os as _os
 
 # COMMAND ----------
 

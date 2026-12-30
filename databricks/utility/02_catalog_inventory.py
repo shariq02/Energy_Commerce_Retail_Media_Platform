@@ -13,15 +13,8 @@
 # MAGIC **Date:** October 2026
 # MAGIC
 # MAGIC **Purpose:** list every schema and table in the catalog with its row count and
-# MAGIC size, the totals per schema and overall, the Volumes, the catalogs, the quota
-# MAGIC limits with their usage, and a warning when a guard line is reached.
-# MAGIC
-# MAGIC **Read-only on the catalog** (metadata and `COUNT(*)` only). The one write is
-# MAGIC `src/inventory/catalog_inventory_<date>.md` in the Git folder. "Run All" is safe.
-# MAGIC
-# MAGIC Size is `sizeInBytes` from `DESCRIBE DETAIL` (current table version only). A
-# MAGIC view or a non-Delta table has a row count and no size. A table that fails is
-# MAGIC listed with its error text. Volumes are listed without a size.
+# MAGIC size, the Volumes and the quota use. Read-only on the catalog; it writes only
+# MAGIC `src/inventory/catalog_inventory_<date>.md`.
 
 # COMMAND ----------
 
@@ -46,8 +39,7 @@ from pyspark.sql.types import (
 CATALOG = "energy_commerce_retail_media"
 MAX_WORKERS = 8
 FINDINGS_SUBDIR = "src/inventory"
-# Guard lines from the quota rules (tables per schema 100, tables per metastore 500,
-# Volumes per metastore 50); a warning prints at these counts.
+# Warning lines; the quotas are 100 per schema, 500 tables and 50 Volumes in all.
 GUARD_TABLES_PER_SCHEMA = 90
 GUARD_TABLES_PER_METASTORE = 400
 GUARD_VOLUMES_PER_METASTORE = 40
@@ -304,7 +296,7 @@ print(
 # COMMAND ----------
 
 # DBTITLE 1,Find the findings directory
-FINDINGS_DIR = os.path.join(find_repo_root(), FINDINGS_SUBDIR)
+FINDINGS_DIR = os.path.join(repo_root(), FINDINGS_SUBDIR)
 os.makedirs(FINDINGS_DIR, exist_ok=True)
 print(f"Findings directory: {FINDINGS_DIR}")
 

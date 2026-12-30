@@ -12,16 +12,9 @@
 # MAGIC
 # MAGIC **Date:** October 2026
 # MAGIC
-# MAGIC **Purpose:** give the service principal of each tool server
-# MAGIC (`ecrmap_tools_energy`, `_commerce`, `_genomics`, `_ml`, `_dq`) `SELECT` on its
-# MAGIC own schemas and single tables and nothing else.
-# MAGIC
-# MAGIC The principals and their token and warehouse permissions are set by hand. The
-# MAGIC notebook finds each Application ID by name. It reads the grants from the scope
-# MAGIC lists in `ai/mcp_servers/servers.yml`.
-# MAGIC
-# MAGIC Writes are off in the configuration cell (`APPLY`). Run with `APPLY = False` to
-# MAGIC read the plan, then with `True`. A repeated `GRANT` changes nothing.
+# MAGIC **Purpose:** give the service principal of each tool server `SELECT` on the schemas
+# MAGIC and tables that `ai/mcp_servers/servers.yml` lists for it, and nothing else.
+# MAGIC `APPLY = False` only prints the plan. The principals are created by hand.
 
 # COMMAND ----------
 

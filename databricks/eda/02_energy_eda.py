@@ -12,9 +12,8 @@
 # MAGIC
 # MAGIC **Date:** September 2026
 # MAGIC
-# MAGIC **Purpose:** exploratory analysis of the energy data on the Gold tables, run
-# MAGIC after Gold and before ML. Each section profiles one group of tables and writes
-# MAGIC its findings to `src/schemas/profiling/<source>.md` (one section key per group).
+# MAGIC **Purpose:** explore the energy Gold tables before ML and write the findings to
+# MAGIC `src/schemas/profiling/<source>.md`.
 
 # COMMAND ----------
 
@@ -25,18 +24,13 @@
 # MAGIC %md
 # MAGIC ## EDA -- ENERGY TABLE GROUPS
 # MAGIC
-# MAGIC **Purpose:** Profile the energy Gold tables in three groups: the series tables
-# MAGIC (`channel_reading`, `energy_component`, `market_price`, `forecast_actual`), the
-# MAGIC device, plant sensor and grid intervention tables, and the shared series
-# MAGIC coverage and reference tables: nulls, constant columns, key, rates per column
-# MAGIC kind, coverage by source, the fill of the link columns and the date-like
-# MAGIC columns -- as evidence.
+# MAGIC **Purpose:** Profile the energy Gold tables: nulls, constants, keys and coverage.
 
 # COMMAND ----------
 
 # DBTITLE 1,Standard EDA of the table groups
 run_groups(
-    "energy_commerce_retail_media",
+    CATALOG,
     "energy",
     [
         {
@@ -82,14 +76,11 @@ run_groups(
 # MAGIC %md
 # MAGIC ## EDA -- SERIES CONTINUITY AND COMMON PERIOD
 # MAGIC
-# MAGIC **Purpose:** Measure each Gold series against an expected time grid (per source
-# MAGIC and step, per location), and measure the period that the series tables share --
-# MAGIC the limit of any study that joins them on time.
+# MAGIC **Purpose:** Measure each series against its time grid, and the shared period.
 
 # COMMAND ----------
 
 # DBTITLE 1,Continuity, common period and export
-CATALOG = "energy_commerce_retail_media"
 SCHEMA = "energy_gold"
 SERIES = ["channel_reading", "energy_component", "market_price", "forecast_actual"]
 TS_COL = "observation_timestamp_utc"
@@ -130,13 +121,11 @@ write_profiling(
 # MAGIC %md
 # MAGIC ## EDA -- SERIES LINKS AND COVERAGE BIAS
 # MAGIC
-# MAGIC **Purpose:** Check that the location key of each series table resolves to a place
-# MAGIC row, and measure how the rows spread over the locations.
+# MAGIC **Purpose:** Check the location keys and the spread of the rows over the locations.
 
 # COMMAND ----------
 
 # DBTITLE 1,Link checks, rows per location and export
-PLACE = ("shared_conformed", "dim_place", "location_key")
 LINKS = [("energy_gold", table, "location_key", *PLACE) for table in SERIES]
 BLOCKS = link_bias_blocks(
     CATALOG,

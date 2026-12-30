@@ -12,9 +12,8 @@
 # MAGIC
 # MAGIC **Date:** September 2026
 # MAGIC
-# MAGIC **Purpose:** exploratory analysis of the power system data on the Gold tables, run
-# MAGIC after Gold and before ML. Each section profiles one group of tables and writes
-# MAGIC its findings to `src/schemas/profiling/<source>.md` (one section key per group).
+# MAGIC **Purpose:** explore the power system Gold tables before ML and write the findings
+# MAGIC to `src/schemas/profiling/<source>.md`.
 
 # COMMAND ----------
 
@@ -25,18 +24,13 @@
 # MAGIC %md
 # MAGIC ## EDA -- REGISTER, GRID, ACTOR AND LINK TABLES
 # MAGIC
-# MAGIC **Purpose:** Profile the register tables of energy Gold in three groups: the
-# MAGIC generation unit, plant and unit event tables (`generation_unit`, `power_plant`,
-# MAGIC `storage_plant`, `unit_event`, `capacity_plan`), the grid and market actor
-# MAGIC tables, and `entity_link` (the links between register records): nulls, constant
-# MAGIC columns, key, rates per column kind, coverage by source, the fill of the link
-# MAGIC columns and the date-like columns -- as evidence.
+# MAGIC **Purpose:** Profile the register tables: nulls, constants, keys and coverage.
 
 # COMMAND ----------
 
 # DBTITLE 1,Standard EDA of the table groups
 run_groups(
-    "energy_commerce_retail_media",
+    CATALOG,
     "power_system",
     [
         {
@@ -78,14 +72,11 @@ run_groups(
 # MAGIC %md
 # MAGIC ## EDA -- REGISTER CHECKS, LINKS AND COVERAGE BIAS
 # MAGIC
-# MAGIC **Purpose:** Check the coordinates and the capacity order of the unit and plant
-# MAGIC tables, check that the keys between the register tables resolve, and measure how
-# MAGIC the units spread over the municipalities.
+# MAGIC **Purpose:** Check coordinates, capacities, keys and the spread of the units.
 
 # COMMAND ----------
 
 # DBTITLE 1,Coordinates, capacity order, link checks and export
-CATALOG = "energy_commerce_retail_media"
 SCHEMA = "energy_gold"
 GOLD = "energy_gold"
 UNITS = spark.table(f"{CATALOG}.{SCHEMA}.generation_unit")

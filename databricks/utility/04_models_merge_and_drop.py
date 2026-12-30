@@ -12,19 +12,9 @@
 # MAGIC
 # MAGIC **Date:** October 2026
 # MAGIC
-# MAGIC **Purpose:** the model tables of the two ecosystems (`energy_ml_models`,
-# MAGIC `commerce_ml_models`) have the same names and columns. They now live once in the
-# MAGIC schema `ml_models`, with an `ecosystem` column. This notebook copies the rows,
-# MAGIC checks every table against its source row for row, and drops a source table only
-# MAGIC after that check.
-# MAGIC
-# MAGIC The Volumes of `energy_ml_models` (`foundation_models`, `model_libraries`) stay
-# MAGIC where they are. No schema is dropped.
-# MAGIC
-# MAGIC Both writes are switched off in the configuration cell (`APPLY_COPY`,
-# MAGIC `APPLY_DROP`). Run with both off to read the plan, then switch on the copy, read
-# MAGIC the check, and switch on the drop. A copy skips a table that already holds rows
-# MAGIC of the ecosystem, so the notebook is safe to run again.
+# MAGIC **Purpose:** copy the model tables of `energy_ml_models` and `commerce_ml_models` to
+# MAGIC `ml_models`, check them row for row, and drop a source table only after the check.
+# MAGIC `APPLY_COPY` and `APPLY_DROP` are off by default. No schema or Volume is dropped.
 
 # COMMAND ----------
 

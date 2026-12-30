@@ -12,9 +12,9 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** tumor samples, somatic mutations, perturbation samples and expression,
-# MAGIC and the FAERS cases with their drugs and their reaction, outcome, report source,
-# MAGIC indication and therapy rows.
+# MAGIC **Purpose:** tumor samples, somatic mutations, perturbation samples and
+# MAGIC expression, and the FAERS cases with their drugs and their reaction, outcome,
+# MAGIC report source, indication and therapy rows.
 
 # COMMAND ----------
 
@@ -24,7 +24,6 @@
 # COMMAND ----------
 
 # DBTITLE 1,Configuration
-from pyspark.sql import functions as F
 
 SOURCE = "genomics"
 COMPONENT = "silver/genomics/06_facts_and_faers"
@@ -36,7 +35,6 @@ RULES = load_genomics_rules()
 # COMMAND ----------
 
 # DBTITLE 1,Build -- tumor_sample
-# -- Transform -- barcodes and their parts
 DATASET = "tcga.mc3_somatic_mutations"
 barcode = clean_placeholders(
     "Tumor_Sample_Barcode", RULES, f"{DATASET}.Tumor_Sample_Barcode"
@@ -95,7 +93,6 @@ write_inspect_export(
 # COMMAND ----------
 
 # DBTITLE 1,Build -- somatic_mutation
-# -- Read Silver -- id maps and protein changes
 xwalk = read_silver("entity_id_crosswalk")
 names = read_silver("entity_name")
 gene_map = entity_id_map(xwalk, "gene").unionByName(
@@ -131,7 +128,6 @@ protein_changes = (
     )
 )
 
-# -- Transform -- columns, parsed protein change and keys
 DATASET = "tcga.mc3_somatic_mutations"
 text = text_for(DATASET)
 number = number_for(DATASET)
@@ -165,9 +161,7 @@ mutation = link_entities(
     "rsid_variant_key",
     "rsid_method",
 )
-# An rsID names a position, not a change: the link stays only when the alleles of the
-# variant are the alleles of the mutation. A mutation record writes an insertion or a
-# deletion without the shared first base of the variant, and `-` for no base.
+# An rsID link stays only when the variant alleles are the alleles of the mutation.
 reference, alternate = F.col("reference_allele"), F.col("alternate_allele")
 shares_first_base = (F.length(reference) != F.length(alternate)) & (
     F.substring(reference, 1, 1) == F.substring(alternate, 1, 1)
@@ -196,8 +190,7 @@ mutation = (
     .withColumn("rsid_variant_key", F.when(same_alleles, F.col("rsid_variant_key")))
     .drop("_rsid_reference", "_rsid_alternate")
 )
-# GRCh37 position and alleles of a single-base change -> the one ClinVar allele with
-# that key (a key held by several alleles links nothing).
+# GRCh37 position and alleles -> the one ClinVar allele with that key (none if several).
 position_keys = (
     read_genomics_bronze("clinvar_variant_position_grch37")
     .select(
@@ -260,7 +253,6 @@ mutation = mutation.join(
     "left",
 )
 
-# -- Transform -- record and provenance
 somatic = (
     mutation.select(
         text("Tumor_Sample_Barcode").alias("sample_barcode"),
@@ -370,11 +362,9 @@ write_inspect_export(
 # COMMAND ----------
 
 # DBTITLE 1,Build -- perturbation_sample
-# -- Read Silver -- drug ids
 xwalk = read_silver("entity_id_crosswalk")
 drug_map = entity_id_map(xwalk, "drug")
 
-# -- Transform -- sample record and provenance
 DATASET = "tahoe.sample_metadata"
 text = text_for(DATASET)
 number = number_for(DATASET)
@@ -432,7 +422,6 @@ write_inspect_export(
 # COMMAND ----------
 
 # DBTITLE 1,Build -- perturbation_expression
-# -- Read Silver -- id maps
 xwalk = read_silver("entity_id_crosswalk")
 names = read_silver("entity_name")
 gene_map = term_map(
@@ -447,7 +436,6 @@ gene_map = term_map(
 )
 drug_map = entity_id_map(xwalk, "drug")
 
-# -- Transform -- typed statistics, gene and drug keys
 DATASET = "tahoe.pseudobulk_differential_expression"
 text = text_for(DATASET)
 number = number_for(DATASET)
@@ -470,7 +458,6 @@ expression = link_entities(
     "drug_link_method",
 )
 
-# -- Transform -- columns and provenance
 perturbation = (
     expression.select(
         text("gene_name").alias("gene_symbol"),
@@ -538,7 +525,6 @@ write_inspect_export(
 # COMMAND ----------
 
 # DBTITLE 1,Build -- faers_case
-# -- Transform -- demographics, dates and provenance (one row per case version)
 DEMO = "faers.demo"
 text = text_for(DEMO)
 case = (
@@ -607,7 +593,6 @@ write_inspect_export(
 # COMMAND ----------
 
 # DBTITLE 1,Build -- faers_case_drug
-# -- Read Silver -- drug ids and names
 xwalk = read_silver("entity_id_crosswalk")
 names = read_silver("entity_name")
 drug_map = (
@@ -626,7 +611,6 @@ drug_map = (
     )
 )
 
-# -- Transform -- drug records, keys and provenance
 DRUG = "faers.drug"
 text = text_for(DRUG)
 drug = link_entities(
@@ -710,28 +694,27 @@ write_inspect_export(
 # COMMAND ----------
 
 # DBTITLE 1,Build -- faers_case_item
-# -- Helpers -- one row per reaction, outcome, report source, indication or therapy
-none = F.lit(None).cast("string")
 
 
 def item(df, kind, dataset, value, drug_sequence=None, **extra):
-    """Rows in the columns of `faers_case_item`; a case-level item has no drug sequence."""
+    """Rows of `faers_case_item`; a case-level item has no drug sequence."""
     text_of = text_for(dataset)
     return df.select(
         "quarter",
         F.col("primaryid").alias("primary_id"),
-        (drug_sequence if drug_sequence is not None else none).alias("drug_sequence"),
+        (drug_sequence if drug_sequence is not None else no_text()).alias(
+            "drug_sequence"
+        ),
         F.lit(kind).alias("item_kind"),
-        (text_of(value) if value else none).alias("item_value"),
-        extra.get("drug_recurrence_action", none).alias("drug_recurrence_action"),
-        extra.get("therapy_start_date_raw", none).alias("therapy_start_date_raw"),
-        extra.get("therapy_end_date_raw", none).alias("therapy_end_date_raw"),
-        extra.get("therapy_duration", none).alias("therapy_duration"),
-        extra.get("therapy_duration_unit", none).alias("therapy_duration_unit"),
+        (text_of(value) if value else no_text()).alias("item_value"),
+        extra.get("drug_recurrence_action", no_text()).alias("drug_recurrence_action"),
+        extra.get("therapy_start_date_raw", no_text()).alias("therapy_start_date_raw"),
+        extra.get("therapy_end_date_raw", no_text()).alias("therapy_end_date_raw"),
+        extra.get("therapy_duration", no_text()).alias("therapy_duration"),
+        extra.get("therapy_duration_unit", no_text()).alias("therapy_duration_unit"),
     )
 
 
-# -- Transform -- case-level items (no drug sequence)
 reac = read_genomics_bronze("faers_reac")
 reactions = item(
     reac,
@@ -745,7 +728,6 @@ report_sources = item(
     read_genomics_bronze("faers_rpsr"), "report_source", "faers.rpsr", "rpsr_cod"
 )
 
-# -- Transform -- drug-sequence items
 indications = item(
     read_genomics_bronze("faers_indi"),
     "indication",
@@ -765,7 +747,6 @@ therapies = item(
     therapy_duration_unit=source_text("dur_cod", "faers.ther"),
 )
 
-# -- Transform -- union, case id and provenance
 case_items = (
     _union([reactions, outcomes, report_sources, indications, therapies])
     .distinct()

@@ -13,26 +13,13 @@
 # MAGIC **Date:** December 2026
 # MAGIC
 # MAGIC **Purpose:** build each merged Bronze table of `bronze_merges.yml` (not `at_load`)
-# MAGIC from the folders of its part tables in the Bronze Volume. A merged table is one
-# MAGIC folder with one value folder per part (`<table>/<value>/`); the part rows get the
-# MAGIC discriminator column first. The rows of every value folder are checked against
-# MAGIC its part folder, and the findings are written. No folder is removed.
-# MAGIC Safe to run again: a value folder whose part folder exists is rebuilt, never
-# MAGIC added to. A `kept` value is a value folder that exists already (the export of
-# MAGIC the old table made it) and is not touched.
+# MAGIC from its part tables, one folder per value (`<table>/<value>/`), and check the
+# MAGIC rows. Safe to run again; no folder is removed and a `kept` value is not touched.
 
 # COMMAND ----------
 
 # DBTITLE 1,Common library
 # MAGIC %run ../_common
-
-# COMMAND ----------
-
-# DBTITLE 1,Imports
-import datetime as dt
-import os
-
-from pyspark.sql import functions as F
 
 # COMMAND ----------
 
@@ -137,26 +124,21 @@ for result in build_results:
 # DBTITLE 1,Write the findings
 
 
-def cell(value) -> str:
-    if value is None:
-        return ""
-    return f"{value:,}" if isinstance(value, int) else str(value).replace("|", "/")
+def cell(value):
+    return f"{value:,}" if isinstance(value, int) else value
 
 
 header = ["merged table", "value", "part table", "part rows", "merged rows", "check"]
-findings_dir = os.path.join(repo_root(), os.path.dirname(FINDINGS))
-findings_name = os.path.splitext(os.path.basename(FINDINGS))[0]
+header += ["note"]
+findings_dir = _os.path.join(repo_root(), _os.path.dirname(FINDINGS))
+findings_name = _os.path.splitext(_os.path.basename(FINDINGS))[0]
 for table in dict.fromkeys(row[0] for row in check_rows):
     lines = [
-        f"**Run:** {dt.datetime.now(dt.UTC):%Y-%m-%d %H:%M} UTC",
+        f"**Run:** {_dt.datetime.now(_dt.UTC):%Y-%m-%d %H:%M} UTC",
         "",
-        "| " + " | ".join([*header, "note"]) + " |",
-        "|" + "---|" * (len(header) + 1),
-        *[
-            "| " + " | ".join(cell(v) for v in row) + " |"
-            for row in check_rows
-            if row[0] == table
-        ],
+        markdown_table(
+            header, [[cell(v) for v in row] for row in check_rows if row[0] == table]
+        ),
     ]
     merge_findings_file(
         findings_dir,

@@ -12,8 +12,8 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** benchmark variant sets, MAPS embedding splits and ProteinGym assays
-# MAGIC with their mutants.
+# MAGIC **Purpose:** benchmark variant sets, MAPS embedding splits and ProteinGym
+# MAGIC assays with their mutants.
 
 # COMMAND ----------
 
@@ -23,7 +23,6 @@
 # COMMAND ----------
 
 # DBTITLE 1,Configuration
-from pyspark.sql import functions as F
 
 SOURCE = "genomics"
 COMPONENT = "silver/genomics/04_benchmarks_and_assays"
@@ -35,7 +34,6 @@ RULES = load_genomics_rules()
 # COMMAND ----------
 
 # DBTITLE 1,Build -- benchmark_variant
-# -- Helpers -- typed columns and the common row shape
 COLUMNS = GENOMICS_STRUCTURES["benchmark_variant"]
 
 text = source_text
@@ -63,7 +61,6 @@ def coordinates(dataset, chrom, pos, ref, alt):
     }
 
 
-# -- Transform -- long-range pathogenic sets and eQTL
 parts = []
 for table, dataset in (
     ("long_range_benchmark_pathogenic_coding", LR_CODING),
@@ -112,7 +109,6 @@ parts.append(
     )
 )
 
-# -- Transform -- gnomAD balanced and ClinVar versus benign
 parts.append(
     rows(
         read_genomics_bronze("gnomad_balanced_variants"),
@@ -139,7 +135,6 @@ parts.append(
     )
 )
 
-# -- Transform -- SpectralBio, ProteinGym clinical and MAPS
 SPECTRALBIO = "spectralbio.variants"
 parts.append(
     rows(
@@ -199,7 +194,6 @@ parts.append(
     )
 )
 
-# -- Transform -- union and provenance
 all_parts = _union(parts).distinct()
 sets_per_variant = (
     all_parts.filter(F.col("variant_key").isNotNull())
@@ -272,7 +266,6 @@ write_inspect_export(
 # COMMAND ----------
 
 # DBTITLE 1,Build -- embedding_split
-# -- Transform -- one row per split file
 DATASET = "maps_embeddings.metadata"
 
 text = text_for(DATASET)
@@ -326,12 +319,10 @@ write_inspect_export(
 # COMMAND ----------
 
 # DBTITLE 1,Build -- dms_assay
-# -- Read Silver -- protein ids
 xwalk = read_silver("entity_id_crosswalk")
 protein_map = entity_id_map(xwalk, "protein")
 COLUMNS = GENOMICS_STRUCTURES["dms_assay"]
 
-# -- Helpers -- source columns by target column
 DMS = {
     "assay_id": "DMS_id",
     "assay_index": "DMS_index",
@@ -394,7 +385,6 @@ CLINICAL = {
     "alignment_length": "MSA_len",
 }
 
-# -- Transform -- typed rows of both reference tables
 
 rows = mapped_rows_factory(COLUMNS, "assay_set")
 
@@ -455,7 +445,6 @@ write_inspect_export(
 # COMMAND ----------
 
 # DBTITLE 1,Build -- dms_assay_mutant
-# -- Transform -- substitutions of both sets
 SINGLE = r"^([A-Z*])(\d+)([A-Z*])$"
 DMS = "proteingym.dms_substitutions"
 CLINICAL = "proteingym.clinical_substitutions"
@@ -500,13 +489,12 @@ clinical = read_genomics_bronze("proteingym_clinical_substitutions").select(
     text("protein", CLINICAL).alias("assay_id"),
     clinical_mutant.alias("mutant"),
     *[value.alias(name) for name, value in mutant_columns(clinical_mutant).items()],
-    F.lit(None).cast("double").alias("scan_score"),
+    no_number().alias("scan_score"),
     clinical_label.alias("scan_score_binarized"),
     F.lit(CLINICAL).alias("source_dataset"),
 )
 mutant = dms.unionByName(clinical).filter(F.col("mutant").isNotNull())
 
-# -- Transform -- keys and provenance
 mutant = mutant.distinct().withColumn(
     "_srid",
     sha_key("assay_set", "assay_id", "mutant", "scan_score", "scan_score_binarized"),

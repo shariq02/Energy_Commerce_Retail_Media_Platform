@@ -13,10 +13,8 @@
 # MAGIC **Date:** November 2026
 # MAGIC
 # MAGIC **Purpose:** create the Silver schemas and the shared `quality.quarantine`
-# MAGIC table, and load `quality.field_class_registry` from `build_rows()` in
-# MAGIC `src/schemas/_generate_field_classes.py`. Setup fails at once if a
-# MAGIC `write_silver()` call has no declared classification. It asserts the `quality`
-# MAGIC tables from `00_create_schemas.py`. Safe to re-run.
+# MAGIC table, and load `quality.field_class_registry`. It stops when a Silver table has no
+# MAGIC declared classification. Safe to run again.
 
 # COMMAND ----------
 
@@ -27,6 +25,15 @@
 
 # DBTITLE 1,Imports
 import sys as _sys
+
+if repo_root() not in _sys.path:
+    _sys.path.insert(0, repo_root())
+from src.schemas._generate_field_classes import (
+    _genomics_namespace,
+    _semantic_namespace,
+    assert_registry_complete,
+    build_rows,
+)
 
 # COMMAND ----------
 
@@ -97,19 +104,7 @@ print(f"OK  table ready: {FIELD_CLASS_TABLE}")
 # COMMAND ----------
 
 # DBTITLE 1,Generate the field-class registry (no committed CSV required)
-if repo_root() not in _sys.path:
-    _sys.path.insert(0, repo_root())
-from src.schemas._generate_field_classes import (
-    _genomics_namespace,
-    _semantic_namespace,
-    assert_registry_complete,
-    build_rows,
-)
-
 _generated_rows = build_rows()
-# Hard-fails here, before any Silver notebook runs, if a real write_silver()
-# or write_semantic() target has no declared classification -- never guessed,
-# never silently defaulted. Semantic structures come from _common.
 assert_registry_complete(_generated_rows)
 
 rows = [
@@ -153,7 +148,6 @@ print(f"OK  {FIELD_CLASS_TABLE}: loaded {len(rows)} rows (generated in-process)"
 # COMMAND ----------
 
 # DBTITLE 1,Check the per-schema table quota (existing plus planned structures)
-# Unity Catalog allows 100 tables per schema; stop here rather than mid-run.
 SCHEMA_TABLE_QUOTA = 100
 _ns = _semantic_namespace()
 _gns = _genomics_namespace()

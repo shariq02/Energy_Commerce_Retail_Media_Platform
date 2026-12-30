@@ -12,10 +12,9 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** the 11 register tables of `energy_gold`: units (with the columns of
-# MAGIC their support registrations), unit events, plants (with their unit), the
-# MAGIC capacity plan (year columns as rows), market actors and roles, grid locations,
-# MAGIC networks, connection points (with their parent attributes) and balancing areas.
+# MAGIC **Purpose:** the 11 register tables of `energy_gold`: units, unit events, plants,
+# MAGIC the capacity plan, market actors and roles, grid locations, networks, connection
+# MAGIC points and balancing areas.
 
 # COMMAND ----------
 
@@ -40,7 +39,6 @@ PLANT_GRAIN = [
     "_source_id_ordinal",
 ]
 # unit column -> prefix of the support registration columns joined to the unit
-# (each support id is unique in `support_registration`, and no row has both ids)
 SUPPORT_IDS = {
     "renewable_energy_act_support_id": "renewable_support_",
     "combined_heat_and_power_support_id": "chp_support_",

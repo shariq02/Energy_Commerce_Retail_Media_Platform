@@ -12,9 +12,9 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** the counts of the rows that link to a gene, disease, drug, protein,
-# MAGIC transcript, variant, cell line, epitope, clinical trial, tumour sample or
-# MAGIC genetic test, as rows of `entity_derived_attribute`.
+# MAGIC **Purpose:** the counts of the rows that link to a gene, disease, drug,
+# MAGIC protein, transcript, variant, cell line, epitope, clinical trial, tumour sample
+# MAGIC or genetic test, as rows of `entity_derived_attribute`.
 
 # COMMAND ----------
 
@@ -24,9 +24,7 @@
 # COMMAND ----------
 
 # DBTITLE 1,Configuration
-from functools import reduce
 
-from pyspark.sql import functions as F
 
 SOURCE = "genomics"
 COMPONENT = "silver/genomics/09_entity_counts"
@@ -41,8 +39,7 @@ WRITTEN_RULES = set()
 
 
 def distinct_count(df, entity_type, key, value, attribute, rule_name, source):
-    """Rows of the number of distinct `value` per `key`; `attribute` is a text,
-    or a Column of `df` that splits the count (one attribute per value)."""
+    """Rows of the distinct `value` count per `key`; `attribute` is a text or Column."""
     split = not isinstance(attribute, str)
     groups = [key, attribute.alias("_attribute")] if split else [key]
     counts = (
@@ -605,7 +602,7 @@ record_counts = [
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- the count rows in the structure of entity_derived_attribute
-derived = reduce(
+derived = _reduce(
     lambda left, right: left.unionByName(right),
     [*gene_counts, *disease_counts, *drug_counts, *other_counts, *record_counts],
 )

@@ -12,10 +12,9 @@
 # MAGIC
 # MAGIC **Date:** December 2026
 # MAGIC
-# MAGIC **Purpose:** the thirteen logistics tables: marketplace orders and their details,
-# MAGIC logistics places, road segments, parcel tasks, tracked positions, train stops and
-# MAGIC their messages, freight statistics, the rail waybill sample, rail incidents, motor
-# MAGIC carriers and company relations. A repeated key or a lost row stops the run.
+# MAGIC **Purpose:** the thirteen logistics tables: orders, places, roads, parcel tasks,
+# MAGIC tracked positions, trains, freight, rail incidents, carriers and company relations.
+# MAGIC A repeated key or a lost row stops the run.
 
 # COMMAND ----------
 
@@ -25,11 +24,7 @@
 # COMMAND ----------
 
 # DBTITLE 1,Imports
-from functools import reduce
 from operator import or_
-
-from pyspark.sql import functions as F
-from pyspark.sql.window import Window
 
 # COMMAND ----------
 
@@ -73,21 +68,12 @@ ensure_utc_session()
 
 # COMMAND ----------
 
-# DBTITLE 1,Helpers -- numbers, times, record ids, columns without a distinct count
-
-
-def number(column):
-    return F.col(column).cast("double")
+# DBTITLE 1,Helpers -- times, record ids, columns without a distinct count
 
 
 def wall_clock(column):
     """A `yyyy-MM-dd HH:mm:ss` text as a timestamp without a zone change."""
     return F.to_timestamp(F.col(column), "yyyy-MM-dd HH:mm:ss")
-
-
-def share(part, total):
-    """`part` / `total`, NULL for a total of zero."""
-    return part / F.nullif(total, F.lit(0.0))
 
 
 def between(start, end, seconds):
@@ -112,7 +98,7 @@ def german_times(columns):
         target: local_to_utc(nanoseconds_to_timestamp(source))
         for target, source in columns.items()
     }
-    repeated = reduce(or_, [flag for _, flag in parts.values()])
+    repeated = _reduce(or_, [flag for _, flag in parts.values()])
     return [
         *[instant.alias(target) for target, (instant, _) in parts.items()],
         repeated.alias("has_repeated_hour_time"),
@@ -153,19 +139,19 @@ item_totals = (
     .groupBy("order_id")
     .agg(
         F.count(F.lit(1)).alias("item_count"),
-        F.sum(number("price")).alias("item_price_total"),
-        F.sum(number("freight_value")).alias("item_freight_total"),
+        F.sum(as_number("price")).alias("item_price_total"),
+        F.sum(as_number("freight_value")).alias("item_freight_total"),
     )
 )
 payment_totals = (
     olist("order_payments")
     .groupBy("order_id")
-    .agg(F.sum(number("payment_value")).alias("payment_value_total"))
+    .agg(F.sum(as_number("payment_value")).alias("payment_value_total"))
 )
 review_scores = (
     olist("order_reviews")
     .groupBy("order_id")
-    .agg(F.avg(number("review_score")).alias("mean_review_score"))
+    .agg(F.avg(as_number("review_score")).alias("mean_review_score"))
 )
 order_value = F.col("item_price_total") + F.col("item_freight_total")
 orders = (
@@ -193,7 +179,7 @@ orders = orders.select(
     "item_price_total",
     "item_freight_total",
     order_value.alias("order_value"),
-    share(F.col("item_freight_total"), order_value).alias("freight_share"),
+    ratio(F.col("item_freight_total"), order_value).alias("freight_share"),
     "payment_value_total",
     F.lit("BRL").alias("currency_code"),
     "mean_review_score",
@@ -243,9 +229,9 @@ products = (
         "product_height_cm",
         "product_width_cm",
         (
-            number("product_length_cm")
-            * number("product_height_cm")
-            * number("product_width_cm")
+            as_number("product_length_cm")
+            * as_number("product_height_cm")
+            * as_number("product_width_cm")
         ).alias("product_volume_cubic_cm"),
     )
 )
@@ -254,8 +240,8 @@ postal_points = olist("geolocation").withColumnRenamed(
     "geolocation_zip_code_prefix", "postal_code"
 )
 postal_medians = postal_points.groupBy("postal_code").agg(
-    F.median(number("geolocation_lat")).alias("latitude"),
-    F.median(number("geolocation_lng")).alias("longitude"),
+    F.median(as_number("geolocation_lat")).alias("latitude"),
+    F.median(as_number("geolocation_lng")).alias("longitude"),
     F.count(F.lit(1)).alias("source_point_count"),
 )
 
@@ -296,9 +282,9 @@ items = (
         wall_clock("shipping_limit_date").alias("shipping_limit_timestamp_local"),
         F.col("price").alias("item_price"),
         F.col("freight_value").alias("item_freight_value"),
-        share(number("freight_value"), number("price") + number("freight_value")).alias(
-            "item_freight_share"
-        ),
+        ratio(
+            as_number("freight_value"), as_number("price") + as_number("freight_value")
+        ).alias("item_freight_share"),
         great_circle_km(
             F.col("_seller_latitude"),
             F.col("_seller_longitude"),
@@ -407,7 +393,7 @@ def weekly_hours(source_prefix, suffix):
         end = minutes_of_day(f"{source_prefix}_{day}{suffix}_toTime")
         minutes = F.pmod(end - start, F.lit(1440))
         lengths.append(F.when(minutes == 0, 1440).otherwise(minutes))
-    total = reduce(lambda a, b: a + b, [F.coalesce(n, F.lit(0)) for n in lengths])
+    total = _reduce(lambda a, b: a + b, [F.coalesce(n, F.lit(0)) for n in lengths])
     return F.when(F.coalesce(*lengths).isNotNull(), total / 60)
 
 
@@ -420,8 +406,8 @@ stations = stations_bronze.select(
         "source_place_id"
     ),
     "name",
-    number("latitude").alias("latitude"),
-    number("longitude").alias("longitude"),
+    as_number("latitude").alias("latitude"),
+    as_number("longitude").alias("longitude"),
     F.col("countryCode").alias("country_code"),
     F.col("federalState").alias("region_name"),
     F.col("mailingAddress_city").alias("city"),
@@ -437,9 +423,9 @@ stations = stations_bronze.select(
         lit_map({"True": True, "False": False})[F.col(src)].alias(dst)
         for src, dst in STATION_FLAGS.items()
     ],
-    number("DBinformation_latitude").alias("information_desk_latitude"),
-    number("DBinformation_longitude").alias("information_desk_longitude"),
-    number("wirelessLan_amount").alias("wireless_access_point_count"),
+    as_number("DBinformation_latitude").alias("information_desk_latitude"),
+    as_number("DBinformation_longitude").alias("information_desk_longitude"),
+    as_number("wirelessLan_amount").alias("wireless_access_point_count"),
     F.to_date("wirelessLan_installDate", "dd.MM.yyyy").alias(
         "wireless_network_installation_date"
     ),
@@ -458,8 +444,8 @@ hubs = hubs_bronze.select(
     F.lit("inland_freight_hub").alias("place_type"),
     F.col("hub_name").alias("source_place_id"),
     F.col("hub_name").alias("name"),
-    number("latitude").alias("latitude"),
-    number("longitude").alias("longitude"),
+    as_number("latitude").alias("latitude"),
+    as_number("longitude").alias("longitude"),
     F.col("country_iso2").alias("country_code"),
     F.col("country").alias("country_name"),
     F.col("region").alias("region_name"),
@@ -581,7 +567,7 @@ roads = roads_bronze.select(
     F.col("ref").alias("road_reference"),
     F.col("oneway").alias("direction_code"),
     # 0 = not known
-    F.nullif(number("maxspeed"), F.lit(0.0)).alias("maximum_speed_km_per_h"),
+    F.nullif(as_number("maxspeed"), F.lit(0.0)).alias("maximum_speed_km_per_h"),
     "layer",
     flag_text[F.col("bridge")].alias("is_bridge"),
     flag_text[F.col("tunnel")].alias("is_tunnel"),
@@ -622,8 +608,7 @@ written_roads = write_inspect_export(
 
 # DBTITLE 1,Transform -- parcel_task (deliveries and pickups of two file families)
 _POINTS = ("task", "acceptance", "completion")
-# Bronze table -> (task type, Silver column -> source column, the longitude and
-# latitude columns of the three points)
+# Bronze table -> (task type, Silver -> source columns, point coordinate columns)
 CITY_FILE = {
     "region_id": "region_id",
     "city": "city",
@@ -705,7 +690,7 @@ for table, (task_type, columns, prefixes) in PARCEL_FILES.items():
         F.lpad("ds", 4, "0").alias("month_day_native"),
         *[F.col(src).alias(dst) for dst, src in columns.items()],
         *[
-            number(f"{prefix}{axis}").alias(f"{point}_{name}")
+            as_number(f"{prefix}{axis}").alias(f"{point}_{name}")
             for point, prefix in zip(_POINTS, prefixes, strict=True)
             for axis, name in zip(("lng", "lat"), axes, strict=True)
         ],
@@ -785,8 +770,8 @@ courier_positions = trajectory_bronze.select(
     F.col("postman_id").alias("tracked_object_id"),
     F.col("gps_time").alias("position_time_native"),
     F.lpad("ds", 4, "0").alias("month_day_native"),
-    number("lng").alias("projected_x"),
-    number("lat").alias("projected_y"),
+    as_number("lng").alias("projected_x"),
+    as_number("lat").alias("projected_y"),
     task_seconds("gps_time").alias("_seconds"),
     F.lit(PARCELS).alias("_system"),
     F.lit(TRAJECTORY_BT).alias("source_dataset"),
@@ -801,12 +786,12 @@ vessel_positions = vessel_bronze.select(
     F.col("t_utc").alias("position_time_native"),
     wall_clock("t_utc").alias("position_timestamp_utc"),
     F.unix_timestamp(wall_clock("t_utc")).alias("_seconds"),
-    number("x").alias("projected_x"),
-    number("y").alias("projected_y"),
-    number("sog").alias("speed_over_ground_native"),
-    number("cog").alias("course_over_ground_degrees"),
-    number("rot").alias("rate_of_turn_native"),
-    number("dt").alias("seconds_to_source_message"),
+    as_number("x").alias("projected_x"),
+    as_number("y").alias("projected_y"),
+    as_number("sog").alias("speed_over_ground_native"),
+    as_number("cog").alias("course_over_ground_degrees"),
+    as_number("rot").alias("rate_of_turn_native"),
+    as_number("dt").alias("seconds_to_source_message"),
     F.col("context").alias("water_area_type"),
     F.regexp_extract("_metadata.file_path", PART_FOLDER, 1).alias("measurement_site"),
     F.regexp_extract("_metadata.file_path", PART_FOLDER, 2).alias("data_split"),
@@ -850,7 +835,7 @@ positions = (
     )
     .withColumn(
         "speed_since_previous_position",
-        share(
+        ratio(
             F.col("distance_since_previous_position"),
             F.col("seconds_since_previous_position").cast("double"),
         ),
@@ -1088,8 +1073,7 @@ def message_frame(df, bronze_table, message_type):
     return conform(messages, TRAIN_STOP_MESSAGE_COLUMNS)
 
 
-# An equal row has the same snapshot day. A narrow pass over row hashes counts the
-# rows and finds the days with repeats; only those days are deduplicated.
+# Equal rows share the snapshot day: only days with repeats are deduplicated.
 message_parts = []
 source_messages = 0
 for message_type in ("change", "plan"):
@@ -1113,7 +1097,7 @@ for message_type in ("change", "plan"):
     single = message_frame(bronze_messages.filter(~has_repeats), table, message_type)
     repeated = message_frame(bronze_messages.filter(has_repeats), table, message_type)
     message_parts += [single, repeated.dropDuplicates(["source_record_id"])]
-messages = reduce(lambda a, b: a.unionByName(b), message_parts)
+messages = _reduce(lambda a, b: a.unionByName(b), message_parts)
 
 # COMMAND ----------
 
@@ -1417,7 +1401,7 @@ freight_parts += [
         border_value,
     ),
 ]
-freight = reduce(lambda a, b: a.unionByName(b), freight_parts)
+freight = _reduce(lambda a, b: a.unionByName(b), freight_parts)
 
 # COMMAND ----------
 
@@ -1500,11 +1484,11 @@ waybills = waybills.join(
             ]
             for name, position in SERVICE_POSITIONS.items()
         },
-        "revenue_per_ton_usd": share(
-            number("freight_revenue_usd"), number("billed_tons")
+        "revenue_per_ton_usd": ratio(
+            as_number("freight_revenue_usd"), as_number("billed_tons")
         ),
-        "revenue_per_carload_usd": share(
-            number("freight_revenue_usd"), number("carload_count")
+        "revenue_per_carload_usd": ratio(
+            as_number("freight_revenue_usd"), as_number("carload_count")
         ),
     }
 )

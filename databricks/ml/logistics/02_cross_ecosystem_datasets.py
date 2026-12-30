@@ -12,12 +12,9 @@
 # MAGIC
 # MAGIC **Date:** December 2026
 # MAGIC
-# MAGIC **Purpose:** build the five datasets that join logistics, energy, weather and
-# MAGIC commerce: German states per day, weekly goods flows of the United States,
-# MAGIC monthly border trade, Brazilian states per day and home energy units per German
-# MAGIC district and month. Each dataset gets its features, the contract, the split, the
-# MAGIC fit and the family rows. A realised value is at least two days old; the measured
-# MAGIC weather of the day stands in for a forecast.
+# MAGIC **Purpose:** build the five joined datasets: German states per day, weekly goods
+# MAGIC flows and monthly border trade of the United States, Brazilian states per day and
+# MAGIC home energy units per German district and month.
 
 # COMMAND ----------
 
@@ -45,16 +42,14 @@ CALENDAR_GERMANY = [
     "is_bridge_day",
 ]
 FRAMES, BLOCKS = {}, {}
-# Empty: build the datasets that are out of date (their stored build fingerprint is not
-# the current one). Dataset ids: build only these. ("all",): build every dataset, as
-# after a change of the Gold data.
+# (): out-of-date datasets; ids: only these; ("all",): every one (after a Gold change)
 REBUILD = ()
 
 # COMMAND ----------
 
 # DBTITLE 1,Run identity and session time zone
 rid = ml_run_id()
-set_utc_session()
+ensure_utc_session()
 
 # COMMAND ----------
 
@@ -110,8 +105,7 @@ def log_change(new, old):
 # COMMAND ----------
 
 # DBTITLE 1,German states per day -- targets and stress limits
-# A stress day has a late share and a power price at or above their limits. The limits
-# come from the days of the train partition: one for each state, one for the price.
+# Stress day: late share and power price at or above limits of the train partition.
 _train_from, _train_to = SPLIT_CALENDARS["state_day"]["train"]
 _percentile = RULES["state_stress_percentile"]
 _price = "national_power_price_eur_per_mwh"
@@ -148,8 +142,7 @@ BLOCKS["germany_state_day"] = [
 # COMMAND ----------
 
 # DBTITLE 1,German states per day -- features and frame
-# The day-ahead price of a day is published on the day before. The weather and the
-# sunshine of the day are measured; they stand in for the forecast of that day.
+# The price is known the day before; measured weather stands in for a forecast.
 STATE = ["state_name"]
 state_history = state_days.select(
     *STATE,
@@ -237,8 +230,7 @@ FRAMES["germany_state_day"] = assembled_frame(
 # COMMAND ----------
 
 # DBTITLE 1,United States signals -- weekly and monthly history
-# A monthly indicator is published weeks after its month, so the newest one that a row
-# reads is three months old. The accident reports give the air temperature.
+# Monthly indicators are published late: the newest one read is three months old.
 WEEKLY_SIGNALS = ["diesel_price_usd_per_gallon", "accident_air_temperature_fahrenheit"]
 MONTHLY_SIGNALS = list(RULES["us_goods_flow"]["monthly"])
 _signal_week = flow_signals.groupBy("week_start").agg(
@@ -292,8 +284,7 @@ month_signals = shifted_months(
 # COMMAND ----------
 
 # DBTITLE 1,Goods flows per week -- change against the week before
-# The change is the natural logarithm of the ratio, so a carload count and a barge rate
-# have one scale. The week before is known when the week is predicted.
+# The change is the natural logarithm of the ratio.
 FLOW = ["flow_type", "flow_name"]
 flow_changes = add_date_lags(
     flow_signals.select(*FLOW, "week_start", "flow_value"),
@@ -333,8 +324,7 @@ FRAMES["us_goods_flow_weekly"] = assembled_frame(
 # COMMAND ----------
 
 # DBTITLE 1,Border trade per month -- change against the month before
-# The source gives the same trade three times: by state and good, by state and port, and
-# by port and good. Only the rows by port and good are added up.
+# The source gives the same trade three times: only the rows by port and good count.
 TRADE = ["commodity_code", "country_code", "trade_direction"]
 trade_months = (
     freight.filter(
@@ -385,8 +375,7 @@ FRAMES["border_trade_monthly"] = assembled_frame(
 # COMMAND ----------
 
 # DBTITLE 1,Brazilian states per day -- orders, deliveries and freight cost
-# Every state has a row for every day, also a day without an order. A delivery counts on
-# the day it arrives, because its delay is known then.
+# A delivery counts on the day it arrives: its delay is known then.
 ORDER_STATE = ["customer_state_code"]
 _first_order_day, _last_order_day = RULES["olist_order_days"]
 calendar_brazil = country_calendar(
@@ -475,8 +464,7 @@ FRAMES["brazil_state_day"] = assembled_frame(
 # COMMAND ----------
 
 # DBTITLE 1,Home energy units per district and month -- the full grid
-# A district and month without a new unit counts 0. The newest months are left out,
-# because units are registered late. The history starts two years before the first row.
+# Units are registered late: the newest months are left out.
 DISTRICT = ["nuts_region_code", "home_energy_product"]
 _first_month = SPLIT_CALENDARS["buildout_month"]["train"][0]
 _history_from = F.add_months(F.lit(_first_month).cast("date"), -24)
@@ -580,8 +568,7 @@ price_history = (
 # COMMAND ----------
 
 # DBTITLE 1,Home energy units -- population and income of the district, and the frame
-# The regional statistics of a year are published late: a row reads the year two years
-# before, or the last year of the table.
+# Published late: a row reads the year two years before, or the last year of the table.
 region_years = region_statistic.groupBy(
     F.col("region_code").alias("nuts_region_code"),
     F.col("year").alias("_statistic_year"),

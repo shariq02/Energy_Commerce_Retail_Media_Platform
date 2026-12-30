@@ -12,24 +12,14 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** the German market master data register (MaStR): its code lists (the
-# MAGIC `reference_code_list` rows of MaStR), the generation units of eleven types (six
-# MAGIC technologies, solar, storage and gas) in one table, the storage plants, the
-# MAGIC support registrations, authorisations, repowering records, market
-# MAGIC actors and roles, the grid locations, connection points, networks and balancing
-# MAGIC areas, the register change events (deletions and grid-operator changes in one
-# MAGIC table) and the typed links between the register entities. The counts, the
-# MAGIC carrier key, the lifecycle state and the link flags are computed here.
+# MAGIC **Purpose:** the German market master data register (MaStR): code lists, generation
+# MAGIC units, storage plants, support, authorisation and repowering records, market actors,
+# MAGIC grid entities, change events and the links between them.
 
 # COMMAND ----------
 
 # DBTITLE 1,Common library
 # MAGIC %run ../../_common
-
-# COMMAND ----------
-
-# DBTITLE 1,Imports
-from pyspark.sql import functions as F
 
 # COMMAND ----------
 
@@ -199,10 +189,8 @@ for unit_type, bt in UNIT_TABLES.items():
     )
     units = df if units is None else units.unionByName(df, allowMissingColumns=True)
 
-# Counts of the unit's support ids and of the authorisation and repowering records
-# that name it; the carrier key prefers the main fuel, then the biomass type, then
-# the sea or land of a wind unit, then the unit type; the lifecycle state is the
-# register status, or the unit's own dates up to today where the status is empty.
+# Carrier key: main fuel, then biomass type, then sea or land, then unit type.
+# Lifecycle state: register status, or the unit's own dates where it is empty.
 authorisations = (
     link_pairs(read_bronze(AUTHORISATION_BT), "GenMastrNummer", LINKED_UNITS)
     .groupBy(F.col("linked_id").alias("unit_id"))
@@ -354,7 +342,6 @@ for name, (bt, id_col) in SINGLE.items():
     STRUCTURES[name] = mastr_structure(
         bronze_single[name], bt, id_col, name_map=NAME_MAP, coded_map=CODED, rid=RID
     )
-# Electricity and gas storage plants in one table, each keyed by its MaStR number.
 STRUCTURES["storage_plant"] = None
 for bt in STORAGE_PLANT_TABLES:
     plants = mastr_structure(
@@ -366,8 +353,6 @@ for bt in STORAGE_PLANT_TABLES:
         else STRUCTURES["storage_plant"].unionByName(plants, allowMissingColumns=True)
     )
 
-# Units an actor operates and its market roles; connection points and locations of
-# a network.
 operated = generation_unit.groupBy(F.col("operator_id").alias("market_actor_id")).agg(
     F.countDistinct("unit_id").alias("operated_unit_count")
 )
@@ -686,7 +671,6 @@ actor_roles = (
     .withColumn("source_dataset", F.lit("mastr_marktakteure_und_rollen"))
 )
 _link_key = ["relationship_type", "parent_id", "linked_id"]
-# Whether the parent and the linked id exist in their own structure.
 link_ids = register_link_ids(
     {
         "generation_unit": generation_unit,

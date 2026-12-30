@@ -12,13 +12,9 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** the zone weather method (the ERA5 cell-day wind and the DWD
-# MAGIC station-day radiation tables, the parameter fit stored as imputer rows, the
-# MAGIC zone wind and radiation, the acceptance test),
-# MAGIC the zone generation dataset (family `unit`), the weather imputation and
-# MAGIC series datasets (family `self_supervised_rl`) and their mask specification.
-# MAGIC Run after the market notebook and the unit notebook (the calendar, the load
-# MAGIC and Honda targets and the hub heights are read).
+# MAGIC **Purpose:** build the zone wind and radiation, the zone generation dataset and the
+# MAGIC weather imputation and series datasets. Run after the market and the unit
+# MAGIC notebook.
 
 # COMMAND ----------
 
@@ -32,19 +28,16 @@ ECO = "energy"
 SOURCE = "mastr"
 COMPONENT = "ml/energy/zone_and_weather"
 DAY = "local_day_europe_berlin"
-ZONES = ("fifty_hertz", "amprion", "tennet_de", "transnetbw")
 CARRIERS = ["onshore_wind", "offshore_wind", "photovoltaic"]
 DATE_FROM = SPLIT_CALENDARS["energy_daily"]["train"][0]
 TRAIN_FROM, TRAIN_TO = SPLIT_CALENDARS["energy_daily"]["train"]
 VALID_FROM, VALID_TO = SPLIT_CALENDARS["energy_daily"]["validation"]
-# ERA5 cells: a unit takes its k nearest cells within the cap (the cell spacing is
-# about 28 km); alpha is the shear exponent from 100 m to the hub height (0 = none)
+# k nearest ERA5 cells within the cap; alpha = shear exponent from 100 m to hub height
 GRID_K, GRID_CAP_KM, GRID_ALPHA = (1, 2, 3), (40.0, 80.0), (0.0, 0.11, 0.143, 0.2)
 MIN_COVERED = 0.5
 RADIATION_K, RADIATION_CAP_KM = 5, 500.0
 OFFSHORE_K, OFFSHORE_CAP_KM, OFFSHORE_DECAY_KM = 2, 100.0, 25.0
-# Declared before scoring: minimum validation correlation and minimum MAE
-# improvement over the better of the two baselines.
+# least validation correlation, least MAE improvement over the better baseline
 ACCEPT = {
     "onshore_wind": {"corr_min": 0.75, "improvement_min": 0.10},
     "offshore_wind": {"corr_min": 0.60, "improvement_min": 0.10},
@@ -53,16 +46,14 @@ ACCEPT = {
 MASK_SEED, HELD_OUT_STATION_PERCENT = 42, 15
 LENGTH_BUCKETS_HOURS = [1, 2, 3, 6, 12, 24, 48, 96]
 FRAMES, BLOCKS = {}, {}
-# Empty: build the datasets that are out of date (their stored build fingerprint is not
-# the current one). Dataset ids: build only these. ("all",): build every dataset, as
-# after a change of the Gold data.
+# (): out-of-date datasets; ids: only these; ("all",): every one (after a Gold change)
 REBUILD = ()
 
 # COMMAND ----------
 
 # DBTITLE 1,Run identity and session time zone
 rid = ml_run_id()
-set_utc_session()
+ensure_utc_session()
 
 # COMMAND ----------
 
@@ -82,7 +73,7 @@ generation = (
         & (F.col("component_kind") == "generation")
         & F.col("carrier_code").isin(*CARRIERS)
         & (F.col("interval_reference") == DAY)
-        & F.col("market_area_code").isin(*ZONES)
+        & F.col("market_area_code").isin(*TRANSMISSION_ZONES)
     )
     .groupBy("market_area_code", "local_date", "carrier_code")
     .agg(F.sum("energy_mwh").alias("generation_mwh"))
@@ -404,7 +395,7 @@ for _frame, _prefix, _names in (
             "stations_used",
         )
         _stacked = _part if _stacked is None else _stacked.unionByName(_part)
-_stacked = _stacked.filter(F.col("market_area_code").isin(*ZONES))
+_stacked = _stacked.filter(F.col("market_area_code").isin(*TRANSMISSION_ZONES))
 _variables = [
     "onshore_wind_speed_adjusted_mean",
     "onshore_wind_speed_cubed_adjusted_mean",
@@ -423,9 +414,6 @@ zone_weather = _stacked.groupBy("market_area_code", "local_date").agg(
 # COMMAND ----------
 
 # DBTITLE 1,Acceptance test -- a linear fit on train, the error on validation
-import numpy as np
-import pandas as pd
-
 _VARIABLE = {
     "onshore_wind": "onshore_wind_speed_cubed_adjusted_mean",
     "offshore_wind": "offshore_wind_speed_cubed_adjusted_mean",
@@ -682,8 +670,6 @@ build_datasets(FRAMES, rid=rid, source=SOURCE, blocks=BLOCKS, rebuild=REBUILD)
 # COMMAND ----------
 
 # DBTITLE 1,Mask specification -- gap lengths, held-out stations, injected anomalies
-import json
-
 _gaps = (
     coverage.filter(F.col("record_kind") == "missing_value_period")
     .withColumn(
@@ -733,7 +719,7 @@ _mask_rows = [
         float(weight),
         _cal["validation"][0],
         _cal["validation"][1],
-        json.dumps(held_out),
+        _json.dumps(held_out),
     )
     for length, weight in sorted(weights.items())
 ]
@@ -759,7 +745,7 @@ _mask_rows += [
         1.0 / 3,
         SPLIT_CALENDARS["honda"]["validation"][0],
         SPLIT_CALENDARS["honda"]["validation"][1],
-        json.dumps({"kinds": ["spike", "drop", "flatline"], "magnitude_sd": [3, 5]}),
+        _json.dumps({"kinds": ["spike", "drop", "flatline"], "magnitude_sd": [3, 5]}),
     )
     for length in (1, 3, 24)
 ]

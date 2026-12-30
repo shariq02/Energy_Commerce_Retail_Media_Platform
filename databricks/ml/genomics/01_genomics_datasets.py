@@ -13,16 +13,8 @@
 # MAGIC **Date:** November 2026
 # MAGIC
 # MAGIC **Purpose:** build the genomics datasets of the families `variant`, `gene` and
-# MAGIC `benchmark` from the Gold labels. The features are the Gold columns; no feature
-# MAGIC or target table is stored. The label-derived columns of each target are declared
-# MAGIC in the spec file, by name or by a part of the name; they stay in the dataset with
-# MAGIC the role `label_derived` and are never features. The gene-level datasets also carry
-# MAGIC three Open Targets literature columns (Europe PMC, score year 2021) and 16
-# MAGIC numeric columns of the Wikipedia lead of the gene. The identifier and coordinate
-# MAGIC columns of a benchmark keep the role `key`. Class flags of Gold are true or null, so a target is the flag
-# MAGIC with null read as false on the rows where its rule was evaluated. The build
-# MAGIC makes the datasets that are out of date (spec, build code or frame columns changed);
-# MAGIC REBUILD overrides it; the build reopens frozen families.
+# MAGIC `benchmark` from the Gold labels: the features are the Gold columns and a target
+# MAGIC is a class flag with null read as false.
 
 # COMMAND ----------
 
@@ -35,10 +27,7 @@
 ECO = "genomics"
 SOURCE = "genomics"
 COMPONENT = "ml/genomics"
-# Empty: build the datasets that are out of date (their stored build fingerprint is not
-# the current one). Dataset ids: build only these. ("all",): build every dataset, as
-# after a change of the Gold data. The build reopens a frozen family itself; the gate
-# freezes it again.
+# () builds out-of-date datasets; dataset ids or ("all",) build those.
 REBUILD = ()
 # columns that carry provenance or identify a row, never a feature
 TECHNICAL = {
@@ -82,7 +71,7 @@ def features_only(df, keep=()):
     return df.drop(*drop)
 
 
-def flag(column):
+def class_flag(column):
     """A Gold class flag (true or null) as a boolean that reads null as false."""
     return F.coalesce(F.col(column), F.lit(False))
 
@@ -99,8 +88,7 @@ variants = table("variant_profile").filter(
     F.col("clinical_significance_label").isNotNull()
 )
 measurements = table("gene_measurement")
-# Open Targets literature evidence (Europe PMC), score year 2021: one row per gene,
-# joined to the gene profile, so every gene-level dataset carries it as features
+# Open Targets literature evidence (Europe PMC), score year 2021: one row per gene
 _literature = (
     measurements.filter(
         (F.col("record_kind") == "gene_disease_score_year")
@@ -117,9 +105,7 @@ _literature = (
         F.sum("association_score").alias("literature_europepmc_score_sum_2021"),
     )
 )
-# The Wikipedia lead of a gene as 16 numeric columns (the components of its lead
-# vector): the linked article whose type check passed, the symbol match first. A gene
-# without such an article keeps null columns.
+# 16 numeric columns of the Wikipedia lead of a gene (symbol match first); else null
 _WIKIPEDIA_COMPONENTS = [f"component_{i:02d}" for i in range(1, 17)]
 _gene_article = (
     table("entity_article_link")
@@ -208,7 +194,7 @@ for _name, _spec in ML_SPEC["datasets"].items():
 
 # DBTITLE 1,Gene datasets -- pharmacogene and cancer role
 FRAMES["gene_pharmacogene"] = features_only(genes).withColumn(
-    "target_is_pharmacogene", flag("is_pharmacogene")
+    "target_is_pharmacogene", class_flag("is_pharmacogene")
 )
 FRAMES["gene_cancer_role"] = features_only(
     genes.filter(F.col("gene_cancer_role").isNotNull())
@@ -217,8 +203,8 @@ FRAMES["gene_cancer_role"] = features_only(
 # COMMAND ----------
 
 # DBTITLE 1,Variant datasets -- pathogenic against benign, impact, carrier, actionable
-_pathogenic = flag("is_pathogenic")
-_labelled = _pathogenic | flag("is_benign")
+_pathogenic = class_flag("is_pathogenic")
+_labelled = _pathogenic | class_flag("is_benign")
 FRAMES["structural_variant_disruption"] = features_only(
     structural.drop(
         "overlapping_gene_key",
@@ -229,7 +215,7 @@ FRAMES["structural_variant_disruption"] = features_only(
         "record_kind",
     )
 ).withColumn(
-    "target_has_critical_gene_disruption", flag("has_critical_gene_disruption")
+    "target_has_critical_gene_disruption", class_flag("has_critical_gene_disruption")
 )
 # split by the gene of the variant; a variant without a gene is its own group
 _split_group = F.coalesce(F.col("gene_key"), F.col("variant_key"))
@@ -243,14 +229,15 @@ FRAMES["variant_high_impact"] = (
         variants.filter(F.col("pathogenicity_score").isNotNull()), keep=("gene_key",)
     )
     .withColumn("split_group", _split_group)
-    .withColumn("target_is_high_impact", flag("is_high_impact"))
+    .withColumn("target_is_high_impact", class_flag("is_high_impact"))
 )
 _with_frequency = variants.filter(F.col("max_population_frequency").isNotNull())
 FRAMES["variant_carrier_screening"] = (
     features_only(_with_frequency, keep=("gene_key",))
     .withColumn("split_group", _split_group)
     .withColumn(
-        "target_is_carrier_screening_candidate", flag("is_carrier_screening_candidate")
+        "target_is_carrier_screening_candidate",
+        class_flag("is_carrier_screening_candidate"),
     )
 )
 FRAMES["variant_actionable_rare"] = (
@@ -258,7 +245,7 @@ FRAMES["variant_actionable_rare"] = (
     .withColumn("split_group", _split_group)
     .withColumn(
         "target_is_clinically_actionable_rare_variant",
-        flag("is_clinically_actionable_rare_variant"),
+        class_flag("is_clinically_actionable_rare_variant"),
     )
 )
 
@@ -290,14 +277,14 @@ _ordinal_map = F.create_map(*[F.lit(v) for pair in _pairs for v in pair])
 
 
 def snapshot_ordinal(column):
-    """The position of a snapshot name in the order; null for a name that is not known."""
+    """The position of a snapshot name in the order; null for an unknown name."""
     return F.try_element_at(_ordinal_map, F.col(column))
 
 
 _changes = table("clinvar_classification_change").filter(
     F.col("classification_type") == "germline"
 )
-# a run is a stretch of snapshots with one term; a run that ends in a change has a next run
+# a run is snapshots with one term; a run that ends in a change has a next run
 _previous_runs = _changes.select(
     "variant_key",
     F.col("previous_term").alias("term"),
@@ -333,8 +320,7 @@ _unchanged_runs = (
         F.lit(False).alias("next_pathogenic"),
     )
 )
-# an event is a snapshot inside an uncertain run that has a next snapshot; the label is
-# the class of the next snapshot (the rest of the run stays uncertain)
+# an event is a snapshot in an uncertain run with a next one; the label is its class
 _runs = (
     _previous_runs.unionByName(_final_runs)
     .unionByName(_unchanged_runs)
@@ -377,8 +363,7 @@ _events = _runs.select(
     .otherwise(F.lit(False))
     .alias("target_pathogenic_at_next_snapshot"),
 )
-# the 39 repeated runs of the change table give a repeated snapshot: one row is kept,
-# the first in a fixed order
+# the 39 repeated runs give a repeated snapshot: one row stays, the first in order
 FRAMES["variant_reclassification"] = (
     _events.withColumn(
         "_repeat_rank",

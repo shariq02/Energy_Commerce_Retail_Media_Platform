@@ -12,11 +12,9 @@
 # MAGIC
 # MAGIC **Date:** December 2026
 # MAGIC
-# MAGIC **Purpose:** create the two Bronze Volumes: the landing Volume that holds the
-# MAGIC staged files of one source at a time (`<source>/` folder), and the Bronze Volume
-# MAGIC `datasets` that holds the Bronze data as Parquet folders
-# MAGIC (`<ecosystem>/<table>/<part>/`). Structure only, no Bronze table. Safe to run
-# MAGIC again: `IF NOT EXISTS`, never drops.
+# MAGIC **Purpose:** create the landing Volume for the staged files (`<source>/`) and the
+# MAGIC Volume `datasets` for the Bronze data (`<ecosystem>/<table>/<part>/`). It never
+# MAGIC drops anything.
 
 # COMMAND ----------
 

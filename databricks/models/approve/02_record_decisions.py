@@ -12,9 +12,9 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** record the owner's decision for every model. A row keeps the rule
-# MAGIC recommendation unless an override is listed; an override needs a reason. Running
-# MAGIC the notebook with no override confirms the recommendations as the decisions.
+# MAGIC **Purpose:** record the owner's decision for every model. A row keeps the
+# MAGIC rule recommendation unless an override with a reason is listed; with no
+# MAGIC override the notebook confirms the recommendations.
 
 # COMMAND ----------
 

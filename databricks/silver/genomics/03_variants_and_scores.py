@@ -12,8 +12,9 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** variants with their notation, conditions and classifications; the scores
-# MAGIC of variants and genome positions; population frequencies and feature overlaps.
+# MAGIC **Purpose:** variants with their notation, conditions and classifications;
+# MAGIC the scores of variants and genome positions; population frequencies and
+# MAGIC feature overlaps.
 
 # COMMAND ----------
 
@@ -23,7 +24,6 @@
 # COMMAND ----------
 
 # DBTITLE 1,Configuration
-from pyspark.sql import functions as F
 
 SOURCE = "genomics"
 COMPONENT = "silver/genomics/03_variants_and_scores"
@@ -37,12 +37,10 @@ SNAPSHOTS = clinvar_snapshot_order(RULES)
 # COMMAND ----------
 
 # DBTITLE 1,Build -- variant
-# -- Read Silver -- claims and crosswalk
 claims = read_silver("entity_claim")
 xwalk = read_silver("entity_id_crosswalk")
 id_map = variant_id_map(xwalk)
 
-# -- Transform -- coordinate rows of every source
 CORE = [
     "variant_key",
     "key_method",
@@ -54,22 +52,20 @@ CORE = [
     "v_end",
     "v_source",
 ]
-none = F.lit(None).cast("string")
 pharmgkb = pharmgkb_variant_frame(RULES, id_map).select(
     "variant_key",
     "key_method",
     F.lit("unspecified").alias("v_assembly"),
-    none.alias("v_contig"),
-    none.alias("v_position"),
-    none.alias("v_reference"),
-    none.alias("v_alternate"),
-    none.alias("v_end"),
+    no_text().alias("v_contig"),
+    no_text().alias("v_position"),
+    no_text().alias("v_reference"),
+    no_text().alias("v_alternate"),
+    no_text().alias("v_end"),
     "v_source",
 )
 core = _union([frame.select(*CORE) for frame in FRAMES.values()] + [pharmgkb])
 
 
-# -- Transform -- one record per variant, one boolean column per source dataset
 def number(column):
     return F.when(F.col(column).rlike(r"^\d+$"), F.col(column).cast("bigint"))
 
@@ -96,13 +92,11 @@ records = (
     .withColumn("assembly", F.coalesce(F.col("known_assembly"), F.lit("unspecified")))
 )
 
-# -- Transform -- resolve the fields, master and provenance
 masters, conflicts = resolve_master(
     claims, entity_type="variant", fields=VARIANT_FIELDS
 )
 masters = masters.withColumnRenamed("entity_key", "variant_key")
 
-# -- Transform -- the gene of a variant that no source names: the one gene it overlaps
 gene_intervals = (
     read_silver("entity_coordinate")
     .filter(
@@ -195,11 +189,9 @@ write_inspect_export(
 # COMMAND ----------
 
 # DBTITLE 1,Build -- variant_hgvs
-# -- Read Silver -- transcript ids
 xwalk = read_silver("entity_id_crosswalk")
 transcripts = entity_id_map(xwalk, "transcript")
 
-# -- Transform -- ClinVar names (parsed once per distinct name)
 name_column = clean_placeholders("Name", RULES, "clinvar.variant_summary.Name")
 named = (
     FRAMES[CLINVAR]
@@ -216,7 +208,6 @@ clinvar = parsed.select(
 )
 clinvar = snapshot_runs(clinvar, SNAPSHOTS)
 
-# -- Transform -- AlphaMissense protein changes
 alpha = FRAMES[ALPHAMISSENSE].select("variant_key", "transcript_id", "protein_variant")
 change = F.regexp_extract("protein_variant", r"^([A-Z*])(\d+)([A-Z*])$", 0)
 alphamissense = alpha.select(
@@ -225,7 +216,7 @@ alphamissense = alpha.select(
     F.nullif(F.regexp_extract("transcript_id", r"\.(\d+)$", 1), F.lit(""))
     .cast("int")
     .alias("transcript_version"),
-    F.lit(None).cast("string").alias("gene_symbol"),
+    no_text().alias("gene_symbol"),
     *[F.lit(None).cast(kind).alias(n) for n, kind in HGVS_NAME_FIELDS[3:13]],
     F.col("protein_variant").alias("protein_notation"),
     F.regexp_extract("protein_variant", r"^([A-Z*])(\d+)([A-Z*])$", 1).alias(
@@ -237,23 +228,22 @@ alphamissense = alpha.select(
     )
     .cast("int")
     .alias("protein_position"),
-    F.lit(None).cast("string").alias("protein_end_reference_amino_acid"),
+    no_text().alias("protein_end_reference_amino_acid"),
     F.lit(None).cast("int").alias("protein_end_position"),
     F.when(change != "", F.lit("missense")).alias("protein_edit_type"),
     F.regexp_extract("protein_variant", r"^([A-Z*])(\d+)([A-Z*])$", 3).alias(
         "protein_alternate_amino_acid"
     ),
-    F.lit(None).cast("string").alias("protein_inserted_amino_acids"),
+    no_text().alias("protein_inserted_amino_acids"),
     F.when(change != "", F.lit("ok"))
     .otherwise(F.lit("unparsed"))
     .alias("parse_status"),
     F.lit(ALPHAMISSENSE).alias("source_dataset"),
     F.lit("protein_variant").alias("source_field"),
-    F.lit(None).cast("string").alias("first_source_snapshot"),
-    F.lit(None).cast("string").alias("last_source_snapshot"),
+    no_text().alias("first_source_snapshot"),
+    no_text().alias("last_source_snapshot"),
 )
 
-# -- Transform -- transcript links and provenance
 hgvs = clinvar.unionByName(alphamissense)
 hgvs = link_entities(
     hgvs,
@@ -313,7 +303,6 @@ write_inspect_export(
 # COMMAND ----------
 
 # DBTITLE 1,Build -- variant_condition
-# -- Read Silver -- disease ids and names
 xwalk = read_silver("entity_id_crosswalk")
 disease_map = entity_id_map(xwalk, "disease")
 names = read_silver("entity_name")
@@ -329,7 +318,6 @@ disease_names = term_map(
     )
 )
 
-# -- Transform -- pair ids, names and accessions
 DATASET = "clinvar.variant_summary"
 text = text_for(DATASET)
 condition_texts = FRAMES[CLINVAR].select(
@@ -346,7 +334,6 @@ parsed = parse_distinct(
     "parsed_conditions",
 ).select("variant_key", "source_snapshot", F.explode("parsed_conditions").alias("c"))
 
-# -- Transform -- one row per condition id (a condition without an id keeps one row)
 conditions = parsed.select(
     "variant_key",
     "source_snapshot",
@@ -358,7 +345,6 @@ conditions = parsed.select(
 )
 conditions = snapshot_runs(conditions, SNAPSHOTS)
 
-# -- Transform -- disease links through the exact id, then through the exact name
 id_type, id_value = split_curie("condition_id", RULES)
 generic = F.lower(F.trim(F.col("condition_name"))).isin(
     RULES["generic_condition_labels"]
@@ -435,7 +421,6 @@ write_inspect_export(
 # COMMAND ----------
 
 # DBTITLE 1,Build -- variant_classification
-# -- Transform -- the three classification types
 DATASET = "clinvar.variant_summary"
 clinvar = FRAMES[CLINVAR]
 stars = F.create_map(
@@ -489,7 +474,7 @@ for kind, term, review, evaluated, scv in TYPES:
                 if germline
                 else F.lit(None).cast("int")
             ).alias("number_submitters"),
-            (text("ClinSigSimple") if germline else F.lit(None).cast("string")).alias(
+            (text("ClinSigSimple") if germline else no_text()).alias(
                 "clinical_significance_simple"
             ),
             F.explode_outer(split_list(text(scv), r"[|,;]")).alias(
@@ -501,7 +486,6 @@ for kind, term, review, evaluated, scv in TYPES:
     )
 classification = snapshot_runs(_union(parts), SNAPSHOTS)
 
-# -- Transform -- keys and provenance
 classification = classification.withColumn(
     "_srid",
     sha_key(
@@ -552,13 +536,11 @@ write_inspect_export(
 # COMMAND ----------
 
 # DBTITLE 1,Build -- locus_score
-# -- Transform -- scores of a variant (variant_key set, no position columns)
 number = source_double
-none = F.lit(None).cast("string")
 no_position = [
-    none.alias("assembly"),
-    none.alias("contig"),
-    F.lit(None).cast("bigint").alias("position"),
+    no_text().alias("assembly"),
+    no_text().alias("contig"),
+    no_count().alias("position"),
 ]
 alpha = FRAMES[ALPHAMISSENSE].select(
     "variant_key",
@@ -579,8 +561,8 @@ cadd = FRAMES[CADD].select(
     *no_position,
     F.lit("cadd_phred").alias("score_name"),
     number("phred", CADD).alias("score_value"),
-    none.alias("score_label"),
-    none.alias("context"),
+    no_text().alias("score_label"),
+    no_text().alias("context"),
     F.lit(CADD).alias("source_dataset"),
     F.lit("phred").alias("source_field"),
 )
@@ -590,15 +572,14 @@ gpn = [
         *no_position,
         F.lit(column.lower()).alias("score_name"),
         number(column, CLINVAR_BENIGN).alias("score_value"),
-        none.alias("score_label"),
-        none.alias("context"),
+        no_text().alias("score_label"),
+        no_text().alias("context"),
         F.lit(CLINVAR_BENIGN).alias("source_dataset"),
         F.lit(column).alias("source_field"),
     )
     for column in ("GPN_Star_V100", "GPN_Star_P243", "GPN_Star_M447")
 ]
 
-# -- Transform -- scores of a genome position (no variant key)
 POSITION_SOURCES = [
     (
         "ucsc_conservation_phylop_100way",
@@ -613,7 +594,7 @@ POSITION_SOURCES = [
 ]
 positions = [
     read_genomics_bronze(table).select(
-        F.lit(None).cast("string").alias("variant_key"),
+        no_text().alias("variant_key"),
         F.lit("unspecified").alias("assembly"),
         chromosome_expr(
             clean_placeholders("chromosome", RULES, f"{dataset}.chromosome")
@@ -623,15 +604,14 @@ positions = [
         ),
         F.lit(name).alias("score_name"),
         typed_number("score", "double", RULES, f"{dataset}.score").alias("score_value"),
-        none.alias("score_label"),
-        none.alias("context"),
+        no_text().alias("score_label"),
+        no_text().alias("context"),
         F.lit(dataset).alias("source_dataset"),
         F.lit("score").alias("source_field"),
     )
     for table, dataset, name in POSITION_SOURCES
 ]
 
-# -- Transform -- union, keys and provenance
 scores = (
     _union([alpha, cadd, *gpn])
     .filter(F.col("score_value").isNotNull())
@@ -689,9 +669,7 @@ write_inspect_export(
 # COMMAND ----------
 
 # DBTITLE 1,Build -- variant_population_frequency
-# -- Transform -- long rows per population
 gnomad = FRAMES[GNOMAD]
-none_long = F.lit(None).cast("bigint")
 number = number_for(GNOMAD)
 status = clean_placeholders("gnomad_filters", RULES, f"{GNOMAD}.gnomad_filters")
 POPULATIONS = [
@@ -712,18 +690,18 @@ def rows(
     population,
     measure,
     frequency,
-    count=none_long,
-    total=none_long,
-    homozygotes=none_long,
+    count=None,
+    total=None,
+    homozygotes=None,
 ):
     return gnomad.select(
         "variant_key",
         population.alias("population"),
         F.lit(measure).alias("measure"),
         frequency.alias("allele_frequency"),
-        count.alias("allele_count"),
-        total.alias("allele_number"),
-        homozygotes.alias("homozygote_count"),
+        (no_count() if count is None else count).alias("allele_count"),
+        (no_count() if total is None else total).alias("allele_number"),
+        (no_count() if homozygotes is None else homozygotes).alias("homozygote_count"),
         status.alias("filter_status"),
         F.lit(GNOMAD).alias("source_dataset"),
     )
@@ -754,21 +732,20 @@ parts += [
     ),
 ]
 
-# -- Transform -- gnomAD mitochondrial frequencies (homoplasmic and heteroplasmic)
 mtdna = FRAMES[GNOMAD_MTDNA]
 mt_number = number_for(GNOMAD_MTDNA)
 mt_status = clean_placeholders("filters", RULES, f"{GNOMAD_MTDNA}.filters")
 
 
-def mtdna_rows(measure, frequency, count=none_long):
+def mtdna_rows(measure, frequency, count=None):
     return mtdna.select(
         "variant_key",
         F.lit("all").alias("population"),
         F.lit(measure).alias("measure"),
         frequency.alias("allele_frequency"),
-        count.alias("allele_count"),
+        (no_count() if count is None else count).alias("allele_count"),
         mt_number("AN", "bigint").alias("allele_number"),
-        none_long.alias("homozygote_count"),
+        no_count().alias("homozygote_count"),
         mt_status.alias("filter_status"),
         F.lit(GNOMAD_MTDNA).alias("source_dataset"),
     )
@@ -788,7 +765,6 @@ parts += [
     mtdna_rows("maximum_observed_heteroplasmy", mt_number("max_observed_heteroplasmy")),
 ]
 
-# -- Transform -- 1000 Genomes frequencies (all and five super-populations)
 thousand = FRAMES[THOUSAND_GENOMES]
 tg_number = number_for(THOUSAND_GENOMES)
 
@@ -814,13 +790,13 @@ for population, column in (
             F.lit("allele_frequency").alias("measure"),
             tg_number(column).alias("allele_frequency"),
             # `INFO` gives the counts of all samples only
-            (info_count("AC") if population == "all" else none_long).alias(
+            (info_count("AC") if population == "all" else no_count()).alias(
                 "allele_count"
             ),
-            (info_count("AN") if population == "all" else none_long).alias(
+            (info_count("AN") if population == "all" else no_count()).alias(
                 "allele_number"
             ),
-            none_long.alias("homozygote_count"),
+            no_count().alias("homozygote_count"),
             clean_placeholders("FILTER", RULES, f"{THOUSAND_GENOMES}.FILTER").alias(
                 "filter_status"
             ),
@@ -831,7 +807,6 @@ frequency = _union(parts).filter(
     F.col("allele_frequency").isNotNull() & F.col("population").isNotNull()
 )
 
-# -- Transform -- keys and provenance
 frequency = frequency.distinct().withColumn(
     "_srid", sha_key("variant_key", "population", "measure", "source_dataset")
 )
@@ -865,7 +840,6 @@ write_inspect_export(
 # COMMAND ----------
 
 # DBTITLE 1,Build -- variant_feature_overlap
-# -- Read Silver -- variants, intervals, protein positions
 BIN = 100000
 variants = variant_spans(read_silver("variant")).withColumn(
     "bin",
@@ -897,7 +871,6 @@ element_types = (
 )
 
 
-# -- Transform -- interval overlaps (binned range join)
 def features_of(entity_type, types, key_column):
     frame = coordinates.filter(F.col("entity_type") == entity_type).select(
         F.col("entity_key").alias("feature_key"),
@@ -906,7 +879,7 @@ def features_of(entity_type, types, key_column):
         F.col("end_position").alias("f_end"),
     )
     if types is None:
-        return frame.withColumn("feature_type", F.lit(None).cast("string"))
+        return frame.withColumn("feature_type", no_text())
     return frame.join(types, frame["feature_key"] == types[key_column], "left").drop(
         key_column
     )
@@ -936,9 +909,7 @@ def overlaps(features, kind, source, spans=variants):
     ).distinct()
 
 
-# Pair rows only for genes (every variant) and regulatory elements (variants that
-# are not dbVar structural variants); transcript, enhancer, exon, CDS and UTR
-# overlaps are counts per variant in 08.
+# Pair rows only for genes and regulatory elements; the other overlaps are counts in 08.
 parts = [
     overlaps(features_of("gene", gene_types, "gene_key"), "gene", "entity_coordinate"),
     overlaps(
@@ -949,7 +920,6 @@ parts = [
     ),
 ]
 
-# -- Transform -- protein features by protein position
 hgvs = (
     current_snapshot(read_silver("variant_hgvs"), RULES)
     .filter(F.col("protein_position").isNotNull() & F.col("transcript_key").isNotNull())
@@ -987,7 +957,6 @@ parts.append(
     .distinct()
 )
 
-# -- Transform -- union and provenance
 overlap = _union(parts).withColumn(
     "_srid", sha_key("variant_key", "feature_kind", "feature_key", "overlap_method")
 )

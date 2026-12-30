@@ -12,26 +12,9 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** register the approved model of each task and the baseline fallback of
-# MAGIC that task, linked to the approval row, the run, the frozen dataset version and the
-# MAGIC model card. A change creates a new version row, and the entries of a task that the
-# MAGIC owner does not approve any more are retired. The registration reads recorded
-# MAGIC results only; no model is loaded, refitted or scored. Then reload each registered
-# MAGIC model of every ecosystem from its stored run, score it on the validation rows again
-# MAGIC and compare with the recorded validation value; the processor type, the Python
-# MAGIC version and the library versions of this compute are recorded (run the notebook once
-# MAGIC on each processor type in use). The check rows are stored after each task, and a
-# MAGIC model that passed at the same version on the same processor type is not checked again
-# MAGIC (RECHECK names what is checked again). A Spark session that ends is replaced. The
-# MAGIC registry gate then checks the registry record
-# MAGIC and the reproducibility checks and writes both of each ecosystem to the repository
-# MAGIC as markdown. Hard failures of the gate: an approved task without its registered
-# MAGIC model and fallback, an entry for a task that is not approved, an entry that differs
-# MAGIC from its approval row, an entry without a run, at another frozen version or without
-# MAGIC a card, version numbers with a gap, a row that holds only some of the code, data,
-# MAGIC file and task versions, a recorded version that no longer matches, a registered
-# MAGIC entry without a check of its current version, a failed check, and a check row
-# MAGIC without its environment.
+# MAGIC **Purpose:** register the approved model and the baseline fallback of each task,
+# MAGIC score each one on the validation rows again and compare with the recorded value.
+# MAGIC Run once on each processor type in use. RECHECK names what is checked again.
 
 # COMMAND ----------
 
@@ -40,15 +23,9 @@
 
 # COMMAND ----------
 
-# DBTITLE 1,Imports
-import os as _os
-
-# COMMAND ----------
-
 # DBTITLE 1,Configuration
 COMPONENT = "models/register/01_register_models"
-# (): a model that passed at the same version on this processor type is not checked
-# again. ("dataset",) or ("dataset.task",): these are checked again. ("all",): all.
+# (): what has not passed yet; ("dataset",) or ("dataset.task",): these; ("all",)
 RECHECK = ()
 # {(task_id, model_name, role): {"status": "deprecated" | "retired", "reason": "..."}}
 LIFECYCLE_CHANGES = {}
@@ -130,8 +107,6 @@ with timed_cell("New version rows"):
 # COMMAND ----------
 
 # DBTITLE 1,The version fields of the new entries
-# A new registered version records its code, data, file and task definition. Old
-# versions keep NULL (not recorded); a retired or deprecated row keeps what it had.
 with timed_cell("Version fields of the new entries"):
     for eco, rows in planned.items():
         for r in rows:

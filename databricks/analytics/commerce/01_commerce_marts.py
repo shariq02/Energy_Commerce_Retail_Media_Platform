@@ -12,12 +12,9 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** the 5 `commerce_analytics` tables from Gold: GA4 demand per day;
-# MAGIC the session funnel per source and day; demand per product category and day
-# MAGIC (REES46 event, session and distinct product counts); the German retail trade
-# MAGIC volume per month against the electricity price, temperature and consumption of
-# MAGIC the energy marts (runs after them); and the result of every experiment with its
-# MAGIC interval, p-value and design checks.
+# MAGIC **Purpose:** the 5 `commerce_analytics` tables: GA4 demand, session funnel, category
+# MAGIC demand, retail trade against energy per month, and experiment results. Run after the
+# MAGIC energy marts.
 
 # COMMAND ----------
 
@@ -153,8 +150,7 @@ TABLES["customer_journey_daily"] = (
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- product_demand_daily (REES46 demand per category and day)
-# The `category_l1_*` columns count over the whole top-level category of the day (a
-# distinct count cannot be added over the second level), per event kind.
+# `category_l1_*` columns count over the whole top-level category of the day.
 event_type = F.col("event_type")
 category_grain = ["category_l1", "category_l2", "local_date"]
 top_grain = ["category_l1", "local_date"]
@@ -198,8 +194,7 @@ TABLES["product_demand_daily"] = (
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- retail_energy_monthly (retail trade volume against the energy marts)
-# The two sides meet on the calendar month of the home market area (Germany) only.
-# The monthly price is the mean of the daily means weighted by their interval counts.
+# Monthly price: mean of the daily means, weighted by their interval counts.
 month = F.trunc("local_date", "month").alias("observation_month")
 daily_price = F.col("mean_price_eur_per_mwh")
 price_month = (
@@ -250,7 +245,6 @@ TABLES["retail_energy_monthly"] = (
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- e-mail experiment, group values and balance of the groups
-# One row per e-mail and metric against the customers without an e-mail.
 EXPERIMENTS = RULES["experiments"]
 CONTROL_GROUP = "no_email"
 BALANCE_COLUMNS = (
@@ -326,8 +320,7 @@ email_results = (
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- experiment_result (every experiment, metric and time point)
-# The interim rows of the product experiments stay, so an early stop can be compared
-# with the last day; only last rows are judged and adjusted for many tests.
+# Interim rows stay; only the last rows are judged and adjusted for many tests.
 product_results = with_experiment_statistics(
     experiment_record.filter(
         F.col("record_kind") == "product_experiment_result"

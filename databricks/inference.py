@@ -12,21 +12,9 @@
 # MAGIC
 # MAGIC **Date:** December 2026
 # MAGIC
-# MAGIC **Purpose:** every language model check in one run, on serverless CPU.
-# MAGIC `hosted` sends one tool question to each candidate endpoint of
-# MAGIC `ai/inference.yml`. `tool choice` asks every question of
-# MAGIC `ai/inference_quality/questions.yml` to each endpoint that answered, with the
-# MAGIC tools of the contract lock, and judges the holdout questions with the gate of
-# MAGIC the knowledge search. `llamacpp` unpacks one llama.cpp server release with a
-# MAGIC pinned hash, serves the open-weight model of the `foundation_models` volume on
-# MAGIC the CPU and answers the holdout questions. A backend that fails gets the status
-# MAGIC `failed` and the run goes on. The choice of
-# MAGIC the main and the fallback model goes to `ai/inference_quality/choice.json`;
-# MAGIC it is provisional while a question waits for approval. The open-weight model
-# MAGIC is downloaded from the Hub into the volume here (`fetch: databricks`); its
-# MAGIC revision is pinned with `python -m scripts.models.foundation_model_upload`.
-# MAGIC Findings go to
-# MAGIC `src/findings/inference_findings/inference.md`.
+# MAGIC **Purpose:** every language model check in one run, on serverless CPU: `hosted`
+# MAGIC endpoints, `tool choice` questions and the `llamacpp` backend; it writes the
+# MAGIC main and fallback model choice to `ai/inference_quality/choice.json`.
 
 # COMMAND ----------
 
@@ -36,7 +24,6 @@
 # COMMAND ----------
 
 # DBTITLE 1,Imports and the inference library of the repository
-import datetime as _dt
 import platform
 import sys
 import tempfile

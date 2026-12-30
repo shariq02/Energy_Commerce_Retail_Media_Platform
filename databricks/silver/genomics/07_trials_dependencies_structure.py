@@ -14,7 +14,7 @@
 # MAGIC
 # MAGIC **Purpose:** registered clinical trials (AACT), AlphaFold residue confidence,
 # MAGIC DepMap gene effects, ENCODE-rE2G enhancer-gene links and IEDB epitopes with
-# MAGIC their MHC ligand assays. Runs after `05` and before `08`.
+# MAGIC their MHC ligand assays.
 
 # COMMAND ----------
 
@@ -24,7 +24,6 @@
 # COMMAND ----------
 
 # DBTITLE 1,Configuration
-from pyspark.sql import functions as F
 
 SOURCE = "genomics"
 COMPONENT = "silver/genomics/07_trials_dependencies_structure"

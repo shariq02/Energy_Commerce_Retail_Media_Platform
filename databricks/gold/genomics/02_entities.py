@@ -12,16 +12,9 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** 20 `genomics_gold` tables: ten entity profiles (the entity rows
-# MAGIC with every attribute of their type; somatic mutations are keyed by their Silver
-# MAGIC record id), every relation row (`relation_record`), structural
-# MAGIC variants (variant rows and variant x gene rows), somatic sites, the ClinVar
-# MAGIC class changes in snapshot order and five typed tables that hold the many-side
-# MAGIC Silver rows (`record_kind` names the Silver table of a row). The 20th table,
-# MAGIC `entity_article_link`, holds the part of the Wikipedia corpus that ML needs: the
-# MAGIC kept article whose title equals a gene, drug or disease name, its lead text and a
-# MAGIC type check of the lead (a homonym fails it). It is read in place from
-# MAGIC `knowledge.wikipedia_article`; its vectors stay in the `knowledge` schema.
+# MAGIC **Purpose:** 20 `genomics_gold` tables: ten entity profiles, `relation_record`,
+# MAGIC structural variants, somatic sites, ClinVar class changes, five typed tables of
+# MAGIC many-side Silver rows and `entity_article_link` (Wikipedia lead of an entity).
 
 # COMMAND ----------
 
@@ -36,12 +29,11 @@ COMPONENT = "gold/genomics/02_entities"
 RID = gold_run_id()
 GATE = {"source": SOURCE, "component": COMPONENT, "rid": RID}
 COMMON = {**GATE, "schema": GENOMICS_GOLD_SCHEMA}
-# the Wikipedia link: a name of a gene, drug or disease that equals the title of a kept
-# article is a link; the first 500 characters of the lead must hold a word of the type
+# a name that equals the title of a kept article links; the lead must hold a type word
 ARTICLE_TABLE = f"{CATALOG}.knowledge.wikipedia_article"
 LEAD_SECTION = "Lead"
 TYPE_CHECK_CHARACTERS = 500
-# entity type -> words of the lead of an article of that type (my choice)
+# entity type -> words of the lead of an article of that type
 TYPE_WORDS = {
     "gene": r"gene|protein|enzyme|receptor|transcription factor|encodes",
     "drug": (
@@ -256,18 +248,16 @@ pair_rows = add_provenance(
     ecosystem="genomics",
 )
 TABLES["structural_variant_profile"] = (
-    variant_rows.withColumn(
-        "overlapping_gene_key", F.lit(None).cast("string")
-    ).unionByName(pair_rows, allowMissingColumns=True),
+    variant_rows.withColumn("overlapping_gene_key", no_text()).unionByName(
+        pair_rows, allowMissingColumns=True
+    ),
     ["record_kind", "variant_key", "overlapping_gene_key"],
 )
 
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- somatic_site_profile (site attributes, site key parts)
-# The Silver site key skips an empty allele, so its parts cannot be split by
-# position; the parts come from `somatic_mutation` (a site key with more than one
-# distinct set of parts keeps them empty).
+# The Silver site key skips an empty allele: its parts come from `somatic_mutation`.
 sites = pivot_attributes(
     attributes,
     "somatic_site",

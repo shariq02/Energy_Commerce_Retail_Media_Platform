@@ -12,18 +12,9 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** Capture the current schema (schema, table, column, datatype,
-# MAGIC nullable, ordinal position) of every table in each layer and store it as a
-# MAGIC versioned Markdown file. One notebook covers Bronze, Silver, Gold, analytics,
-# MAGIC ML and models. Schemas are found live with `SHOW SCHEMAS` and `SHOW TABLES`. The
-# MAGIC Bronze series also reads the Parquet folders of the Bronze Volume, because Bronze
-# MAGIC holds files and no tables; the schema column of a folder is its logical group
-# MAGIC (`bronze` for energy and commerce, `<ecosystem>_bronze` for the others). A layer
-# MAGIC with no schema is skipped, so a layer built later needs no new notebook. Each
-# MAGIC series has its own versions: `v001` is the baseline; an
-# MAGIC unchanged schema writes nothing; a changed schema is written as the next
-# MAGIC version with a short summary of what changed. A version is never overwritten;
-# MAGIC after a run each series keeps its newest 3 files (and the pinned one).
+# MAGIC **Purpose:** store the schema of every table of each layer as a versioned
+# MAGIC Markdown file. Only a changed schema writes a new version, with a summary of the
+# MAGIC change; each series keeps its newest 3 files and the pinned one.
 
 # COMMAND ----------
 
@@ -33,23 +24,16 @@
 # COMMAND ----------
 
 # DBTITLE 1,Imports
-import datetime as _dt
 import hashlib as _hashlib
-import os as _os
 
 # COMMAND ----------
 
 # DBTITLE 1,Configuration
-CATALOG = "energy_commerce_retail_media"
-SHARED_CONFORMED_SCHEMA = "shared_conformed"
 SCHEMAS_SUBDIR = "src/schemas"
-# A series keeps its newest versions; an older file is deleted after each run (the
-# diff of a change stays in the newest file and in git). A file that a test reads by
-# name stays.
+# Older files of a series are deleted after each run; a file that a test reads stays.
 KEEP_VERSIONS = 3
 PINNED_SNAPSHOTS = ("bronze_schema_v005.md",)
-# The logical Bronze group of an ecosystem folder (the other ecosystems use
-# `<ecosystem>_bronze`); the group is the schema column of the Bronze snapshot.
+# Ecosystem folder -> Bronze group; the others use `<ecosystem>_bronze`.
 BRONZE_GROUPS = {
     "energy": "bronze",
     "commerce": "bronze",
@@ -105,7 +89,7 @@ SERIES = {
 # COMMAND ----------
 
 # DBTITLE 1,Repo-root discovery
-SCHEMAS_DIR = _os.path.join(find_repo_root(), SCHEMAS_SUBDIR)
+SCHEMAS_DIR = _os.path.join(repo_root(), SCHEMAS_SUBDIR)
 print(f"OK  schemas directory: {SCHEMAS_DIR}")
 
 # COMMAND ----------

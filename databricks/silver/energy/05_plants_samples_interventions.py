@@ -24,11 +24,7 @@
 # COMMAND ----------
 
 # DBTITLE 1,Imports
-from functools import reduce
 from operator import or_
-
-from pyspark.sql import functions as F
-from pyspark.sql.window import Window
 
 # COMMAND ----------
 
@@ -37,9 +33,7 @@ COMPONENT = "silver/energy/05_plants_samples_interventions"
 FINDINGS = "energy"
 RID = run_id()
 start_log_batch()  # the log rows are appended once, in the last cell or on a failure
-NO_TEXT = F.lit(None).cast("string")
 
-# Power plant list
 PLANT_SOURCE = "power_plant_list"
 PLANT_BT = "power_plant_list"
 PLAN_BT = "power_plant_capacity_additions"
@@ -82,7 +76,6 @@ def _fold(c):
 
 REAL_CARRIERS = [_fold(k) for k in LABELS["energietraeger"]["map"]] + ["insgesamt"]
 
-# Combined cycle plant sample
 CCPP_SOURCE = "power_plant_ccpp"
 CCPP_ROOT = "/Volumes/samples/databricks/datasets/power-plant"
 KEEP_FILE = "Sheet1.tsv"
@@ -95,7 +88,6 @@ CCPP_FIELDS = {
     "PE": "net_electrical_output_mw",
 }
 
-# Redispatch measures
 GRID_SOURCE = "redispatch"
 GRID_BT = "redispatch_measures"
 DE_TS_FORMATS = ("dd.MM.yyyy HH:mm:ss", "dd.MM.yyyy HH:mm", "dd.MM.yyyy H:mm")
@@ -108,7 +100,6 @@ NUMERIC = {
 # Set to "utc" or "europe_berlin_wall_clock" to overrule the cross-tab below.
 TIME_BASIS_OVERRIDE = None
 
-# Device telemetry
 IOT_SOURCE = "iot"
 IOT_ROOT = "/Volumes/samples/databricks/datasets/iot"
 
@@ -187,7 +178,6 @@ plants = (
     .drop("_mastr_carrier_value")
 )
 
-# Carrier key, and whether the plant's own MaStR unit id is a real generation unit.
 _unit_ids = (
     read_silver("generation_unit")
     .select(F.col("unit_id").cast("string").alias("_unit_id"))
@@ -224,7 +214,7 @@ plants = add_semantic_provenance(plants, PLANT_SOURCE, PLANT_BT, RID, "_srid")
 
 # DBTITLE 1,Transform -- power_plant_capacity_plan (section and total flag; title rows quarantined)
 plan_bronze = read_bronze(PLAN_BT)
-_has_number = reduce(or_, [F.col(c).isNotNull() for c in PLAN_NUM_COLS])
+_has_number = _reduce(or_, [F.col(c).isNotNull() for c in PLAN_NUM_COLS])
 plan, footnote_q = row_quarantine(
     plan_bronze,
     ~(_fold(F.col("energietraeger")).isin(REAL_CARRIERS) | _has_number),
@@ -322,8 +312,7 @@ ccpp_raw = (
         F.col("_metadata.file_name").alias("_file"),
     )
 )
-# The files must be copies of one row set (else halt). Decimal sum: a bigint sum
-# of hashes overflows under ANSI mode.
+# Decimal sum: a bigint sum of hashes overflows under ANSI mode.
 _row_hash = F.xxhash64(*CCPP_FIELDS.values()).cast("decimal(38,0)")
 file_proof = ccpp_raw.groupBy("_file").agg(
     F.count("*").alias("rows"), F.sum(_row_hash).alias("content_hash_sum")
@@ -384,9 +373,8 @@ _kept, _q = resolve_conflicts(
 write_quarantine(_q.withColumn("source_system", F.lit(GRID_SOURCE)), RID, GRID_BT)
 grid_reconciliation = reconciliation_stats(grid_bronze, _kept, _q)
 
-# Are the 22:00/23:00 start spikes Berlin midnight in UTC? If the stamps are UTC,
-# the 22:00 spike falls in summer time (CEST) and the 23:00 spike in winter time
-# (CET). Rule: UTC when CEST share(22) - CEST share(23) >= 0.3.
+# Berlin midnight is 22:00 UTC in summer and 23:00 UTC in winter. The stamps are UTC
+# when CEST share(22) - CEST share(23) >= 0.3.
 _start_naive = parse_ts(
     F.concat_ws(" ", "BEGINN_DATUM", "BEGINN_UHRZEIT"), DE_TS_FORMATS, "UTC"
 )
@@ -491,8 +479,7 @@ events = (
     .withColumn("event_key", sha_key(*grid_bronze.columns))
     .withColumn("source_record_id", F.col("event_key"))
 )
-# One boolean column per market area that requested the measure (the requesting
-# operator text can name several areas).
+# The requesting operator text can name several market areas.
 _requested = F.filter(
     F.transform(_requesting, lambda x: _market[x]), lambda x: x.isNotNull()
 )
@@ -501,8 +488,7 @@ for area in MARKET_AREA_VALUES:
         f"requested_by_{area}", F.array_contains(_requested, area)
     )
 
-# Affected unit: exact normalised name match to the plant register (first pass
-# only; its match rate decides whether a fuzzy pass is warranted).
+# Affected unit: exact match of the normalised name to the plant register.
 _plants = (
     power_plant_register.filter(F.col("plant_name").isNotNull())
     .withColumn("_norm_plant", _normalise("plant_name"))
@@ -525,7 +511,6 @@ events = (
     .drop("_norm_affected", "_norm_plant", "plant_name", "_several_plants")
 )
 
-# Quality flags.
 _residual = F.abs(
     F.col("energy_mwh") - F.col("mean_power_mw") * F.col("duration_hours")
 ) / F.col("energy_mwh")

@@ -12,8 +12,8 @@
 # MAGIC
 # MAGIC **Date:** November 2026
 # MAGIC
-# MAGIC **Purpose:** every id, name, claim and interval of every genomics entity: the base
-# MAGIC of all other tables.
+# MAGIC **Purpose:** every id, name, claim and interval of every genomics entity:
+# MAGIC the base of all other tables.
 
 # COMMAND ----------
 
@@ -23,8 +23,6 @@
 # COMMAND ----------
 
 # DBTITLE 1,Configuration
-from pyspark.sql import Window
-from pyspark.sql import functions as F
 
 SOURCE = "genomics"
 COMPONENT = "silver/genomics/01_shared_plumbing"
@@ -179,8 +177,7 @@ def gene_crosswalk(rules):
     )
 
     def other_sources(id_map):
-        """(GENCODE, Open Targets, Tahoe) crosswalk rows, the genes resolved
-        through `id_map`."""
+        """(GENCODE, Open Targets, Tahoe) crosswalk rows through `id_map`."""
         gencode = (
             _gencode("gene")
             .withColumn("ensembl_clean", ensembl_unversioned_expr(F.col("gene_id")))
@@ -256,10 +253,7 @@ def gene_crosswalk(rules):
         )
         return gencode_rows, opentargets_rows, tahoe_rows
 
-    # NCBI lists no Ensembl id for many genes (pseudogenes, lncRNAs), so a source
-    # without an HGNC id (Tahoe) would give such a gene its own Ensembl key beside
-    # the NCBI key. A second pass resolves the sources again with the Ensembl and
-    # HGNC ids that the first pass tied to one NCBI gene.
+    # a second pass resolves again with the Ensembl and HGNC ids tied to one NCBI gene
     first = other_sources(id_map)
     tied = _union([ncbi, pharmgkb_rows, first[0], first[1]]).filter(
         ~F.col("match_method").isin("own_ensembl_id", "own_source_id")
@@ -275,8 +269,7 @@ def gene_crosswalk(rules):
 
 
 def _refseq_transcripts():
-    """RefSeq annotation transcripts with `transcript_key`: the unversioned
-    accession, else `refseq:<name>` (mitochondrial RNAs are named by symbol)."""
+    """RefSeq annotation transcripts with `transcript_key`."""
     transcript = F.regexp_replace(F.trim(F.col("transcript_id")), r"^rna-", "")
     accession = transcript.rlike(r"^[NX][MR]_\d+")
     return (
@@ -405,7 +398,7 @@ def protein_crosswalk(rules):
     aliases = _bronze("string_protein_aliases").withColumn(
         "ensp", F.regexp_replace(F.trim(F.col("string_protein_id")), r"^\d+\.", "")
     )
-    alias_type = F.lit(None).cast("string")
+    alias_type = no_text()
     for entry in reversed(rules["string_alias_id_types"]):
         alias_type = F.when(
             F.col("source").rlike(entry["pattern"]), F.lit(entry["id_type"])
@@ -917,9 +910,7 @@ def drug_crosswalk(rules):
 
 
 def crosswalk_all(rules):
-    """The id rows of all entity types. The gene rows and the other small types are
-    stored first (the variant rows store themselves), so the plan of the final write
-    is short."""
+    """The id rows of all entity types; the small types are stored first."""
     others = _union(
         [
             transcript_crosswalk(rules),
@@ -1698,8 +1689,7 @@ def drug_claims(rules, xwalk):
 
 
 def small_claims(rules):
-    """Claims of the entity types that have no crosswalk resolution: cell line,
-    phenotype, pathway and regulatory element."""
+    """Claims of the entity types that have no crosswalk resolution."""
     keyed = {"key_col": "entity_key", "rules": rules}
     cells = _bronze("tahoe_cell_line_metadata").withColumn(
         "entity_key", F.col("Cell_ID_DepMap")
@@ -1867,7 +1857,7 @@ def coordinate_all(rules, xwalk):
                 contig=chromosome_expr(text("Chromosome", PHARMGKB)),
                 start=text(start, PHARMGKB),
                 end=text(end, PHARMGKB),
-                strand=F.lit(None).cast("string"),
+                strand=no_text(),
                 system="unstated",
             )
         )
@@ -1962,7 +1952,7 @@ def coordinate_all(rules, xwalk):
             contig=chromosome_expr("chrom"),
             start=F.col("start").cast("long") + 1,
             end=F.col("end"),
-            strand=F.lit(None).cast("string"),
+            strand=no_text(),
             system="bed_0_based",
             conversion="bed_0_based_converted",
         )
@@ -1979,14 +1969,11 @@ def coordinate_all(rules, xwalk):
 
 # DBTITLE 1,Claims: Open Targets nested columns
 def opentargets_nested_claims(rules, xwalk):
-    """Claim rows of the Open Targets nested columns, one row per element (the
-    unparsed JSON stays as claims of the original fields)."""
+    """Claim rows of the Open Targets nested columns, one row per element."""
     gene_x = xwalk.filter(F.col("entity_type") == "gene")
     target = with_entity_key(
         _bronze("opentargets_target"), "id", gene_x, OPENTARGETS, "ensembl"
     )
-    none_text = F.lit(None).cast("string")
-    none_number = F.lit(None).cast("double")
 
     def claim_rows(df, field, source_field, text=None, number=None):
         if isinstance(field, str):
@@ -1997,15 +1984,15 @@ def opentargets_nested_claims(rules, xwalk):
             F.lit("gene").alias("entity_type"),
             F.col("entity_key"),
             field_column.alias("field"),
-            (none_text if text is None else text).alias("value_text"),
-            (none_number if number is None else number).alias("value_number"),
+            (no_text() if text is None else text).alias("value_text"),
+            (no_number() if number is None else number).alias("value_number"),
             F.lit(None).cast("date").alias("value_date"),
             F.lit("text" if number is None else "number").alias("value_type"),
             F.lit(OPENTARGETS).alias("source_dataset"),
             source.alias("source_field"),
             F.lit(None).cast("int").alias("source_rank"),
             F.lit("source").alias("source_type"),
-            F.lit(None).cast("string").alias("source_snapshot"),
+            no_text().alias("source_snapshot"),
         ).filter(F.col("value_text").isNotNull() | F.col("value_number").isNotNull())
 
     def pubmed_number(column):
@@ -2158,13 +2145,10 @@ def opentargets_nested_claims(rules, xwalk):
 # COMMAND ----------
 
 # DBTITLE 1,Build -- entity_id_crosswalk
-# -- Transform -- ClinVar rows with their key, stored once for all steps below
 store_clinvar_frame(RULES)
 
-# -- Transform -- ids of every entity type
 crosswalk = finish_crosswalk(keep_best_match_method(crosswalk_all(RULES), RULES))
 
-# -- Transform -- keys and provenance
 crosswalk = crosswalk.withColumn(
     "_srid",
     sha_key(
@@ -2224,10 +2208,8 @@ write_inspect_export(
 # COMMAND ----------
 
 # DBTITLE 1,Build -- entity_name
-# -- Read Silver -- id crosswalk
 xwalk = read_silver("entity_id_crosswalk")
 
-# -- Transform -- names, sharing count and provenance
 names = finish_names(names_all(RULES, xwalk)).withColumn(
     "_srid",
     sha_key(
@@ -2267,11 +2249,9 @@ write_inspect_export(
 # COMMAND ----------
 
 # DBTITLE 1,Build -- entity_claim
-# -- Read Silver -- crosswalk and names
 xwalk = read_silver("entity_id_crosswalk")
 names = read_silver("entity_name")
 
-# -- Transform -- transcript genes for the variant claims
 tx_claims = transcript_claims(RULES, xwalk, names)
 transcript_genes = (
     tx_claims.filter(F.col("field") == "gene_key")
@@ -2284,13 +2264,11 @@ transcript_genes = (
     .select("transcript_key", "gene_key")
 )
 
-# -- Transform -- unique gene ids and symbols for the PharmGKB variant genes
 gene_ids = entity_id_map(xwalk, "gene").filter(F.col("id_type") == "pharmgkb")
 gene_map = gene_ids.select("id_type", "id_value", "entity_key").unionByName(
     term_map(names, "gene", ["symbol", "official_symbol"], "symbol")
 )
 
-# -- Transform -- claims of every entity type (only ClinVar claims carry a snapshot)
 claims = _reduce(
     lambda left, right: left.unionByName(right, allowMissingColumns=True),
     [
@@ -2305,10 +2283,8 @@ claims = _reduce(
     ],
 )
 
-# -- Transform -- one row per value and unbroken run of ClinVar snapshots
 claims = snapshot_runs(claims, clinvar_snapshot_order(RULES))
 
-# -- Transform -- keys and provenance
 claims = claims.withColumn(
     "_srid",
     sha_key(
@@ -2362,10 +2338,8 @@ write_inspect_export(
 # COMMAND ----------
 
 # DBTITLE 1,Build -- entity_coordinate
-# -- Read Silver -- id crosswalk
 xwalk = read_silver("entity_id_crosswalk")
 
-# -- Transform -- intervals, length, primary interval and provenance
 # one primary interval per entity and assembly, by the coordinate source order
 primary = Window.partitionBy("entity_type", "entity_key", "assembly").orderBy(
     dataset_rank_expr(RULES).asc_nulls_last(),

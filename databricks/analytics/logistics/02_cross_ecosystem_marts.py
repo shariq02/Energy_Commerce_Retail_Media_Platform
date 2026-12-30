@@ -12,13 +12,9 @@
 # MAGIC
 # MAGIC **Date:** December 2026
 # MAGIC
-# MAGIC **Purpose:** two `logistics_analytics` tables that join the ecosystems.
-# MAGIC `germany_state_daily`: trains, new home energy units, weather, power price and
-# MAGIC electricity use per German state and day. `us_goods_flow_weekly_signals`: rail
-# MAGIC carloads by good and barge rates by river place per week, with the diesel
-# MAGIC price, truck rates, imports, consumer spending and the air temperature. The
-# MAGIC logistics and energy marts are read. A link between two values in a row is no
-# MAGIC proof of a cause.
+# MAGIC **Purpose:** `germany_state_daily` (trains, home energy units, weather and power per
+# MAGIC German state and day) and `us_goods_flow_weekly_signals` (carloads and barge rates
+# MAGIC per week with prices and spending). Run after the logistics and energy marts.
 
 # COMMAND ----------
 
@@ -42,13 +38,6 @@ LOGISTICS = {
 }
 STATE_DAY = ["state_name", "local_date"]
 FLOW_WEEK = ["flow_type", "flow_name", "week_start"]
-WEATHER_VALUES = (
-    "mean_air_temperature_degc",
-    "min_air_temperature_degc",
-    "max_air_temperature_degc",
-    "precipitation_mm",
-    "max_wind_gust_m_per_s",
-)
 # column of weather_energy_daily (all of Germany) -> name in a row of one state
 NATIONAL_VALUES = {
     "consumption_mwh": "national_consumption_mwh",
@@ -79,8 +68,7 @@ market_price = read_gold(
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- trains and weather per German state and day
-# Only stations that are in the data from the start count, so a state keeps the same
-# stations over time. The weather is the mean over the stations of the state.
+# Only stations that are in the data from the start count.
 state_stations = (
     train_stop.groupBy(F.col("railway_station_number").alias("place_id"))
     .agg(
@@ -133,8 +121,7 @@ home_units = (
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- germany_state_daily (four ecosystems per state and day)
-# The day-ahead price, the electricity use, the generation and the sunshine are values
-# of all of Germany: every state of a day has the same value.
+# National values: every state of a day has the same value.
 home_area = F.col("market_area_code") == RULES["home_market_area"]
 national_days = weather_energy.filter(home_area).select(
     "local_date", *[F.col(c).alias(name) for c, name in NATIONAL_VALUES.items()]
@@ -175,8 +162,7 @@ TABLES["germany_state_daily"] = (
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- rail carloads by good and barge rates by river place per week
-# A week starts on Monday; the carload weeks end on Saturday and the barge rates are of
-# Tuesday or Wednesday.
+# Week starts: Monday here; carload weeks end on Saturday.
 week_start = F.to_date(F.date_trunc("week", "period_date")).alias("week_start")
 
 
@@ -212,8 +198,7 @@ barge_weeks = (
 # COMMAND ----------
 
 # DBTITLE 1,Transform -- diesel price and air temperature per week, indicators per month
-# The rail accident reports give the air temperature at the place of each accident; an
-# accident counts once.
+# Air temperature comes from the rail accident reports; an accident counts once.
 least, greatest = RULES["accident_plausible_temperature_fahrenheit"]
 diesel_weeks = (
     freight_rows(FLOW_RULES["diesel"])
