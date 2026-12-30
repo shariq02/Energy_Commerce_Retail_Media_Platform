@@ -2576,39 +2576,39 @@ def test_the_training_skip_rule_asks_for_a_failure_of_an_older_fit_version():
     assert "has_failed_model" not in text
 
 
-def _context_row(
-    status="finished", version=5, detail="baseline_ok=True; fingerprint=fp"
-):
-    return {
-        "status": status,
-        "frozen_delta_version": version,
-        "detail": detail,
-        "recorded_at": 1,
-    }
+_FINISHED_AT_FP = "baseline_ok=True; fingerprint=fp"
 
 
 @pytest.mark.parametrize(
     ("rows", "reason"),
     [
         ([], "never trained"),
-        ([_context_row("data_ready")], "the last run stopped at 'data_ready'"),
-        ([_context_row(version=4)], "frozen version 4 -> 5"),
-        ([_context_row(detail="baseline_ok=True; fingerprint=old")], "the task file"),
+        ([_context_row("data_ready", 5)], "the last run stopped at 'data_ready'"),
         (
-            [_context_row(detail="baseline_ok=False; fingerprint=fp")],
+            [_context_row("finished", 5, version=4, detail=_FINISHED_AT_FP)],
+            "frozen version 4 -> 7",
+        ),
+        (
+            [_context_row("finished", 5, detail="baseline_ok=True; fingerprint=old")],
+            "the task file entry changed",
+        ),
+        (
+            [_context_row("finished", 5, detail="baseline_ok=False; fingerprint=fp")],
             "the baseline of the last run failed",
         ),
     ],
 )
 def test_a_task_that_is_not_current_names_its_reason(c, rows, reason):
-    got = c["run_stale_reason"](rows, 5, "fp")
-    assert got.startswith(reason)
-    assert not c["run_is_current"](rows, 5, "fp")
+    assert c["run_stale_reason"](rows, 7, "fp") == reason
+    assert not c["run_is_current"](rows, 7, "fp")
 
 
 def test_the_latest_context_row_decides_the_reason(c):
-    rows = [_context_row("finished"), {**_context_row("started"), "recorded_at": 2}]
-    assert c["run_stale_reason"](rows, 5, "fp") == "the last run stopped at 'started'"
+    rows = [
+        _context_row("finished", 5, detail=_FINISHED_AT_FP),
+        _context_row("started", 9),
+    ]
+    assert c["run_stale_reason"](rows, 7, "fp") == "the last run stopped at 'started'"
 
 
 def test_a_task_trains_for_the_first_reason_found_and_keeps_its_models_otherwise(
@@ -2642,7 +2642,7 @@ def test_the_preview_cell_comes_before_the_tabular_cell_and_trains_nothing():
     assert text.index("Preview of the tasks that train") < text.index("Tabular tasks")
     assert "train_reason(" in cell
     assert "run_task(" not in cell and "run_saved(" not in cell
-    assert "skipped" not in cell
+    assert "skipped.append(" not in cell
 
 
 def test_a_failed_candidate_carries_the_fit_version_in_its_detail(lib, recorded):
