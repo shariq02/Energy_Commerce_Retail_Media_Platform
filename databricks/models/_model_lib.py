@@ -68,6 +68,8 @@ VOLUME_SCHEMA = "energy_ml_models"
 MODEL_SEED = 42
 LIBRARY_VOLUME = "model_libraries"
 MODEL_SPLIT_VERSION = "e1"
+# raise it when the fit code changes: older failed models fit again once
+MODEL_FIT_VERSION = 1
 ALLOWED_PARTITIONS = ("train", "validation")
 SMOKE_ROWS = 4000
 TRAIN_ROW_CAP = 6_000_000
@@ -1894,14 +1896,50 @@ def has_failed_model(table: str, ecosystem: str, task_id: str, smoke: bool) -> b
     return task_id in _skip_read(("failed", table, ecosystem, smoke), read)
 
 
+def failed_fit_version(detail) -> int:
+    """The fit code version in the detail of a failed row; 0 for a row without one."""
+    text = (detail or "").partition("fit_version=")[2].split(";")[0].strip()
+    return int(text) if text.isdigit() else 0
+
+
+def has_retryable_failure(
+    table: str, ecosystem: str, task_id: str, smoke: bool
+) -> bool:
+    """True when the task has a failed row of an older fit code version."""
+
+    def read() -> set:
+        if not spark.catalog.tableExists(model_fqn(table, ecosystem)):
+            return set()
+        rows = (
+            read_model(table, ecosystem=ecosystem)
+            .filter((F.col("smoke") == smoke) & (F.col("status") == "failed"))
+            .select("task_id", "detail")
+            .collect()
+        )
+        return {
+            r["task_id"]
+            for r in rows
+            if failed_fit_version(r["detail"]) < MODEL_FIT_VERSION
+        }
+
+    return task_id in _skip_read(("retry", table, ecosystem, smoke), read)
+
+
 def train_is_current(task_id: str, rid: str, smoke: bool) -> bool:
-    """True when the task was trained with the same frozen data and task file entry."""
+    """True when the task was trained with the same frozen data and task file entry,
+    and no model of it failed under an older fit code version."""
     ctx = TaskContext(task_id, rid, smoke, record=False)
-    return run_is_current(
-        context_rows(ctx.ecosystem, task_id, smoke),
-        ctx.frozen_version,
-        ctx.fingerprint(),
-    ) and has_ok_baseline("candidate_results", ctx.ecosystem, task_id, smoke)
+    return (
+        run_is_current(
+            context_rows(ctx.ecosystem, task_id, smoke),
+            ctx.frozen_version,
+            ctx.fingerprint(),
+        )
+        and has_ok_baseline("candidate_results", ctx.ecosystem, task_id, smoke)
+        and not has_retryable_failure(
+            "candidate_results", ctx.ecosystem, task_id, smoke
+        )
+    )
 
 
 def skip_notes(skipped, what: str) -> dict:
@@ -2702,7 +2740,17 @@ def run_candidate(
             raise
         detail = f"{type(exc).__name__}: {str(exc)[:600]}"
         record_result(
-            ctx, name, family, stage, "failed", {}, None, detail, None, "none", params
+            ctx,
+            name,
+            family,
+            stage,
+            "failed",
+            {},
+            None,
+            f"fit_version={MODEL_FIT_VERSION}; {detail}",
+            None,
+            "none",
+            params,
         )
         print(f"FAIL {name}: {detail}")
         if stage == "baseline":
@@ -4140,6 +4188,59 @@ SPARK_MEDIAN_ACCURACY = 10_000
 SPARK_STATISTICS_COLUMNS = 50
 SCORE_PREFIX = "__score__"
 SPARK_FEATURE = "xf"
+# the boosting fit reads this flag: validation rows stop the trees early
+SPARK_VALIDATION_FLAG = "is_validation"
+# trees of the two short fits that time a boosting model before its full fit
+SPARK_PROBE_TREES = (1, 3)
+
+
+class BoostingTooSlow(RuntimeError):
+    """The estimated time of a boosting fit is over the limit of a candidate."""
+
+
+def spark_boosting_estimate(
+    seconds_few: float, seconds_many: float, trees: int
+) -> float:
+    """Seconds of a fit with `trees` trees: a fixed part plus a part for each tree,
+    from the times of the two short fits."""
+    few, many = SPARK_PROBE_TREES
+    per_tree = max((seconds_many - seconds_few) / (many - few), 0.0)
+    fixed = max(seconds_few - per_tree * few, 0.0)
+    return fixed + per_tree * trees
+
+
+def spark_boosting_frame(train: DataFrame, valid: DataFrame) -> DataFrame:
+    """Train rows and validation rows, flagged for the early stopping."""
+    flag = SPARK_VALIDATION_FLAG
+    return train.withColumn(flag, F.lit(False)).unionByName(
+        valid.withColumn(flag, F.lit(True))
+    )
+
+
+def probe_boosting(ctx, task: str, name: str, settings: dict, rows: int, frame) -> None:
+    """Fit a few trees and time them; BoostingTooSlow before a full fit that cannot
+    end inside the limit of a candidate."""
+    started = _time.time()
+    seconds = []
+    for trees in SPARK_PROBE_TREES:
+        begin = _time.time()
+        probe = {**settings, "n_estimators": trees}
+        spark_estimator(name, task, probe, rows).fit(frame)
+        seconds.append(_time.time() - begin)
+    estimate = spark_boosting_estimate(*seconds, settings["n_estimators"])
+    spent = _time.time() - started
+    print(
+        f"PROBE {name} {ctx.task_id}: {SPARK_PROBE_TREES[0]} tree {seconds[0]:.0f} s, "
+        f"{SPARK_PROBE_TREES[1]} trees {seconds[1]:.0f} s, estimate for "
+        f"{settings['n_estimators']} trees {estimate:.0f} s (probe took {spent:.0f} s)"
+    )
+    if spent + estimate > SPARK_CANDIDATE_LIMIT_SECONDS:
+        raise BoostingTooSlow(
+            f"estimated {estimate:.0f} s for {settings['n_estimators']} trees "
+            f"({seconds[0]:.0f} s for {SPARK_PROBE_TREES[0]} tree, {seconds[1]:.0f} s "
+            f"for {SPARK_PROBE_TREES[1]}), probe {spent:.0f} s, limit "
+            f"{SPARK_CANDIDATE_LIMIT_SECONDS} s"
+        )
 
 
 def spark_settings(spec_name: str) -> dict:
@@ -4373,7 +4474,11 @@ def spark_estimator(name: str, task: str, settings: dict, rows: int):
         if task == "classification"
         else regression.GBTRegressor
     )
-    return trees(**cols, **spark_boosting_settings(settings))
+    return trees(
+        **cols,
+        validationIndicatorCol=SPARK_VALIDATION_FLAG,
+        **spark_boosting_settings(settings),
+    )
 
 
 def load_spark_model(name: str, task: str, path: str):
@@ -4504,7 +4609,11 @@ def _note_spark_frame(stats: dict, y_valid, n_columns: int, task: str) -> None:
 def _spark_fit(ctx, task, name, settings, data):
     """The fit step of one model on Spark: fit, save and score on every row."""
     train, valid, feats, stats = data
-    model = spark_estimator(name, task, settings, stats["rows"]).fit(train)
+    frame = train
+    if name == "gbt_spark":
+        frame = spark_boosting_frame(train, valid)
+        probe_boosting(ctx, task, name, settings, stats["rows"], frame)
+    model = spark_estimator(name, task, settings, stats["rows"]).fit(frame)
     path = spark_model_path(ctx, name)
     model.write().overwrite().save(path)
     scored = spark_apply(model, valid, task, "score").select("label", "score", "base")

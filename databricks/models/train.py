@@ -14,7 +14,8 @@
 # MAGIC
 # MAGIC **Purpose:** train the baseline and the candidates of every task on the frozen
 # MAGIC datasets, then choose the models that go to the evaluation and write the findings.
-# MAGIC A finished task is skipped; RETRAIN names what trains again.
+# MAGIC A finished task is skipped; RETRAIN names what trains again. A task with a
+# MAGIC model that failed under an older fit code version trains again once.
 
 # COMMAND ----------
 

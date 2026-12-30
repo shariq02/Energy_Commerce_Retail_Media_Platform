@@ -2517,6 +2517,71 @@ def test_a_task_with_a_failed_result_row_is_found_in_the_result_table(c, monkeyp
     assert not c["has_failed_model"]("evaluation_results", "energy", "b.y", False)
 
 
+class _FailedDetails(_Models):
+    """Failed rows as (task id, detail) pairs."""
+
+    def collect(self):
+        return [_Row(task_id=t, detail=d) for t, d in self.names]
+
+
+@pytest.mark.parametrize(
+    ("detail", "version"),
+    [
+        ("fit_version=2; TimeoutError: x", 2),
+        ("fit_version=12; ValueError: x", 12),
+        ("TimeoutError: gbt_spark t: timeout after 7200 s", 0),
+        ("fit_version=; KeyError: x", 0),
+        (None, 0),
+    ],
+)
+def test_the_fit_version_of_a_failed_row_is_read_from_its_detail(c, detail, version):
+    assert c["failed_fit_version"](detail) == version
+
+
+def test_only_a_failure_of_an_older_fit_version_makes_a_task_retry(c, monkeypatch):
+    now = c["MODEL_FIT_VERSION"]
+    rows = [
+        ("old.none", "TimeoutError: timeout after 7200 s"),
+        ("old.one", f"fit_version={now - 1}; ValueError: x"),
+        ("new.one", f"fit_version={now}; BoostingTooSlow: estimated 9070 s"),
+    ]
+    spark = SimpleNamespace(catalog=SimpleNamespace(tableExists=lambda _t: True))
+    monkeypatch.setitem(c, "_SKIP_READS", {})
+    monkeypatch.setitem(c, "spark", spark)
+    monkeypatch.setitem(c, "model_fqn", lambda *_a: "cat.schema.candidate_results")
+    monkeypatch.setitem(c, "F", SimpleNamespace(col=lambda _n: _Col()))
+    monkeypatch.setitem(c, "read_model", lambda _t, ecosystem: _FailedDetails(rows))
+    retry = c["has_retryable_failure"]
+    assert retry("candidate_results", "energy", "old.none", False)
+    assert retry("candidate_results", "energy", "old.one", False)
+    assert not retry("candidate_results", "energy", "new.one", False)
+    assert not retry("candidate_results", "energy", "other.task", False)
+
+
+def test_a_task_without_a_result_table_has_nothing_to_retry(c, monkeypatch):
+    spark = SimpleNamespace(catalog=SimpleNamespace(tableExists=lambda _t: False))
+    monkeypatch.setitem(c, "_SKIP_READS", {})
+    monkeypatch.setitem(c, "spark", spark)
+    monkeypatch.setitem(c, "model_fqn", lambda *_a: "cat.schema.candidate_results")
+    assert not c["has_retryable_failure"]("candidate_results", "energy", "a.x", False)
+
+
+def test_the_training_skip_rule_asks_for_a_failure_of_an_older_fit_version():
+    text = _function_text("train_is_current")
+    assert "not has_retryable_failure(" in text
+    assert "has_failed_model" not in text
+
+
+def test_a_failed_candidate_carries_the_fit_version_in_its_detail(lib, recorded):
+    def broken():
+        raise ValueError("bad shape")
+
+    assert lib["run_candidate"](_candidate_context(), "m", "tabular", broken) is None
+    detail = recorded[0][7]
+    assert detail == f"fit_version={lib['MODEL_FIT_VERSION']}; ValueError: bad shape"
+    assert lib["failed_fit_version"](detail) == lib["MODEL_FIT_VERSION"]
+
+
 def test_a_stored_model_downloads_without_a_progress_bar(lib, monkeypatch):
     name = "MLFLOW_ENABLE_ARTIFACTS_PROGRESS_BAR"
     monkeypatch.setenv(name, "true")
@@ -2873,6 +2938,57 @@ def test_the_boosting_settings_follow_the_lightgbm_grid(lib):
     assert second["minInstancesPerNode"] == 50
 
 
+def test_the_boosting_time_is_a_fixed_part_plus_a_part_for_each_tree(lib):
+    estimate = lib["spark_boosting_estimate"]
+    # 1 tree 60 s and 3 trees 100 s: 20 s for each tree, 40 s fixed
+    assert estimate(60.0, 100.0, 300) == pytest.approx(6040.0)
+    # a noisy probe where more trees ran faster gives no negative tree time
+    assert estimate(50.0, 40.0, 300) == pytest.approx(50.0)
+
+
+def _probe(lib, monkeypatch, fit_seconds):
+    """Runs the probe; each fit moves the clock by the next number of seconds."""
+    clock = [0.0]
+    queue = list(fit_seconds)
+
+    class _Estimator:
+        def fit(self, frame):
+            clock[0] += queue.pop(0)
+
+    monkeypatch.setitem(lib, "_time", SimpleNamespace(time=lambda: clock[0]))
+    monkeypatch.setitem(lib, "spark_estimator", lambda *args: _Estimator())
+    lib["probe_boosting"](
+        SimpleNamespace(task_id="task.one"),
+        "classification",
+        "gbt_spark",
+        lib["GBT_GRID"][0],
+        1000,
+        "frame",
+    )
+    assert queue == []
+
+
+def test_a_fit_that_ends_inside_the_limit_goes_on_after_the_probe(lib, monkeypatch):
+    # estimate 6,040 s plus the probe 160 s is under 7,200 s
+    _probe(lib, monkeypatch, [60.0, 100.0])
+
+
+def test_a_fit_that_cannot_end_inside_the_limit_stops_after_the_probe(lib, monkeypatch):
+    # 1 tree 100 s and 3 trees 160 s: 30 s for each tree, 9,070 s for 300 trees
+    with pytest.raises(lib["BoostingTooSlow"], match="estimated 9070 s for 300 trees"):
+        _probe(lib, monkeypatch, [100.0, 160.0])
+
+
+def test_only_the_boosting_model_reads_the_validation_flag_for_early_stopping():
+    estimator = _function_text("spark_estimator")
+    assert estimator.count("validationIndicatorCol=SPARK_VALIDATION_FLAG") == 1
+    assert estimator.index("validationIndicatorCol") > estimator.index("GBTRegressor")
+    fit = _function_text("_spark_fit")
+    assert 'if name == "gbt_spark":' in fit
+    frame_at = fit.index("spark_boosting_frame(train, valid)")
+    assert frame_at < fit.index("probe_boosting(") < fit.index(".fit(frame)")
+
+
 def test_each_model_takes_the_first_grid_entry_as_the_tuning_rule_above_the_limit(lib):
     assert lib["spark_settings"]("logistic") == lib["LOGISTIC_GRID"][0]
     assert lib["spark_settings"]("ridge") == lib["RIDGE_GRID"][0]
@@ -3170,7 +3286,7 @@ def test_the_encoded_rows_are_written_once_and_every_fit_reads_them():
     assert text.count("store_temporary(") == 1
     assert "drop_temporary_tables()" in text
     fit = _function_text("_spark_fit")
-    assert fit.count(".fit(train)") == 1
+    assert fit.count(".fit(frame)") == 1
     assert "store_temporary" not in fit
     assert fit.count("toPandas()") == 1
 
