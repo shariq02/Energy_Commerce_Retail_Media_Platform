@@ -2494,11 +2494,15 @@ def test_a_model_that_cannot_be_read_does_not_stop_the_check(lib, monkeypatch, c
 
 
 def test_the_training_notebook_checks_the_stored_models_before_it_skips_a_task():
-    text = (Path(__file__).parents[2] / "databricks/models/train.py").read_text(
+    text = _function_text("train_reason")
+    assert text.index("models_read_dropped_columns(") < text.index(
+        "train_stale_reason("
+    )
+    notebook = (Path(__file__).parents[2] / "databricks/models/train.py").read_text(
         encoding="utf-8"
     )
-    assert "models_read_dropped_columns(" in text
-    assert text.index("models_read_dropped_columns(") < text.index("train_is_current(")
+    assert "train_reason(task_id, rid, SMOKE, RETRAIN)" in notebook
+    assert "train_is_current" not in notebook
 
 
 class _FailedRows(_Models):
@@ -2567,9 +2571,78 @@ def test_a_task_without_a_result_table_has_nothing_to_retry(c, monkeypatch):
 
 
 def test_the_training_skip_rule_asks_for_a_failure_of_an_older_fit_version():
-    text = _function_text("train_is_current")
-    assert "not has_retryable_failure(" in text
+    text = _function_text("train_stale_reason")
+    assert "has_retryable_failure(" in text
     assert "has_failed_model" not in text
+
+
+def _context_row(
+    status="finished", version=5, detail="baseline_ok=True; fingerprint=fp"
+):
+    return {
+        "status": status,
+        "frozen_delta_version": version,
+        "detail": detail,
+        "recorded_at": 1,
+    }
+
+
+@pytest.mark.parametrize(
+    ("rows", "reason"),
+    [
+        ([], "never trained"),
+        ([_context_row("data_ready")], "the last run stopped at 'data_ready'"),
+        ([_context_row(version=4)], "frozen version 4 -> 5"),
+        ([_context_row(detail="baseline_ok=True; fingerprint=old")], "the task file"),
+        (
+            [_context_row(detail="baseline_ok=False; fingerprint=fp")],
+            "the baseline of the last run failed",
+        ),
+    ],
+)
+def test_a_task_that_is_not_current_names_its_reason(c, rows, reason):
+    got = c["run_stale_reason"](rows, 5, "fp")
+    assert got.startswith(reason)
+    assert not c["run_is_current"](rows, 5, "fp")
+
+
+def test_the_latest_context_row_decides_the_reason(c):
+    rows = [_context_row("finished"), {**_context_row("started"), "recorded_at": 2}]
+    assert c["run_stale_reason"](rows, 5, "fp") == "the last run stopped at 'started'"
+
+
+def test_a_task_trains_for_the_first_reason_found_and_keeps_its_models_otherwise(
+    c, monkeypatch
+):
+    calls = []
+    monkeypatch.setitem(c, "redo_task", lambda task_id, retrain: "t" in retrain)
+    monkeypatch.setitem(
+        c, "models_read_dropped_columns", lambda *_a: calls.append("dropped") or False
+    )
+    monkeypatch.setitem(c, "train_stale_reason", lambda *_a: "frozen version 4 -> 5")
+    assert c["train_reason"]("t", "r", False, ("t",)) == (True, "named in RETRAIN")
+    assert calls == []
+    assert c["train_reason"]("t", "r", False, ()) == (False, "frozen version 4 -> 5")
+    monkeypatch.setitem(c, "models_read_dropped_columns", lambda *_a: True)
+    assert c["train_reason"]("t", "r", False, ()) == (
+        True,
+        "a stored model reads a dropped column",
+    )
+    monkeypatch.setitem(c, "models_read_dropped_columns", lambda *_a: False)
+    monkeypatch.setitem(c, "train_stale_reason", lambda *_a: None)
+    assert c["train_reason"]("t", "r", False, ()) == (False, None)
+
+
+def test_the_preview_cell_comes_before_the_tabular_cell_and_trains_nothing():
+    text = (Path(__file__).parents[2] / "databricks/models/train.py").read_text(
+        encoding="utf-8"
+    )
+    cell = text.split("# DBTITLE 1,Preview of the tasks that train")[1]
+    cell = cell.split("# COMMAND ----------")[0]
+    assert text.index("Preview of the tasks that train") < text.index("Tabular tasks")
+    assert "train_reason(" in cell
+    assert "run_task(" not in cell and "run_saved(" not in cell
+    assert "skipped" not in cell
 
 
 def test_a_failed_candidate_carries_the_fit_version_in_its_detail(lib, recorded):

@@ -13,9 +13,8 @@
 # MAGIC **Date:** November 2026
 # MAGIC
 # MAGIC **Purpose:** train the baseline and the candidates of every task on the frozen
-# MAGIC datasets, then choose the models that go to the evaluation and write the findings.
-# MAGIC A finished task is skipped; RETRAIN names what trains again. A task with a
-# MAGIC model that failed under an older fit code version trains again once.
+# MAGIC datasets, then choose the models for evaluation and write the findings. A task
+# MAGIC trains again after new data, a failed model or RETRAIN; a preview lists them.
 
 # COMMAND ----------
 
@@ -47,11 +46,8 @@ def run_tasks(tasks):
     for t in tasks:
 
         def one(task_id=t["task_id"]):
-            # a stored model that reads a dropped replacement column is fitted again
-            redo = redo_task(task_id, RETRAIN) or models_read_dropped_columns(
-                task_id, SMOKE
-            )
-            if not redo and train_is_current(task_id, rid, SMOKE):
+            redo, reason = train_reason(task_id, rid, SMOKE, RETRAIN)
+            if reason is None:
                 skipped.append(task_id)
                 return "skipped"
             run_task(task_id, rid, SMOKE, redo)
@@ -61,6 +57,25 @@ def run_tasks(tasks):
         if error is not None:
             failed.append((t["task_id"], error))
 
+
+# COMMAND ----------
+
+# DBTITLE 1,Preview of the tasks that train in this run (reads tables only)
+with timed_cell("Preview of the tasks"):
+    _training, _current = [], []
+    for _t in TASKS:
+        try:
+            _reason = train_reason(_t["task_id"], rid, SMOKE, RETRAIN)[1]
+        except Exception as _exc:
+            _reason = f"not decided ({type(_exc).__name__}: {str(_exc)[:150]})"
+        if _reason is None:
+            _current.append(_t["task_id"])
+        else:
+            _training.append(f"{_t['task_id']}: {_reason}")
+    print(f"{len(_training)} of {len(TASKS)} tasks train, {len(_current)} are skipped")
+    for _line in _training:
+        print(f"TRAIN {_line}")
+    print(f"SKIP {', '.join(_current)}")
 
 # COMMAND ----------
 

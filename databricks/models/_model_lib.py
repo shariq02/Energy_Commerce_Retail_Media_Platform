@@ -1925,21 +1925,45 @@ def has_retryable_failure(
     return task_id in _skip_read(("retry", table, ecosystem, smoke), read)
 
 
-def train_is_current(task_id: str, rid: str, smoke: bool) -> bool:
-    """True when the task was trained with the same frozen data and task file entry,
-    and no model of it failed under an older fit code version."""
+def run_stale_reason(rows, frozen_version: int, fingerprint: str) -> str:
+    """Why `run_is_current` is false for these context rows of a task."""
+    if not rows:
+        return "never trained"
+    last = max(rows, key=lambda r: r["recorded_at"])
+    if last["status"] != "finished":
+        return f"the last run stopped at '{last['status']}'"
+    if int(last["frozen_delta_version"]) != int(frozen_version):
+        return f"frozen version {int(last['frozen_delta_version'])} -> {frozen_version}"
+    if f"fingerprint={fingerprint}" not in (last["detail"] or ""):
+        return "the task file entry changed"
+    return "the baseline of the last run failed"
+
+
+def train_stale_reason(task_id: str, rid: str, smoke: bool) -> str | None:
+    """Why the task trains again, or None when it was trained with the same frozen data
+    and task file entry and no model of it failed under an older fit code version."""
     ctx = TaskContext(task_id, rid, smoke, record=False)
-    return (
-        run_is_current(
-            context_rows(ctx.ecosystem, task_id, smoke),
-            ctx.frozen_version,
-            ctx.fingerprint(),
-        )
-        and has_ok_baseline("candidate_results", ctx.ecosystem, task_id, smoke)
-        and not has_retryable_failure(
-            "candidate_results", ctx.ecosystem, task_id, smoke
-        )
-    )
+    rows = context_rows(ctx.ecosystem, task_id, smoke)
+    if not run_is_current(rows, ctx.frozen_version, ctx.fingerprint()):
+        return run_stale_reason(rows, ctx.frozen_version, ctx.fingerprint())
+    if not has_ok_baseline("candidate_results", ctx.ecosystem, task_id, smoke):
+        return "no working baseline row"
+    if has_retryable_failure("candidate_results", ctx.ecosystem, task_id, smoke):
+        return "a model failed under an older fit code version"
+    return None
+
+
+def train_reason(
+    task_id: str, rid: str, smoke: bool, retrain: tuple
+) -> tuple[bool, str | None]:
+    """(redo, reason): why the task trains in this run, None when it is skipped. `redo`
+    is True when its stored models are not kept: an override, or a stored model that
+    reads a replacement column the dataset no longer gives."""
+    if redo_task(task_id, retrain):
+        return True, "named in RETRAIN"
+    if models_read_dropped_columns(task_id, smoke):
+        return True, "a stored model reads a dropped column"
+    return False, train_stale_reason(task_id, rid, smoke)
 
 
 def skip_notes(skipped, what: str) -> dict:
