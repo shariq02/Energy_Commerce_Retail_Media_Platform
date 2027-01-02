@@ -1,6 +1,6 @@
 # Model card: redispatch.event_energy
 
-_model `gbt_lightgbm`, dataset `redispatch`, frozen version 34, primary metric `mae` (lower is better). Generated: 2026-12-07T18:46Z_
+_model `gbt_lightgbm`, dataset `redispatch`, frozen version 55, primary metric `mae` (lower is better). Generated: 2027-01-01T21:30Z_
 
 ## Decision
 
@@ -9,7 +9,7 @@ _model `gbt_lightgbm`, dataset `redispatch`, frozen version 34, primary metric `
 - recommended by the rules: `approved`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: none
+- rules applied: R10
 
 ## Purpose and task
 
@@ -31,12 +31,12 @@ _model `gbt_lightgbm`, dataset `redispatch`, frozen version 34, primary metric `
 ## Data
 
 - frame: 1012 rows, columns 37, rows by partition {'test': 1012}
-- held-out read: partition test, frozen_delta_version 34, rows 1012, time_min 2020-01-01 00:00:00, time_max 2020-12-31 00:00:00, groups 362
+- held-out read: partition test, frozen_delta_version 55, rows 1012, time_min 2020-01-01 00:00:00, time_max 2020-12-31 00:00:00, groups 362
 - frame: 970 rows, columns 37, rows by partition {'validation': 970}
 
 ## Training
 
-- model family: gbt_lightgbm; MLflow run `4af22f9906ad4c36a675c0ca72a33765`
+- model family: gbt_lightgbm; MLflow run `12333597653e4d1eb1e174438ee22ad5`
 - parameters: {'row_fraction': 1.0, 'n_estimators': 300, 'learning_rate': 0.05, 'num_leaves': 15, 'min_child_samples': 50}
 - library versions: lightgbm 4.7.0
 - processor type: not recorded for the training and evaluation runs
@@ -52,8 +52,8 @@ _model `gbt_lightgbm`, dataset `redispatch`, frozen version 34, primary metric `
 | rmse | 1.4 | 1.339 | 1.612 |
 | skill_mae | 0.1889 | 0.1235 |  |
 | skill_primary | 0.1889 |  |  |
-| skill_primary_ci_high | 0.2343 |  |  |
-| skill_primary_ci_low | 0.1426 |  |  |
+| skill_primary_ci_high | 0.2402 |  |  |
+| skill_primary_ci_low | 0.1407 |  |  |
 | skill_rmse | 0.1319 | 0.08544 |  |
 
 ## Flags
@@ -66,7 +66,7 @@ _model `gbt_lightgbm`, dataset `redispatch`, frozen version 34, primary metric `
 
 ## Disclosures
 
-- none
+- the held-out partition was read in at least 3 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
 
 ## Revalidation trigger
 

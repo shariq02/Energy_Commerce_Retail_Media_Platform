@@ -1,6 +1,6 @@
 # Model card: dms_effect.damaging
 
-_model `gbt_lightgbm`, dataset `dms_effect`, frozen version 24, primary metric `pr_auc` (higher is better). Generated: 2026-12-07T18:46Z_
+_model `gbt_lightgbm`, dataset `dms_effect`, frozen version 45, primary metric `pr_auc` (higher is better). Generated: 2027-01-01T21:30Z_
 
 ## Decision
 
@@ -9,7 +9,7 @@ _model `gbt_lightgbm`, dataset `dms_effect`, frozen version 24, primary metric `
 - recommended by the rules: `approved`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: none
+- rules applied: R10
 
 ## Purpose and task
 
@@ -31,12 +31,12 @@ _model `gbt_lightgbm`, dataset `dms_effect`, frozen version 24, primary metric `
 ## Data
 
 - frame: 107106 rows, columns 21, rows by partition {'test': 107106}
-- held-out read: partition test, frozen_delta_version 24, rows 107106, groups 399
+- held-out read: partition test, frozen_delta_version 45, rows 107106, groups 399
 - frame: 50059 rows, columns 21, rows by partition {'validation': 50059}
 
 ## Training
 
-- model family: gbt_lightgbm; MLflow run `0b34cd32cec5470d8dbb09627c3af6e8`
+- model family: gbt_lightgbm; MLflow run `24b9b196f81b47fa97ba9c63e5faaf56`
 - parameters: {'row_fraction': 1.0, 'n_estimators': 300, 'learning_rate': 0.05, 'num_leaves': 31}
 - library versions: lightgbm 4.7.0
 - processor type: not recorded for the training and evaluation runs
@@ -65,7 +65,7 @@ _model `gbt_lightgbm`, dataset `dms_effect`, frozen version 24, primary metric `
 
 ## Disclosures
 
-- none
+- the held-out partition was read in at least 3 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
 
 ## Revalidation trigger
 

@@ -1,6 +1,6 @@
 # Model card: benchmark_proteingym_clinical.label
 
-_model `gbt_lightgbm`, dataset `benchmark_proteingym_clinical`, frozen version 193, primary metric `pr_auc` (higher is better). Generated: 2026-12-07T18:46Z_
+_model `gbt_lightgbm`, dataset `benchmark_proteingym_clinical`, frozen version 353, primary metric `pr_auc` (higher is better). Generated: 2027-01-01T21:30Z_
 
 ## Decision
 
@@ -9,7 +9,7 @@ _model `gbt_lightgbm`, dataset `benchmark_proteingym_clinical`, frozen version 1
 - recommended by the rules: `approved`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: none
+- rules applied: R10
 
 ## Purpose and task
 
@@ -31,12 +31,12 @@ _model `gbt_lightgbm`, dataset `benchmark_proteingym_clinical`, frozen version 1
 ## Data
 
 - frame: 10036 rows, columns 22, rows by partition {'test': 10036}
-- held-out read: partition test, frozen_delta_version 193, rows 10036, groups 381
+- held-out read: partition test, frozen_delta_version 353, rows 10036, groups 381
 - frame: 9343 rows, columns 22, rows by partition {'validation': 9343}
 
 ## Training
 
-- model family: gbt_lightgbm; MLflow run `156d8df7786c450d9c3d5de65f381cd7`
+- model family: gbt_lightgbm; MLflow run `3073a0f377624878a93b8b938d1ff681`
 - parameters: {'row_fraction': 1.0, 'n_estimators': 300, 'learning_rate': 0.05, 'num_leaves': 15, 'min_child_samples': 50}
 - library versions: lightgbm 4.7.0
 - processor type: not recorded for the training and evaluation runs
@@ -46,14 +46,14 @@ _model `gbt_lightgbm`, dataset `benchmark_proteingym_clinical`, frozen version 1
 | metric | gbt_lightgbm held-out | gbt_lightgbm validation | base_rate held-out |
 |---|---|---|---|
 | base_rate | 0.5181 | 0.4891 | 0.5181 |
-| calibration_error | 0.01479 | 0.01506 | 0.005308 |
-| log_loss | 0.5958 | 0.5846 | 0.6925 |
-| pr_auc | 0.7472 | 0.7406 | 0.5181 |
-| pr_auc_lift | 1.442 | 1.514 | 1 |
-| primary_change_relative | -0.008979 |  | -0.05929 |
-| skill_primary | 0.2291 |  |  |
-| skill_primary_ci_high | 0.2679 |  |  |
-| skill_primary_ci_low | 0.1914 |  |  |
+| calibration_error | 0.01348 | 0.0152 | 0.005308 |
+| log_loss | 0.5962 | 0.5846 | 0.6925 |
+| pr_auc | 0.7468 | 0.7409 | 0.5181 |
+| pr_auc_lift | 1.441 | 1.515 | 1 |
+| primary_change_relative | -0.00791 |  | -0.05929 |
+| skill_primary | 0.2287 |  |  |
+| skill_primary_ci_high | 0.2707 |  |  |
+| skill_primary_ci_low | 0.1886 |  |  |
 
 ## Flags
 
@@ -65,7 +65,7 @@ _model `gbt_lightgbm`, dataset `benchmark_proteingym_clinical`, frozen version 1
 
 ## Disclosures
 
-- none
+- the held-out partition was read in at least 3 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
 
 ## Revalidation trigger
 

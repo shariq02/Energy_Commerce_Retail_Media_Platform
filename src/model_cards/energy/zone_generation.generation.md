@@ -1,6 +1,6 @@
 # Model card: zone_generation.generation
 
-_model `gbt_lightgbm`, dataset `zone_generation`, frozen version 100, primary metric `mae` (lower is better). Generated: 2026-12-07T18:46Z_
+_model `gbt_lightgbm`, dataset `zone_generation`, frozen version 149, primary metric `mae` (lower is better). Generated: 2027-01-01T21:30Z_
 
 ## Decision
 
@@ -9,7 +9,7 @@ _model `gbt_lightgbm`, dataset `zone_generation`, frozen version 100, primary me
 - recommended by the rules: `approved_with_conditions`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: R04
+- rules applied: R04, R10
 
 ## Purpose and task
 
@@ -30,13 +30,13 @@ _model `gbt_lightgbm`, dataset `zone_generation`, frozen version 100, primary me
 
 ## Data
 
-- frame: 6788 rows, columns 22, rows by partition {'test': 6788}
-- held-out read: partition test, frozen_delta_version 100, rows 6788, time_min 2025-01-01 00:00:00, time_max 2026-11-10 00:00:00, groups 679
-- frame: 3640 rows, columns 22, rows by partition {'validation': 3640}
+- frame: 3138 rows, columns 20, rows by partition {'test': 3138}
+- held-out read: partition test, frozen_delta_version 149, rows 3138, time_min 2026-01-01 00:00:00, time_max 2026-11-10 00:00:00, groups 314
+- frame: 1820 rows, columns 20, rows by partition {'validation': 1820}
 
 ## Training
 
-- model family: gbt_lightgbm; MLflow run `7fe57a462f274bc794db29502400605e`
+- model family: gbt_lightgbm; MLflow run `fc4ae4c6191c4ff282ea2da512caf214`
 - parameters: {'row_fraction': 1.0, 'n_estimators': 300, 'learning_rate': 0.05, 'num_leaves': 31}
 - library versions: lightgbm 4.7.0
 - processor type: not recorded for the training and evaluation runs
@@ -45,28 +45,28 @@ _model `gbt_lightgbm`, dataset `zone_generation`, frozen version 100, primary me
 
 | metric | gbt_lightgbm held-out | gbt_lightgbm validation | capacity_factor held-out |
 |---|---|---|---|
-| mae | 1.353e+04 | 8909 | 3.187e+04 |
-| mean_error | -9144 | -3307 | -2943 |
-| mean_error_relative | -0.1536 | -0.06015 | -0.04943 |
-| primary_change_relative | 0.5186 |  | 0.2396 |
-| rmse | 1.991e+04 | 1.296e+04 | 4.721e+04 |
-| skill_mae | 0.5755 | 0.6535 |  |
-| skill_primary | 0.5755 |  |  |
-| skill_primary_ci_high | 0.6334 |  |  |
-| skill_primary_ci_low | 0.5245 |  |  |
-| skill_rmse | 0.5783 | 0.6874 |  |
+| mae | 8916 | 7194 | 2.809e+04 |
+| mean_error | -5222 | -1402 | 6125 |
+| mean_error_relative | -0.08299 | -0.02473 | 0.09735 |
+| primary_change_relative | 0.2393 |  | 0.06137 |
+| rmse | 1.345e+04 | 1.144e+04 | 4.294e+04 |
+| skill_mae | 0.6826 | 0.7282 |  |
+| skill_primary | 0.6826 |  |  |
+| skill_primary_ci_high | 0.7079 |  |  |
+| skill_primary_ci_low | 0.6605 |  |  |
+| skill_rmse | 0.6866 | 0.7268 |  |
 
 ## Flags
 
-- validation-to-test degradation above the threshold: primary metric +51.9% worse than on validation
+- validation-to-test degradation above the threshold: primary metric +23.9% worse than on validation
 
 ## Conditions and known limits
 
-- primary metric +51.9% worse than on validation; revalidate on newer data before relying on it
+- primary metric +23.9% worse than on validation; revalidate on newer data before relying on it
 
 ## Disclosures
 
-- none
+- the held-out partition was read in at least 3 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
 
 ## Revalidation trigger
 
@@ -74,4 +74,4 @@ _model `gbt_lightgbm`, dataset `zone_generation`, frozen version 100, primary me
 
 ## Baseline fallback
 
-- `capacity_factor`: validation 2.571e+04, held-out 3.187e+04 on `mae`
+- `capacity_factor`: validation 2.646e+04, held-out 2.809e+04 on `mae`

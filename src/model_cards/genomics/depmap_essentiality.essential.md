@@ -1,6 +1,6 @@
 # Model card: depmap_essentiality.essential
 
-_model `gbt_lightgbm`, dataset `depmap_essentiality`, frozen version 18, primary metric `pr_auc` (higher is better). Generated: 2026-12-07T18:46Z_
+_model `logistic_spark`, dataset `depmap_essentiality`, frozen version 47, primary metric `pr_auc` (higher is better). Generated: 2027-01-01T21:30Z_
 
 ## Decision
 
@@ -9,7 +9,7 @@ _model `gbt_lightgbm`, dataset `depmap_essentiality`, frozen version 18, primary
 - recommended by the rules: `approved`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: none
+- rules applied: R10
 
 ## Purpose and task
 
@@ -30,30 +30,28 @@ _model `gbt_lightgbm`, dataset `depmap_essentiality`, frozen version 18, primary
 
 ## Data
 
-- frame: 144421 rows, columns 747, rows by partition {'test': 144421}
-- held-out read: partition test, frozen_delta_version 18, rows 144421, groups 2745
-- frame: 72719 rows, columns 747, rows by partition {'validation': 72719}
+- held-out read: partition test, frozen_delta_version 47, rows 3616878, groups 2745
 
 ## Training
 
-- model family: gbt_lightgbm; MLflow run `4eef3bd1e4d543a7afa0c99623a16276`
-- parameters: {'row_fraction': 0.5, 'n_estimators': 300, 'learning_rate': 0.05, 'num_leaves': 15, 'min_child_samples': 50}
-- library versions: lightgbm 4.7.0
+- model family: logistic_spark; MLflow run `f1ef82a508bf4db3bb6235855563709e`
+- parameters: {'row_fraction': 1.0, 'path': 'spark_all_rows', 'spec_model': 'logistic', 'C': 0.1}
+- library versions: not recorded
 - processor type: not recorded for the training and evaluation runs
 
 ## Metrics
 
-| metric | gbt_lightgbm held-out | gbt_lightgbm validation | base_rate held-out |
+| metric | logistic_spark held-out | logistic_spark validation | base_rate held-out |
 |---|---|---|---|
-| base_rate | 0.09781 | 0.09901 | 0.09781 |
-| calibration_error | 0.01217 | 0.006281 | 0.007058 |
-| log_loss | 0.1909 | 0.1804 | 0.3205 |
-| pr_auc | 0.6319 | 0.6692 | 0.09781 |
-| pr_auc_lift | 6.46 | 6.759 | 1 |
-| primary_change_relative | 0.05568 |  | 0.01212 |
-| skill_primary | 0.5341 |  |  |
-| skill_primary_ci_high | 0.5842 |  |  |
-| skill_primary_ci_low | 0.4821 |  |  |
+| base_rate | 0.0992 | 0.1016 | 0.0992 |
+| calibration_error | 0.01221 | 0.009361 | 0.005729 |
+| log_loss | 0.21 | 0.2051 | 0.3235 |
+| pr_auc | 0.5599 | 0.6161 | 0.0992 |
+| pr_auc_lift | 5.644 | 6.066 | 1 |
+| primary_change_relative | 0.09117 |  | 0.02328 |
+| skill_primary | 0.4607 |  |  |
+| skill_primary_ci_high | 0.5008 |  |  |
+| skill_primary_ci_low | 0.416 |  |  |
 
 ## Flags
 
@@ -65,7 +63,7 @@ _model `gbt_lightgbm`, dataset `depmap_essentiality`, frozen version 18, primary
 
 ## Disclosures
 
-- none
+- the held-out partition was read in at least 3 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
 
 ## Revalidation trigger
 
@@ -73,4 +71,4 @@ _model `gbt_lightgbm`, dataset `depmap_essentiality`, frozen version 18, primary
 
 ## Baseline fallback
 
-- `base_rate`: validation 0.09901, held-out 0.09781 on `pr_auc`
+- `base_rate`: validation 0.1016, held-out 0.0992 on `pr_auc`

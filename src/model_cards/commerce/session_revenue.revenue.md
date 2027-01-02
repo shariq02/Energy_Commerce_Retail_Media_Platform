@@ -1,6 +1,6 @@
 # Model card: session_revenue.revenue
 
-_model `ridge`, dataset `session_revenue`, frozen version 98, primary metric `mae` (lower is better). Generated: 2026-12-07T18:46Z_
+_model `ridge`, dataset `session_revenue`, frozen version 179, primary metric `mae` (lower is better). Generated: 2027-01-01T21:30Z_
 
 ## Decision
 
@@ -9,7 +9,7 @@ _model `ridge`, dataset `session_revenue`, frozen version 98, primary metric `ma
 - recommended by the rules: `approved_with_conditions`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: R02
+- rules applied: R02, R10
 
 ## Purpose and task
 
@@ -30,13 +30,13 @@ _model `ridge`, dataset `session_revenue`, frozen version 98, primary metric `ma
 
 ## Data
 
-- frame: 615 rows, columns 21, rows by partition {'test': 615}
-- held-out read: partition test, frozen_delta_version 98, rows 615, groups 560
-- frame: 562 rows, columns 21, rows by partition {'validation': 562}
+- frame: 589 rows, columns 21, rows by partition {'test': 589}
+- held-out read: partition test, frozen_delta_version 179, rows 589, groups 542
+- frame: 533 rows, columns 21, rows by partition {'validation': 533}
 
 ## Training
 
-- model family: ridge; MLflow run `24597705e57f4589b5aaaf2fb8e970e8`
+- model family: ridge; MLflow run `3301d633eb2942cfac13fbe83485452d`
 - parameters: {'row_fraction': 1.0, 'alpha': 100.0}
 - library versions: not recorded
 - processor type: not recorded for the training and evaluation runs
@@ -45,28 +45,28 @@ _model `ridge`, dataset `session_revenue`, frozen version 98, primary metric `ma
 
 | metric | ridge held-out | ridge validation | train_mean held-out |
 |---|---|---|---|
-| mae | 56.45 | 56.88 | 56.98 |
-| mean_error | 0.4336 | -4.421 | 0.04092 |
-| mean_error_relative | 0.005219 | -0.05084 | 0.0004925 |
-| primary_change_relative | -0.007519 |  | -0.01535 |
-| rmse | 99.18 | 97.6 | 100.2 |
-| skill_mae | 0.009261 | 0.01707 |  |
-| skill_primary | 0.009261 |  |  |
-| skill_primary_ci_high | 0.0333 |  |  |
-| skill_primary_ci_low | -0.02119 |  |  |
-| skill_rmse | 0.009722 | 0.01088 |  |
+| mae | 56.55 | 56.02 | 57.38 |
+| mean_error | 0.3453 | -3.968 | 0.6141 |
+| mean_error_relative | 0.004141 | -0.04562 | 0.007364 |
+| primary_change_relative | 0.009453 |  | -0.002054 |
+| rmse | 99.36 | 97.24 | 100.6 |
+| skill_mae | 0.01443 | 0.02566 |  |
+| skill_primary | 0.01443 |  |  |
+| skill_primary_ci_high | 0.03765 |  |  |
+| skill_primary_ci_low | -0.009563 |  |  |
+| skill_rmse | 0.01208 | 0.01696 |  |
 
 ## Flags
 
-- skill interval includes zero: interval -0.02119 to 0.0333
+- skill interval includes zero: interval -0.009563 to 0.03765
 
 ## Conditions and known limits
 
-- skill interval -0.02119 to 0.0333 includes zero
+- skill interval -0.009563 to 0.03765 includes zero
 
 ## Disclosures
 
-- none
+- the held-out partition was read in at least 3 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
 
 ## Revalidation trigger
 
@@ -74,4 +74,4 @@ _model `ridge`, dataset `session_revenue`, frozen version 98, primary metric `ma
 
 ## Baseline fallback
 
-- `train_mean`: validation 57.87, held-out 56.98 on `mae`
+- `train_mean`: validation 57.49, held-out 57.38 on `mae`

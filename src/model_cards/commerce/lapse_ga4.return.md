@@ -1,6 +1,6 @@
 # Model card: lapse_ga4.return
 
-_model `gbt_lightgbm`, dataset `lapse_ga4`, frozen version 30, primary metric `pr_auc` (higher is better). Generated: 2026-12-07T18:46Z_
+_model `gbt_lightgbm`, dataset `lapse_ga4`, frozen version 63, primary metric `pr_auc` (higher is better). Generated: 2027-01-01T21:30Z_
 
 ## Decision
 
@@ -9,7 +9,7 @@ _model `gbt_lightgbm`, dataset `lapse_ga4`, frozen version 30, primary metric `p
 - recommended by the rules: `approved`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: none
+- rules applied: R10
 
 ## Purpose and task
 
@@ -31,12 +31,12 @@ _model `gbt_lightgbm`, dataset `lapse_ga4`, frozen version 30, primary metric `p
 ## Data
 
 - frame: 6872 rows, columns 11, rows by partition {'test': 6872}
-- held-out read: partition test, frozen_delta_version 30, rows 6872, groups 6872
+- held-out read: partition test, frozen_delta_version 63, rows 6872, groups 6872
 - frame: 6524 rows, columns 11, rows by partition {'validation': 6524}
 
 ## Training
 
-- model family: gbt_lightgbm; MLflow run `8482571664ea471c9db9819e2d1dbf3f`
+- model family: gbt_lightgbm; MLflow run `0eae0065d86449d4995f67f745a95ff1`
 - parameters: {'row_fraction': 1.0, 'n_estimators': 300, 'learning_rate': 0.05, 'num_leaves': 15, 'min_child_samples': 50}
 - library versions: lightgbm 4.7.0
 - processor type: not recorded for the training and evaluation runs
@@ -52,8 +52,8 @@ _model `gbt_lightgbm`, dataset `lapse_ga4`, frozen version 30, primary metric `p
 | pr_auc_lift | 2.395 | 2.663 | 1 |
 | primary_change_relative | 0.1061 |  | 0.006226 |
 | skill_primary | 0.109 |  |  |
-| skill_primary_ci_high | 0.1375 |  |  |
-| skill_primary_ci_low | 0.08881 |  |  |
+| skill_primary_ci_high | 0.1328 |  |  |
+| skill_primary_ci_low | 0.08903 |  |  |
 
 ## Flags
 
@@ -65,7 +65,7 @@ _model `gbt_lightgbm`, dataset `lapse_ga4`, frozen version 30, primary metric `p
 
 ## Disclosures
 
-- none
+- the held-out partition was read in at least 3 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
 
 ## Revalidation trigger
 

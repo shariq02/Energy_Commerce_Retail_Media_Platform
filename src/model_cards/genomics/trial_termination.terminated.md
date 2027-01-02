@@ -1,6 +1,6 @@
 # Model card: trial_termination.terminated
 
-_model `gbt_lightgbm`, dataset `trial_termination`, frozen version 16, primary metric `pr_auc` (higher is better). Generated: 2026-12-07T18:46Z_
+_model `gbt_lightgbm`, dataset `trial_termination`, frozen version 29, primary metric `pr_auc` (higher is better). Generated: 2027-01-01T21:30Z_
 
 ## Decision
 
@@ -9,7 +9,7 @@ _model `gbt_lightgbm`, dataset `trial_termination`, frozen version 16, primary m
 - recommended by the rules: `approved`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: none
+- rules applied: R10
 
 ## Purpose and task
 
@@ -30,13 +30,13 @@ _model `gbt_lightgbm`, dataset `trial_termination`, frozen version 16, primary m
 
 ## Data
 
-- frame: 42254 rows, columns 49, rows by partition {'test': 42254}
-- held-out read: partition test, frozen_delta_version 16, rows 42254, time_min 2020-01-01 00:00:00, time_max 2021-12-31 00:00:00, groups 731
-- frame: 41393 rows, columns 49, rows by partition {'validation': 41393}
+- frame: 42604 rows, columns 61, rows by partition {'test': 42604}
+- held-out read: partition test, frozen_delta_version 29, rows 42604, time_min 2020-01-01 00:00:00, time_max 2021-12-31 00:00:00, groups 731
+- frame: 41529 rows, columns 61, rows by partition {'validation': 41529}
 
 ## Training
 
-- model family: gbt_lightgbm; MLflow run `abbabd7363824c8ca4b781ab886ee72a`
+- model family: gbt_lightgbm; MLflow run `d7ba5a6fc99c4fdb9f63c1cc5471406a`
 - parameters: {'row_fraction': 1.0, 'n_estimators': 300, 'learning_rate': 0.05, 'num_leaves': 31}
 - library versions: lightgbm 4.7.0
 - processor type: not recorded for the training and evaluation runs
@@ -45,15 +45,15 @@ _model `gbt_lightgbm`, dataset `trial_termination`, frozen version 16, primary m
 
 | metric | gbt_lightgbm held-out | gbt_lightgbm validation | base_rate held-out |
 |---|---|---|---|
-| base_rate | 0.09651 | 0.1065 | 0.09651 |
-| calibration_error | 0.03783 | 0.04202 | 0.005925 |
-| log_loss | 0.256 | 0.2894 | 0.3175 |
-| pr_auc | 0.4546 | 0.4148 | 0.09651 |
-| pr_auc_lift | 4.71 | 3.896 | 1 |
-| primary_change_relative | -0.09594 |  | 0.09351 |
-| skill_primary | 0.3581 |  |  |
-| skill_primary_ci_high | 0.3734 |  |  |
-| skill_primary_ci_low | 0.3415 |  |  |
+| base_rate | 0.0968 | 0.1066 | 0.0968 |
+| calibration_error | 0.0381 | 0.04202 | 0.005634 |
+| log_loss | 0.2529 | 0.2856 | 0.3182 |
+| pr_auc | 0.4696 | 0.4297 | 0.0968 |
+| pr_auc_lift | 4.851 | 4.031 | 1 |
+| primary_change_relative | -0.0928 |  | 0.09195 |
+| skill_primary | 0.3728 |  |  |
+| skill_primary_ci_high | 0.388 |  |  |
+| skill_primary_ci_low | 0.3553 |  |  |
 
 ## Flags
 
@@ -65,7 +65,7 @@ _model `gbt_lightgbm`, dataset `trial_termination`, frozen version 16, primary m
 
 ## Disclosures
 
-- none
+- the held-out partition was read in at least 3 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
 
 ## Revalidation trigger
 
@@ -73,4 +73,4 @@ _model `gbt_lightgbm`, dataset `trial_termination`, frozen version 16, primary m
 
 ## Baseline fallback
 
-- `base_rate`: validation 0.1065, held-out 0.09651 on `pr_auc`
+- `base_rate`: validation 0.1066, held-out 0.0968 on `pr_auc`

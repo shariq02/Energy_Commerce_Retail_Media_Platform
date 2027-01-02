@@ -1,6 +1,6 @@
 # Model card: capacity_additions.additions
 
-_model `poisson_gbt_lightgbm`, dataset `capacity_additions`, frozen version 100, primary metric `mae` (lower is better). Generated: 2026-12-07T18:46Z_
+_model `poisson_gbt_lightgbm`, dataset `capacity_additions`, frozen version 149, primary metric `mae` (lower is better). Generated: 2027-01-01T21:30Z_
 
 ## Decision
 
@@ -9,7 +9,7 @@ _model `poisson_gbt_lightgbm`, dataset `capacity_additions`, frozen version 100,
 - recommended by the rules: `approved_with_conditions`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: R02
+- rules applied: R02, R10
 
 ## Purpose and task
 
@@ -30,13 +30,13 @@ _model `poisson_gbt_lightgbm`, dataset `capacity_additions`, frozen version 100,
 
 ## Data
 
-- frame: 168 rows, columns 6, rows by partition {'test': 168}
-- held-out read: partition test, frozen_delta_version 100, rows 168, time_min 2025-01-01 00:00:00, time_max 2026-09-01 00:00:00, groups 21
-- frame: 100 rows, columns 6, rows by partition {'validation': 100}
+- frame: 53 rows, columns 6, rows by partition {'test': 53}
+- held-out read: partition test, frozen_delta_version 149, rows 53, time_min 2026-01-01 00:00:00, time_max 2026-06-01 00:00:00, groups 6
+- frame: 48 rows, columns 6, rows by partition {'validation': 48}
 
 ## Training
 
-- model family: poisson_gbt_lightgbm; MLflow run `237b000e06f44229931a95ea096d86a4`
+- model family: poisson_gbt_lightgbm; MLflow run `9e8767528c224c778a21bc033bceefb4`
 - parameters: {'row_fraction': 1.0, 'n_estimators': 300, 'learning_rate': 0.05, 'num_leaves': 31}
 - library versions: not recorded
 - processor type: not recorded for the training and evaluation runs
@@ -45,28 +45,28 @@ _model `poisson_gbt_lightgbm`, dataset `capacity_additions`, frozen version 100,
 
 | metric | poisson_gbt_lightgbm held-out | poisson_gbt_lightgbm validation | seasonal_mean held-out |
 |---|---|---|---|
-| mae | 172.7 | 152.2 | 173.8 |
-| mean_error | -131.7 | -109 | -134.2 |
-| mean_error_relative | -0.5066 | -0.4502 | -0.5162 |
-| primary_change_relative | 0.1353 |  | 0.1435 |
-| rmse | 300.8 | 287.9 | 301.3 |
-| skill_mae | 0.006175 | -0.001068 |  |
-| skill_primary | 0.006175 |  |  |
-| skill_primary_ci_high | 0.02099 |  |  |
-| skill_primary_ci_low | -0.01055 |  |  |
-| skill_rmse | 0.001642 | -0.004204 |  |
+| mae | 123.8 | 178 | 126.3 |
+| mean_error | -102.8 | -146.8 | -106.9 |
+| mean_error_relative | -0.4131 | -0.4894 | -0.4295 |
+| primary_change_relative | -0.3047 |  | -0.2951 |
+| rmse | 204.7 | 317.7 | 205.2 |
+| skill_mae | 0.01958 | 0.006073 |  |
+| skill_primary | 0.01958 |  |  |
+| skill_primary_ci_high | 0.05195 |  |  |
+| skill_primary_ci_low | -0.004463 |  |  |
+| skill_rmse | 0.002199 | 0.004794 |  |
 
 ## Flags
 
-- skill interval includes zero: interval -0.01055 to 0.02099
+- skill interval includes zero: interval -0.004463 to 0.05195
 
 ## Conditions and known limits
 
-- skill interval -0.01055 to 0.02099 includes zero
+- skill interval -0.004463 to 0.05195 includes zero
 
 ## Disclosures
 
-- none
+- the held-out partition was read in at least 3 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
 
 ## Revalidation trigger
 
@@ -74,4 +74,4 @@ _model `poisson_gbt_lightgbm`, dataset `capacity_additions`, frozen version 100,
 
 ## Baseline fallback
 
-- `seasonal_mean`: validation 152, held-out 173.8 on `mae`
+- `seasonal_mean`: validation 179.1, held-out 126.3 on `mae`

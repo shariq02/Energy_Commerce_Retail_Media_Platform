@@ -1,6 +1,6 @@
 # Model card: haploinsufficiency.haploinsufficient
 
-_model `gbt_lightgbm`, dataset `haploinsufficiency`, frozen version 51, primary metric `pr_auc` (higher is better). Generated: 2026-12-07T18:46Z_
+_model `gbt_lightgbm`, dataset `haploinsufficiency`, frozen version 98, primary metric `pr_auc` (higher is better). Generated: 2027-01-01T21:30Z_
 
 ## Decision
 
@@ -9,7 +9,7 @@ _model `gbt_lightgbm`, dataset `haploinsufficiency`, frozen version 51, primary 
 - recommended by the rules: `approved`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: none
+- rules applied: R10
 
 ## Purpose and task
 
@@ -30,13 +30,13 @@ _model `gbt_lightgbm`, dataset `haploinsufficiency`, frozen version 51, primary 
 
 ## Data
 
-- frame: 2637 rows, columns 720, rows by partition {'test': 2637}
-- held-out read: partition test, frozen_delta_version 51, rows 2637, groups 2637
-- frame: 2687 rows, columns 720, rows by partition {'validation': 2687}
+- frame: 2637 rows, columns 703, rows by partition {'test': 2637}
+- held-out read: partition test, frozen_delta_version 98, rows 2637, groups 2637
+- frame: 2687 rows, columns 703, rows by partition {'validation': 2687}
 
 ## Training
 
-- model family: gbt_lightgbm; MLflow run `a6c59a4b4638497a8d8100c674fff6e3`
+- model family: gbt_lightgbm; MLflow run `8dec5324305a45bf81d94365f974a22e`
 - parameters: {'row_fraction': 1.0, 'n_estimators': 300, 'learning_rate': 0.05, 'num_leaves': 15, 'min_child_samples': 50}
 - library versions: lightgbm 4.7.0
 - processor type: not recorded for the training and evaluation runs
@@ -46,14 +46,14 @@ _model `gbt_lightgbm`, dataset `haploinsufficiency`, frozen version 51, primary 
 | metric | gbt_lightgbm held-out | gbt_lightgbm validation | base_rate held-out |
 |---|---|---|---|
 | base_rate | 0.1782 | 0.1805 | 0.1782 |
-| calibration_error | 0.01817 | 0.01285 | 0.004159 |
-| log_loss | 0.2739 | 0.2786 | 0.4688 |
-| pr_auc | 0.73 | 0.7194 | 0.1782 |
-| pr_auc_lift | 4.096 | 3.986 | 1 |
-| primary_change_relative | -0.01468 |  | 0.01255 |
-| skill_primary | 0.5518 |  |  |
-| skill_primary_ci_high | 0.5852 |  |  |
-| skill_primary_ci_low | 0.5178 |  |  |
+| calibration_error | 0.0174 | 0.008578 | 0.004159 |
+| log_loss | 0.2782 | 0.2739 | 0.4688 |
+| pr_auc | 0.7185 | 0.7316 | 0.1782 |
+| pr_auc_lift | 4.031 | 4.053 | 1 |
+| primary_change_relative | 0.01791 |  | 0.01255 |
+| skill_primary | 0.5403 |  |  |
+| skill_primary_ci_high | 0.573 |  |  |
+| skill_primary_ci_low | 0.5044 |  |  |
 
 ## Flags
 
@@ -65,7 +65,7 @@ _model `gbt_lightgbm`, dataset `haploinsufficiency`, frozen version 51, primary 
 
 ## Disclosures
 
-- none
+- the held-out partition was read in at least 4 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
 
 ## Revalidation trigger
 

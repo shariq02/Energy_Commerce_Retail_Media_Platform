@@ -1,6 +1,6 @@
 # Model card: retail_demand_monthly.volume_change
 
-_model `ridge`, dataset `retail_demand_monthly`, frozen version 12, primary metric `mae` (lower is better). Generated: 2026-12-07T18:46Z_
+_model `ridge`, dataset `retail_demand_monthly`, frozen version 25, primary metric `mae` (lower is better). Generated: 2027-01-01T21:30Z_
 
 ## Decision
 
@@ -9,7 +9,7 @@ _model `ridge`, dataset `retail_demand_monthly`, frozen version 12, primary metr
 - recommended by the rules: `approved`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: none
+- rules applied: R10
 
 ## Purpose and task
 
@@ -31,12 +31,12 @@ _model `ridge`, dataset `retail_demand_monthly`, frozen version 12, primary metr
 ## Data
 
 - frame: 33 rows, columns 12, rows by partition {'test': 33}
-- held-out read: partition test, frozen_delta_version 12, rows 33, time_min 2024-01-01 00:00:00, time_max 2026-09-01 00:00:00, groups 33
+- held-out read: partition test, frozen_delta_version 25, rows 33, time_min 2024-01-01 00:00:00, time_max 2026-09-01 00:00:00, groups 33
 - frame: 11 rows, columns 12, rows by partition {'validation': 11}
 
 ## Training
 
-- model family: ridge; MLflow run `27453be156784857bb264ca80c0c8cab`
+- model family: ridge; MLflow run `ac924c1c239540fd8ca22b9a8e5c9458`
 - parameters: {'row_fraction': 1.0, 'alpha': 100.0}
 - library versions: not recorded
 - processor type: not recorded for the training and evaluation runs
@@ -66,7 +66,7 @@ _model `ridge`, dataset `retail_demand_monthly`, frozen version 12, primary metr
 
 ## Disclosures
 
-- none
+- the held-out partition was read in at least 3 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
 
 ## Revalidation trigger
 

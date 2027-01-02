@@ -1,6 +1,6 @@
 # COMMERCE NOTEBOOK FINDINGS
 
-_Merged by the findings gate from the files of the model notebooks; a section is replaced when its notebook runs again. Generated: 2026-12-07T20:49Z_
+_Merged by the findings gate from the files of the model notebooks; a section is replaced when its notebook runs again. Generated: 2027-01-02T14:38Z_
 
 <!-- section: commerce__approve__00_approval_setup -->
 ## Approval Setup
@@ -33,15 +33,15 @@ _Merged by the findings gate from the files of the model notebooks; a section is
 
 ### model_approval
 
-30 row(s)
+33 row(s), first 30 shown
 
 | task_id | model_name | role | decision | restriction | overridden | primary_metric | validation_value | evaluated_value |
 |---|---|---|---|---|---|---|---|---|
 | session_purchase_ga4.purchase | gbt_lightgbm | selected | approved |  | False | pr_auc | 0.3886 | 0.4494 |
 | session_purchase_ga4.purchase | logistic | runner_up | not_approved |  | False | pr_auc | 0.3662 | 0.4318 |
 | session_purchase_ga4.purchase | base_rate | baseline_fallback | approved |  | False | pr_auc | 0.2376 | 0.2551 |
-| session_purchase_rees46.purchase | gbt_lightgbm | selected | approved |  | False | pr_auc | 0.4397 | 0.44 |
-| session_purchase_rees46.purchase | logistic | runner_up | not_approved |  | False | pr_auc | 0.3664 | 0.3668 |
+| session_purchase_rees46.purchase | gbt_lightgbm | selected | approved |  | False | pr_auc | 0.4402 | 0.4406 |
+| session_purchase_rees46.purchase | logistic | runner_up | not_approved |  | False | pr_auc | 0.3745 | 0.3748 |
 | session_purchase_rees46.purchase | base_rate | baseline_fallback | approved |  | False | pr_auc | 0.0813 | 0.0817 |
 | lapse_ga4.return | gbt_lightgbm | selected | approved |  | False | pr_auc | 0.2094 | 0.1872 |
 | lapse_ga4.return | logistic | runner_up | not_approved |  | False | pr_auc | 0.2059 | 0.1937 |
@@ -49,21 +49,21 @@ _Merged by the findings gate from the files of the model notebooks; a section is
 | lapse_rees46.return | gbt_lightgbm | selected | approved |  | False | pr_auc | 0.7318 | 0.7321 |
 | lapse_rees46.return | logistic | runner_up | not_approved |  | False | pr_auc | 0.7088 | 0.709 |
 | lapse_rees46.return | base_rate | baseline_fallback | approved |  | False | pr_auc | 0.4634 | 0.463 |
-| next_item_ga4.next_item | sequence_transformer | selected | approved |  | False | ndcg_at_10 | 0.4689 | 0.4674 |
-| next_item_ga4.next_item | sequence_gru | runner_up | not_approved |  | False | ndcg_at_10 | 0.4507 | 0.4509 |
-| next_item_ga4.next_item | popularity | baseline_fallback | approved |  | False | ndcg_at_10 | 0.0758 | 0.0749 |
-| next_item_rees46.next_item | sequence_transformer | selected | approved |  | False | ndcg_at_10 | 0.0963 | 0.0992 |
-| next_item_rees46.next_item | cooccurrence | runner_up | not_approved |  | False | ndcg_at_10 | 0.0877 | 0.0902 |
-| next_item_rees46.next_item | popularity | baseline_fallback | approved |  | False | ndcg_at_10 | 0.0162 | 0.0169 |
-| rl_session_sequences.policy | sequence_gru | selected | approved_with_conditions | offline_only | False | action_agreement | 0.9446 | 0.9439 |
-| rl_session_sequences.policy | behaviour_cloning_gbt_lightgbm | runner_up | not_approved |  | False | action_agreement | 0.9443 | 0.9437 |
-| rl_session_sequences.policy | most_frequent_event | baseline_fallback | approved |  | False | action_agreement | 0.9442 | 0.9433 |
-| cart_abandonment.purchase | gbt_lightgbm | selected | approved |  | False | pr_auc | 0.596 | 0.5958 |
-| cart_abandonment.purchase | logistic | runner_up | not_approved |  | False | pr_auc | 0.536 | 0.5336 |
+| next_item_ga4.next_item | sequence_transformer | selected | approved |  | False | ndcg_at_10 | 0.4911 | 0.4933 |
+| next_item_ga4.next_item | sequence_gru | runner_up | not_approved |  | False | ndcg_at_10 | 0.479 | 0.4822 |
+| next_item_ga4.next_item | popularity | baseline_fallback | approved |  | False | ndcg_at_10 | 0.0765 | 0.0752 |
+| next_item_rees46.next_item | sequence_transformer | selected | approved |  | False | ndcg_at_10 | 0.1164 | 0.1158 |
+| next_item_rees46.next_item | cooccurrence | runner_up | not_approved |  | False | ndcg_at_10 | 0.0937 | 0.0934 |
+| next_item_rees46.next_item | popularity | baseline_fallback | approved |  | False | ndcg_at_10 | 0.0165 | 0.0165 |
+| rl_session_sequences.policy | behaviour_cloning_gbt_lightgbm | selected | approved_with_conditions | offline_only | False | action_agreement | 0.9438 | 0.9433 |
+| rl_session_sequences.policy | sequence_gru | runner_up | not_approved |  | False | action_agreement | 0.9435 | 0.9431 |
+| rl_session_sequences.policy | most_frequent_event | baseline_fallback | approved |  | False | action_agreement | 0.9432 | 0.9428 |
+| cart_abandonment.purchase | gbt_lightgbm | selected | approved_with_conditions | diagnostic_only | False | pr_auc | 0.5955 | 0.595 |
+| cart_abandonment.purchase | logistic | runner_up | not_approved |  | False | pr_auc | 0.5358 | 0.5334 |
 | cart_abandonment.purchase | base_rate | baseline_fallback | approved |  | False | pr_auc | 0.3723 | 0.3712 |
-| session_revenue.revenue | ridge | selected | approved_with_conditions |  | False | mae | 56.8826 | 56.4549 |
-| session_revenue.revenue | gbt_lightgbm | runner_up | not_approved |  | False | mae | 59.8099 | 59.2763 |
-| session_revenue.revenue | train_mean | baseline_fallback | approved |  | False | mae | 57.8707 | 56.9826 |
+| session_revenue.revenue | ridge | selected | approved_with_conditions |  | False | mae | 56.0189 | 56.5485 |
+| session_revenue.revenue | gbt_lightgbm | runner_up | not_approved |  | False | mae | 59.9444 | 59.9724 |
+| session_revenue.revenue | train_mean | baseline_fallback | approved |  | False | mae | 57.4943 | 57.3762 |
 | retail_demand_monthly.volume_change | ridge | selected | approved |  | False | mae | 5.044 | 5.2678 |
 | retail_demand_monthly.volume_change | gbt_sklearn | runner_up | not_approved |  | False | mae | 5.0929 | 5.167 |
 | retail_demand_monthly.volume_change | persistence | baseline_fallback | approved |  | False | mae | 8.7091 | 8.2212 |
@@ -73,15 +73,15 @@ _Merged by the findings gate from the files of the model notebooks; a section is
 
 ### model_approval
 
-30 row(s)
+33 row(s), first 30 shown
 
 | task_id | model_name | role | decision | restriction | overridden | primary_metric | validation_value | evaluated_value |
 |---|---|---|---|---|---|---|---|---|
 | session_purchase_ga4.purchase | gbt_lightgbm | selected | approved |  | False | pr_auc | 0.3886 | 0.4494 |
 | session_purchase_ga4.purchase | logistic | runner_up | not_approved |  | False | pr_auc | 0.3662 | 0.4318 |
 | session_purchase_ga4.purchase | base_rate | baseline_fallback | approved |  | False | pr_auc | 0.2376 | 0.2551 |
-| session_purchase_rees46.purchase | gbt_lightgbm | selected | approved |  | False | pr_auc | 0.4397 | 0.44 |
-| session_purchase_rees46.purchase | logistic | runner_up | not_approved |  | False | pr_auc | 0.3664 | 0.3668 |
+| session_purchase_rees46.purchase | gbt_lightgbm | selected | approved |  | False | pr_auc | 0.4402 | 0.4406 |
+| session_purchase_rees46.purchase | logistic | runner_up | not_approved |  | False | pr_auc | 0.3745 | 0.3748 |
 | session_purchase_rees46.purchase | base_rate | baseline_fallback | approved |  | False | pr_auc | 0.0813 | 0.0817 |
 | lapse_ga4.return | gbt_lightgbm | selected | approved |  | False | pr_auc | 0.2094 | 0.1872 |
 | lapse_ga4.return | logistic | runner_up | not_approved |  | False | pr_auc | 0.2059 | 0.1937 |
@@ -89,21 +89,21 @@ _Merged by the findings gate from the files of the model notebooks; a section is
 | lapse_rees46.return | gbt_lightgbm | selected | approved |  | False | pr_auc | 0.7318 | 0.7321 |
 | lapse_rees46.return | logistic | runner_up | not_approved |  | False | pr_auc | 0.7088 | 0.709 |
 | lapse_rees46.return | base_rate | baseline_fallback | approved |  | False | pr_auc | 0.4634 | 0.463 |
-| next_item_ga4.next_item | sequence_transformer | selected | approved |  | False | ndcg_at_10 | 0.4689 | 0.4674 |
-| next_item_ga4.next_item | sequence_gru | runner_up | not_approved |  | False | ndcg_at_10 | 0.4507 | 0.4509 |
-| next_item_ga4.next_item | popularity | baseline_fallback | approved |  | False | ndcg_at_10 | 0.0758 | 0.0749 |
-| next_item_rees46.next_item | sequence_transformer | selected | approved |  | False | ndcg_at_10 | 0.0963 | 0.0992 |
-| next_item_rees46.next_item | cooccurrence | runner_up | not_approved |  | False | ndcg_at_10 | 0.0877 | 0.0902 |
-| next_item_rees46.next_item | popularity | baseline_fallback | approved |  | False | ndcg_at_10 | 0.0162 | 0.0169 |
-| rl_session_sequences.policy | sequence_gru | selected | approved_with_conditions | offline_only | False | action_agreement | 0.9446 | 0.9439 |
-| rl_session_sequences.policy | behaviour_cloning_gbt_lightgbm | runner_up | not_approved |  | False | action_agreement | 0.9443 | 0.9437 |
-| rl_session_sequences.policy | most_frequent_event | baseline_fallback | approved |  | False | action_agreement | 0.9442 | 0.9433 |
-| cart_abandonment.purchase | gbt_lightgbm | selected | approved |  | False | pr_auc | 0.596 | 0.5958 |
-| cart_abandonment.purchase | logistic | runner_up | not_approved |  | False | pr_auc | 0.536 | 0.5336 |
+| next_item_ga4.next_item | sequence_transformer | selected | approved |  | False | ndcg_at_10 | 0.4911 | 0.4933 |
+| next_item_ga4.next_item | sequence_gru | runner_up | not_approved |  | False | ndcg_at_10 | 0.479 | 0.4822 |
+| next_item_ga4.next_item | popularity | baseline_fallback | approved |  | False | ndcg_at_10 | 0.0765 | 0.0752 |
+| next_item_rees46.next_item | sequence_transformer | selected | approved |  | False | ndcg_at_10 | 0.1164 | 0.1158 |
+| next_item_rees46.next_item | cooccurrence | runner_up | not_approved |  | False | ndcg_at_10 | 0.0937 | 0.0934 |
+| next_item_rees46.next_item | popularity | baseline_fallback | approved |  | False | ndcg_at_10 | 0.0165 | 0.0165 |
+| rl_session_sequences.policy | behaviour_cloning_gbt_lightgbm | selected | approved_with_conditions | offline_only | False | action_agreement | 0.9438 | 0.9433 |
+| rl_session_sequences.policy | sequence_gru | runner_up | not_approved |  | False | action_agreement | 0.9435 | 0.9431 |
+| rl_session_sequences.policy | most_frequent_event | baseline_fallback | approved |  | False | action_agreement | 0.9432 | 0.9428 |
+| cart_abandonment.purchase | gbt_lightgbm | selected | approved_with_conditions | diagnostic_only | False | pr_auc | 0.5955 | 0.595 |
+| cart_abandonment.purchase | logistic | runner_up | not_approved |  | False | pr_auc | 0.5358 | 0.5334 |
 | cart_abandonment.purchase | base_rate | baseline_fallback | approved |  | False | pr_auc | 0.3723 | 0.3712 |
-| session_revenue.revenue | ridge | selected | approved_with_conditions |  | False | mae | 56.8826 | 56.4549 |
-| session_revenue.revenue | gbt_lightgbm | runner_up | not_approved |  | False | mae | 59.8099 | 59.2763 |
-| session_revenue.revenue | train_mean | baseline_fallback | approved |  | False | mae | 57.8707 | 56.9826 |
+| session_revenue.revenue | ridge | selected | approved_with_conditions |  | False | mae | 56.0189 | 56.5485 |
+| session_revenue.revenue | gbt_lightgbm | runner_up | not_approved |  | False | mae | 59.9444 | 59.9724 |
+| session_revenue.revenue | train_mean | baseline_fallback | approved |  | False | mae | 57.4943 | 57.3762 |
 | retail_demand_monthly.volume_change | ridge | selected | approved |  | False | mae | 5.044 | 5.2678 |
 | retail_demand_monthly.volume_change | gbt_sklearn | runner_up | not_approved |  | False | mae | 5.0929 | 5.167 |
 | retail_demand_monthly.volume_change | persistence | baseline_fallback | approved |  | False | mae | 8.7091 | 8.2212 |
@@ -111,7 +111,7 @@ _Merged by the findings gate from the files of the model notebooks; a section is
 <!-- section: commerce__approve__03_model_cards -->
 ## Model Cards
 
-10 card(s) written to src/model_cards/commerce
+11 card(s) written to src/model_cards/commerce
 
 <!-- section: commerce__commerce__01_session_purchase_ga4 -->
 ## Model Session Purchase Ga4
@@ -475,7 +475,7 @@ _no rows for this run_
 
 ### evaluation_results
 
-455 row(s), first 30 shown
+503 row(s), first 30 shown
 
 | task_id | model_name | stage | partition | metric | value | validation_value | n_rows | status | detail |
 |---|---|---|---|---|---|---|---|---|---|
@@ -500,8 +500,8 @@ _no rows for this run_
 | session_purchase_ga4.purchase | gbt_lightgbm | candidate | test | pr_auc_lift | 1.7614 | 1.6354 | 2724 | ok | on test |
 | session_purchase_ga4.purchase | gbt_lightgbm | candidate | test | primary_change_relative | -0.1564 |  | 2724 | ok | on test |
 | session_purchase_ga4.purchase | gbt_lightgbm | candidate | test | skill_primary | 0.1943 |  | 2724 | ok | on test |
-| session_purchase_ga4.purchase | gbt_lightgbm | candidate | test | skill_primary_ci_low | 0.1688 |  | 2724 | ok | on test |
-| session_purchase_ga4.purchase | gbt_lightgbm | candidate | test | skill_primary_ci_high | 0.2227 |  | 2724 | ok | on test |
+| session_purchase_ga4.purchase | gbt_lightgbm | candidate | test | skill_primary_ci_low | 0.168 |  | 2724 | ok | on test |
+| session_purchase_ga4.purchase | gbt_lightgbm | candidate | test | skill_primary_ci_high | 0.2244 |  | 2724 | ok | on test |
 | session_purchase_ga4.purchase | gbt_lightgbm | candidate | test | bootstrap_resamples_valid | 200.0 |  | 2724 | ok | on test |
 | session_purchase_ga4.purchase | gbt_lightgbm | candidate | test | bootstrap_blocks | 2180.0 |  | 2724 | ok | on test |
 | session_purchase_ga4.purchase | gbt_lightgbm | candidate | test | bootstrap_rows_used | 2724.0 |  | 2724 | ok | on test |
@@ -516,40 +516,40 @@ _no rows for this run_
 
 ### evaluation_run_context
 
-30 row(s)
+33 row(s), first 30 shown
 
 | task_id | status | smoke | frozen_delta_version | detail | recorded_at |
 |---|---|---|---|---|---|
-| session_purchase_ga4.purchase | started | False | 98 |  | 2026-12-07 17:20:35.756420 |
-| session_purchase_ga4.purchase | data_ready | False | 98 |  | 2026-12-07 17:20:40.144494 |
-| session_purchase_ga4.purchase | finished | False | 98 | baseline_ok=True; fingerprint=594a77a36ee5 | 2026-12-07 17:20:43.301624 |
-| session_purchase_rees46.purchase | started | False | 98 |  | 2026-12-07 17:21:12.270826 |
-| session_purchase_rees46.purchase | data_ready | False | 98 |  | 2026-12-07 17:21:17.398011 |
-| session_purchase_rees46.purchase | finished | False | 98 | baseline_ok=True; fingerprint=f678939fb236 | 2026-12-07 17:21:46.310210 |
-| lapse_ga4.return | started | False | 30 |  | 2026-12-07 17:21:59.607071 |
-| lapse_ga4.return | data_ready | False | 30 |  | 2026-12-07 17:22:04.071246 |
-| lapse_ga4.return | finished | False | 30 | baseline_ok=True; fingerprint=681986654479 | 2026-12-07 17:22:07.517343 |
-| lapse_rees46.return | started | False | 30 |  | 2026-12-07 17:22:23.126721 |
-| lapse_rees46.return | data_ready | False | 30 |  | 2026-12-07 17:22:27.696321 |
-| lapse_rees46.return | finished | False | 30 | baseline_ok=True; fingerprint=d4ab2592e9da | 2026-12-07 17:22:42.567671 |
-| cart_abandonment.purchase | started | False | 98 |  | 2026-12-07 17:34:17.399682 |
-| cart_abandonment.purchase | data_ready | False | 98 |  | 2026-12-07 17:34:21.086631 |
-| cart_abandonment.purchase | finished | False | 98 | baseline_ok=True; fingerprint=4e042d9a9f3e | 2026-12-07 17:34:33.558418 |
-| session_revenue.revenue | started | False | 98 |  | 2026-12-07 17:34:45.361080 |
-| session_revenue.revenue | data_ready | False | 98 |  | 2026-12-07 17:34:48.860684 |
-| session_revenue.revenue | finished | False | 98 | baseline_ok=True; fingerprint=5ebd6f9aaa60 | 2026-12-07 17:34:51.971747 |
-| retail_demand_monthly.volume_change | started | False | 12 |  | 2026-12-07 17:35:03.213141 |
-| retail_demand_monthly.volume_change | data_ready | False | 12 |  | 2026-12-07 17:35:06.887053 |
-| retail_demand_monthly.volume_change | finished | False | 12 | baseline_ok=True; fingerprint=bd6d4cbf6b85 | 2026-12-07 17:35:09.952252 |
-| rl_session_sequences.policy | started | False | 59 |  | 2026-12-07 17:51:28.519392 |
-| rl_session_sequences.policy | data_ready | False | 59 |  | 2026-12-07 17:51:33.810717 |
-| rl_session_sequences.policy | finished | False | 59 | baseline_ok=True; fingerprint=1f6329051f9c | 2026-12-07 17:52:30.912067 |
-| next_item_ga4.next_item | started | False | 59 |  | 2026-12-07 17:52:49.839935 |
-| next_item_ga4.next_item | data_ready | False | 59 |  | 2026-12-07 17:52:53.974816 |
-| next_item_ga4.next_item | finished | False | 59 | baseline_ok=True; fingerprint=86a44203540d | 2026-12-07 17:53:45.226496 |
-| next_item_rees46.next_item | started | False | 59 |  | 2026-12-07 17:54:06.783162 |
-| next_item_rees46.next_item | data_ready | False | 59 |  | 2026-12-07 17:54:11.404143 |
-| next_item_rees46.next_item | finished | False | 59 | baseline_ok=True; fingerprint=c33b8e232341 | 2026-12-07 17:55:11.260040 |
+| session_purchase_ga4.purchase | started | False | 179 |  | 2027-01-01 19:35:01.178804 |
+| session_purchase_ga4.purchase | data_ready | False | 179 |  | 2027-01-01 19:35:04.807911 |
+| session_purchase_ga4.purchase | finished | False | 179 | baseline_ok=True; fingerprint=fe3b7fe24817 | 2027-01-01 19:35:07.483122 |
+| session_purchase_rees46.purchase | started | False | 179 |  | 2027-01-01 19:35:35.075466 |
+| session_purchase_rees46.purchase | data_ready | False | 179 |  | 2027-01-01 19:35:39.676320 |
+| session_purchase_rees46.purchase | finished | False | 179 | baseline_ok=True; fingerprint=b0ab81d1b259 | 2027-01-01 19:36:07.259837 |
+| lapse_ga4.return | started | False | 63 |  | 2027-01-01 19:36:18.376680 |
+| lapse_ga4.return | data_ready | False | 63 |  | 2027-01-01 19:36:22.001745 |
+| lapse_ga4.return | finished | False | 63 | baseline_ok=True; fingerprint=5bd134f27b12 | 2027-01-01 19:36:24.732258 |
+| lapse_rees46.return | started | False | 63 |  | 2027-01-01 19:36:39.001060 |
+| lapse_rees46.return | data_ready | False | 63 |  | 2027-01-01 19:36:43.273033 |
+| lapse_rees46.return | finished | False | 63 | baseline_ok=True; fingerprint=66e5ab9c4e3d | 2027-01-01 19:36:57.087349 |
+| cart_abandonment.purchase | started | False | 179 |  | 2027-01-01 19:52:17.909234 |
+| cart_abandonment.purchase | data_ready | False | 179 |  | 2027-01-01 19:52:21.685859 |
+| cart_abandonment.purchase | finished | False | 179 | baseline_ok=True; fingerprint=a71379e3a813 | 2027-01-01 19:52:33.894307 |
+| session_revenue.revenue | started | False | 179 |  | 2027-01-01 19:52:45.090943 |
+| session_revenue.revenue | data_ready | False | 179 |  | 2027-01-01 19:52:48.842402 |
+| session_revenue.revenue | finished | False | 179 | baseline_ok=True; fingerprint=97f76b628ccb | 2027-01-01 19:52:51.316547 |
+| retail_demand_monthly.volume_change | started | False | 25 |  | 2027-01-01 19:53:01.412841 |
+| retail_demand_monthly.volume_change | data_ready | False | 25 |  | 2027-01-01 19:53:04.961248 |
+| retail_demand_monthly.volume_change | finished | False | 25 | baseline_ok=True; fingerprint=f84964eccdc4 | 2027-01-01 19:53:07.367346 |
+| email_uplift.purchase | started | False | 63 |  | 2027-01-01 19:53:17.511939 |
+| email_uplift.purchase | data_ready | False | 63 |  | 2027-01-01 19:53:21.148044 |
+| email_uplift.purchase | finished | False | 63 | baseline_ok=True; fingerprint=0ca935a11707 | 2027-01-01 19:53:24.059464 |
+| rl_session_sequences.policy | data_ready | False | 84 |  | 2027-01-01 20:49:08.518978 |
+| rl_session_sequences.policy | finished | False | 84 | baseline_ok=True; fingerprint=6f89e1afee80 | 2027-01-01 20:58:38.250530 |
+| next_item_rees46.next_item | data_ready | False | 84 |  | 2027-01-01 21:01:24.006105 |
+| next_item_rees46.next_item | finished | False | 84 | baseline_ok=True; fingerprint=23f754e80b6c | 2027-01-01 21:16:44.647673 |
+| next_item_ga4.next_item | data_ready | False | 84 |  | 2027-01-01 20:58:58.223779 |
+| next_item_ga4.next_item | finished | False | 84 | baseline_ok=True; fingerprint=e8e42d992cbd | 2027-01-01 21:00:34.316354 |
 
 <!-- section: commerce__evaluate__08_tabular_commerce -->
 ## Evaluate Tabular Models Commerce
@@ -735,77 +735,46 @@ _no rows for this run_
 <!-- section: commerce__operate__01_reference_and_monitor -->
 ## Reference Profiles And Monitoring
 
+Skipped, stored at the registered and frozen version: cart_abandonment.purchase (profile), email_uplift.purchase (profile), lapse_ga4.return (profile), lapse_rees46.return (profile), next_item_ga4.next_item (profile), next_item_rees46.next_item (profile), retail_demand_monthly.volume_change (profile), rl_session_sequences.policy (profile), session_purchase_ga4.purchase (profile), session_purchase_rees46.purchase (profile), session_revenue.revenue (profile). Their rows stay in the tables under the run that wrote them.
+
 ### reference_profile
 
-93 row(s), first 30 shown
-
-| task_id | model_name | subject | value_kind | n_rows | null_rate |
-|---|---|---|---|---|---|
-| cart_abandonment.purchase | gbt_lightgbm | prefix_event_count | numeric | 100000 | 0.0 |
-| cart_abandonment.purchase | gbt_lightgbm | prefix_view_count | numeric | 100000 | 0.0 |
-| cart_abandonment.purchase | gbt_lightgbm | prefix_distinct_products | numeric | 100000 | 0.0 |
-| cart_abandonment.purchase | gbt_lightgbm | prefix_cart_category | categorical | 100000 | 0.0 |
-| cart_abandonment.purchase | gbt_lightgbm | prefix_cart_brand | categorical | 100000 | 0.0 |
-| cart_abandonment.purchase | gbt_lightgbm | prefix_cart_price | numeric | 100000 | 0.0 |
-| cart_abandonment.purchase | gbt_lightgbm | prefix_span_seconds | numeric | 100000 | 0.0 |
-| cart_abandonment.purchase | gbt_lightgbm | prefix_hour_of_day | numeric | 100000 | 0.0 |
-| cart_abandonment.purchase | gbt_lightgbm | prefix_day_of_week | numeric | 100000 | 0.0 |
-| cart_abandonment.purchase | gbt_lightgbm | user_hist_session_count | numeric | 100000 | 0.0 |
-| cart_abandonment.purchase | gbt_lightgbm | user_hist_purchase_sessions | numeric | 100000 | 0.0 |
-| cart_abandonment.purchase | gbt_lightgbm | user_hist_event_count | numeric | 100000 | 0.0 |
-| cart_abandonment.purchase | gbt_lightgbm | user_hist_product_views | numeric | 100000 | 0.0 |
-| cart_abandonment.purchase | gbt_lightgbm | user_hist_days_since_first_session | numeric | 100000 | 0.0 |
-| cart_abandonment.purchase | gbt_lightgbm | __prediction__ | numeric | 100000 | 0.0 |
-| lapse_ga4.return | gbt_lightgbm | lapse_session_count | numeric | 20197 | 0.0 |
-| lapse_ga4.return | gbt_lightgbm | lapse_event_count | numeric | 20197 | 0.0 |
-| lapse_ga4.return | gbt_lightgbm | lapse_transaction_count | numeric | 20197 | 0.0 |
-| lapse_ga4.return | gbt_lightgbm | lapse_revenue | numeric | 20197 | 1.0 |
-| lapse_ga4.return | gbt_lightgbm | lapse_active_days | numeric | 20197 | 0.0 |
-| lapse_ga4.return | gbt_lightgbm | lapse_days_since_last_session | numeric | 20197 | 0.0 |
-| lapse_ga4.return | gbt_lightgbm | __prediction__ | numeric | 20197 | 0.0 |
-| lapse_rees46.return | gbt_lightgbm | lapse_session_count | numeric | 100000 | 0.0 |
-| lapse_rees46.return | gbt_lightgbm | lapse_event_count | numeric | 100000 | 0.0 |
-| lapse_rees46.return | gbt_lightgbm | lapse_purchase_sessions | numeric | 100000 | 0.0 |
-| lapse_rees46.return | gbt_lightgbm | lapse_product_views | numeric | 100000 | 0.0 |
-| lapse_rees46.return | gbt_lightgbm | lapse_active_days | numeric | 100000 | 0.0 |
-| lapse_rees46.return | gbt_lightgbm | lapse_days_since_last_session | numeric | 100000 | 0.0 |
-| lapse_rees46.return | gbt_lightgbm | lapse_days_since_first_session | numeric | 100000 | 0.0 |
-| lapse_rees46.return | gbt_lightgbm | __prediction__ | numeric | 100000 | 0.0 |
+_no rows for this run_
 
 ### monitoring_results
 
-558 row(s), first 30 shown
+612 row(s), first 30 shown
 
 | task_id | model_name | window_id | check_kind | subject | value | level |
 |---|---|---|---|---|---|---|
-| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_event_count | 0.0178 | ok |
+| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_event_count | 0.015 | ok |
 | cart_abandonment.purchase | gbt_lightgbm | validation | null_rate | prefix_event_count | 0.0 | ok |
 | cart_abandonment.purchase | gbt_lightgbm | validation | out_of_range | prefix_event_count | 0.0 | info |
-| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_view_count | 0.0192 | ok |
+| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_view_count | 0.0162 | ok |
 | cart_abandonment.purchase | gbt_lightgbm | validation | null_rate | prefix_view_count | 0.0 | ok |
 | cart_abandonment.purchase | gbt_lightgbm | validation | out_of_range | prefix_view_count | 0.0 | info |
-| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_distinct_products | 0.0195 | ok |
+| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_distinct_products | 0.0177 | ok |
 | cart_abandonment.purchase | gbt_lightgbm | validation | null_rate | prefix_distinct_products | 0.0 | ok |
 | cart_abandonment.purchase | gbt_lightgbm | validation | out_of_range | prefix_distinct_products | 0.0 | info |
-| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_cart_category | 0.3294 | flag |
-| cart_abandonment.purchase | gbt_lightgbm | validation | null_rate | prefix_cart_category | 0.0 | ok |
-| cart_abandonment.purchase | gbt_lightgbm | validation | unseen_category | prefix_cart_category | 0.0 | info |
-| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_cart_brand | 0.3759 | flag |
-| cart_abandonment.purchase | gbt_lightgbm | validation | null_rate | prefix_cart_brand | 0.0 | ok |
-| cart_abandonment.purchase | gbt_lightgbm | validation | unseen_category | prefix_cart_brand | 0.3182 | info |
-| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_cart_price | 0.077 | ok |
-| cart_abandonment.purchase | gbt_lightgbm | validation | null_rate | prefix_cart_price | 0.0 | ok |
-| cart_abandonment.purchase | gbt_lightgbm | validation | out_of_range | prefix_cart_price | 0.0 | info |
-| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_span_seconds | 0.0159 | ok |
+| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_span_seconds | 0.0142 | ok |
 | cart_abandonment.purchase | gbt_lightgbm | validation | null_rate | prefix_span_seconds | 0.0 | ok |
 | cart_abandonment.purchase | gbt_lightgbm | validation | out_of_range | prefix_span_seconds | 0.0 | info |
+| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_cart_category | 0.3376 | flag |
+| cart_abandonment.purchase | gbt_lightgbm | validation | null_rate | prefix_cart_category | 0.0 | ok |
+| cart_abandonment.purchase | gbt_lightgbm | validation | unseen_category | prefix_cart_category | 0.0 | info |
+| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_cart_brand | 0.375 | flag |
+| cart_abandonment.purchase | gbt_lightgbm | validation | null_rate | prefix_cart_brand | 0.0 | ok |
+| cart_abandonment.purchase | gbt_lightgbm | validation | unseen_category | prefix_cart_brand | 0.3184 | info |
+| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_cart_price | 0.0804 | ok |
+| cart_abandonment.purchase | gbt_lightgbm | validation | null_rate | prefix_cart_price | 0.0 | ok |
+| cart_abandonment.purchase | gbt_lightgbm | validation | out_of_range | prefix_cart_price | 0.0 | info |
 | cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_hour_of_day | 0.0277 | ok |
 | cart_abandonment.purchase | gbt_lightgbm | validation | null_rate | prefix_hour_of_day | 0.0 | ok |
 | cart_abandonment.purchase | gbt_lightgbm | validation | out_of_range | prefix_hour_of_day | 0.0 | info |
-| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_day_of_week | 0.1857 | warning |
+| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_day_of_week | 0.1871 | warning |
 | cart_abandonment.purchase | gbt_lightgbm | validation | null_rate | prefix_day_of_week | 0.0 | ok |
 | cart_abandonment.purchase | gbt_lightgbm | validation | out_of_range | prefix_day_of_week | 0.0 | info |
-| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | user_hist_session_count | 0.3341 | flag |
+| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | user_hist_session_count | 0.3363 | flag |
 | cart_abandonment.purchase | gbt_lightgbm | validation | null_rate | user_hist_session_count | 0.0 | ok |
 | cart_abandonment.purchase | gbt_lightgbm | validation | out_of_range | user_hist_session_count | 0.0 | info |
 
@@ -815,20 +784,20 @@ _no rows for this run_
 
 | task_id | model_name | window_id | check_kind | subject | level | value | threshold |
 |---|---|---|---|---|---|---|---|
-| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_cart_category | flag | 0.3294 | 0.25 |
-| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_cart_brand | flag | 0.3759 | 0.25 |
-| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_day_of_week | warning | 0.1857 | 0.1 |
-| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | user_hist_session_count | flag | 0.3341 | 0.25 |
-| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | user_hist_event_count | flag | 0.307 | 0.25 |
-| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | user_hist_product_views | flag | 0.3414 | 0.25 |
-| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | user_hist_days_since_first_session | flag | 1.1627 | 0.25 |
-| cart_abandonment.purchase | gbt_lightgbm | held_out | feature_drift | prefix_cart_category | flag | 0.324 | 0.25 |
-| cart_abandonment.purchase | gbt_lightgbm | held_out | feature_drift | prefix_cart_brand | flag | 0.3703 | 0.25 |
-| cart_abandonment.purchase | gbt_lightgbm | held_out | feature_drift | prefix_day_of_week | warning | 0.191 | 0.1 |
-| cart_abandonment.purchase | gbt_lightgbm | held_out | feature_drift | user_hist_session_count | flag | 0.3441 | 0.25 |
-| cart_abandonment.purchase | gbt_lightgbm | held_out | feature_drift | user_hist_event_count | flag | 0.3139 | 0.25 |
-| cart_abandonment.purchase | gbt_lightgbm | held_out | feature_drift | user_hist_product_views | flag | 0.3495 | 0.25 |
-| cart_abandonment.purchase | gbt_lightgbm | held_out | feature_drift | user_hist_days_since_first_session | flag | 1.1748 | 0.25 |
+| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_cart_category | flag | 0.3376 | 0.25 |
+| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_cart_brand | flag | 0.375 | 0.25 |
+| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_day_of_week | warning | 0.1871 | 0.1 |
+| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | user_hist_session_count | flag | 0.3363 | 0.25 |
+| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | user_hist_event_count | flag | 0.3072 | 0.25 |
+| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | user_hist_product_views | flag | 0.3387 | 0.25 |
+| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | user_hist_days_since_first_session | flag | 1.1542 | 0.25 |
+| cart_abandonment.purchase | gbt_lightgbm | held_out | feature_drift | prefix_cart_category | flag | 0.3329 | 0.25 |
+| cart_abandonment.purchase | gbt_lightgbm | held_out | feature_drift | prefix_cart_brand | flag | 0.3634 | 0.25 |
+| cart_abandonment.purchase | gbt_lightgbm | held_out | feature_drift | prefix_day_of_week | warning | 0.1874 | 0.1 |
+| cart_abandonment.purchase | gbt_lightgbm | held_out | feature_drift | user_hist_session_count | flag | 0.3411 | 0.25 |
+| cart_abandonment.purchase | gbt_lightgbm | held_out | feature_drift | user_hist_event_count | flag | 0.3127 | 0.25 |
+| cart_abandonment.purchase | gbt_lightgbm | held_out | feature_drift | user_hist_product_views | flag | 0.3443 | 0.25 |
+| cart_abandonment.purchase | gbt_lightgbm | held_out | feature_drift | user_hist_days_since_first_session | flag | 1.1627 | 0.25 |
 | lapse_ga4.return | gbt_lightgbm | validation | feature_drift | lapse_days_since_last_session | flag | 0.7674 | 0.25 |
 | lapse_ga4.return | gbt_lightgbm | validation | prediction_drift | __prediction__ | warning | 0.2445 | 0.1 |
 | lapse_ga4.return | gbt_lightgbm | held_out | feature_drift | lapse_days_since_last_session | flag | 0.7491 | 0.25 |
@@ -836,52 +805,52 @@ _no rows for this run_
 | retail_demand_monthly.volume_change | ridge | validation | feature_drift | retail_change_lag31d_imputed | flag | 1.7076 | 0.25 |
 | retail_demand_monthly.volume_change | ridge | validation | feature_drift | temperature_lag31d | flag | 1.6501 | 0.25 |
 | retail_demand_monthly.volume_change | ridge | validation | prediction_drift | __prediction__ | flag | 6.0135 | 0.25 |
-| session_purchase_rees46.purchase | gbt_lightgbm | validation | feature_drift | user_hist_session_count | flag | 0.3611 | 0.25 |
-| session_purchase_rees46.purchase | gbt_lightgbm | validation | feature_drift | user_hist_event_count | flag | 0.3072 | 0.25 |
-| session_purchase_rees46.purchase | gbt_lightgbm | validation | feature_drift | user_hist_product_views | flag | 0.3078 | 0.25 |
-| session_purchase_rees46.purchase | gbt_lightgbm | validation | feature_drift | user_hist_days_since_first_session | flag | 1.1263 | 0.25 |
-| session_purchase_rees46.purchase | gbt_lightgbm | held_out | feature_drift | user_hist_session_count | flag | 0.3658 | 0.25 |
-| session_purchase_rees46.purchase | gbt_lightgbm | held_out | feature_drift | user_hist_event_count | flag | 0.3085 | 0.25 |
-| session_purchase_rees46.purchase | gbt_lightgbm | held_out | feature_drift | user_hist_product_views | flag | 0.3098 | 0.25 |
-| session_purchase_rees46.purchase | gbt_lightgbm | held_out | feature_drift | user_hist_days_since_first_session | flag | 1.1232 | 0.25 |
 | retail_demand_monthly.volume_change | ridge | held_out | feature_drift | temperature_lag31d | flag | 0.9228 | 0.25 |
+| retail_demand_monthly.volume_change | ridge | held_out | prediction_drift | __prediction__ | flag | 2.4893 | 0.25 |
+| session_purchase_rees46.purchase | gbt_lightgbm | validation | feature_drift | user_hist_session_count | flag | 0.359 | 0.25 |
+| session_purchase_rees46.purchase | gbt_lightgbm | validation | feature_drift | user_hist_event_count | flag | 0.3012 | 0.25 |
+| session_purchase_rees46.purchase | gbt_lightgbm | validation | feature_drift | user_hist_product_views | flag | 0.3023 | 0.25 |
+| session_purchase_rees46.purchase | gbt_lightgbm | validation | feature_drift | user_hist_days_since_first_session | flag | 1.1192 | 0.25 |
+| session_purchase_rees46.purchase | gbt_lightgbm | held_out | feature_drift | user_hist_session_count | flag | 0.3685 | 0.25 |
+| session_purchase_rees46.purchase | gbt_lightgbm | held_out | feature_drift | user_hist_event_count | flag | 0.3108 | 0.25 |
+| session_purchase_rees46.purchase | gbt_lightgbm | held_out | feature_drift | user_hist_product_views | flag | 0.312 | 0.25 |
 
 ### model_predictions
 
-1854655 row(s), first 30 shown
+1238869 row(s), first 30 shown
 
 | task_id | model_name | window_id | row_key | prediction |
 |---|---|---|---|---|
-| session_purchase_ga4.purchase | gbt_lightgbm | validation | 10092926.3786306416/8014902521 | 0.3586 |
-| session_purchase_ga4.purchase | gbt_lightgbm | validation | 10129764.2874272851/2520584010 | 0.2299 |
-| session_purchase_ga4.purchase | gbt_lightgbm | validation | 1013581.2664104190/2676072334 | 0.0045 |
-| session_purchase_ga4.purchase | gbt_lightgbm | validation | 1015216.5764188090/7967866549 | 0.407 |
-| session_purchase_ga4.purchase | gbt_lightgbm | validation | 1023282.4639847710/7473279052 | 0.3128 |
-| session_purchase_ga4.purchase | gbt_lightgbm | validation | 1032228174.5948027013/7639994205 | 0.1975 |
-| session_purchase_ga4.purchase | gbt_lightgbm | validation | 10351288.5764317808/5879136614 | 0.2092 |
-| session_purchase_ga4.purchase | gbt_lightgbm | validation | 10361437.3782111455/662193025 | 0.0689 |
-| session_purchase_ga4.purchase | gbt_lightgbm | validation | 1040927.8708816087/3102890001 | 0.3385 |
-| session_purchase_ga4.purchase | gbt_lightgbm | validation | 10557897.0457969244/6562669462 | 0.0337 |
-| session_purchase_ga4.purchase | gbt_lightgbm | validation | 1061353.5157613343/1510830935 | 0.1575 |
-| session_purchase_ga4.purchase | gbt_lightgbm | validation | 10665236.4968247508/8312210515 | 0.2688 |
-| session_purchase_ga4.purchase | gbt_lightgbm | validation | 10696813.1794659401/9659130465 | 0.2329 |
-| session_purchase_ga4.purchase | gbt_lightgbm | validation | 10731965.6220509788/4961518104 | 0.2309 |
-| session_purchase_ga4.purchase | gbt_lightgbm | validation | 1076252.5667634882/3960357356 | 0.0035 |
-| session_purchase_ga4.purchase | gbt_lightgbm | validation | 1093712.6984998659/6526024750 | 0.2725 |
-| session_purchase_ga4.purchase | gbt_lightgbm | validation | 1094512.8196589145/277916014 | 0.0023 |
-| session_purchase_ga4.purchase | gbt_lightgbm | validation | 11060396.1757255071/3689017926 | 0.0053 |
-| session_purchase_ga4.purchase | gbt_lightgbm | validation | 11397116.4993695264/4010850762 | 0.1089 |
-| session_purchase_ga4.purchase | gbt_lightgbm | validation | 11397116.4993695264/5574484682 | 0.2053 |
-| session_purchase_ga4.purchase | gbt_lightgbm | validation | 11397116.4993695264/9570319235 | 0.3063 |
-| session_purchase_ga4.purchase | gbt_lightgbm | validation | 11401446.9927332589/831520882 | 0.1124 |
-| session_purchase_ga4.purchase | gbt_lightgbm | validation | 1164156.7384271471/2216084435 | 0.1614 |
-| session_purchase_ga4.purchase | gbt_lightgbm | validation | 11677998.3685150844/303574822 | 0.1682 |
-| session_purchase_ga4.purchase | gbt_lightgbm | validation | 11677998.3685150844/9576485238 | 0.7855 |
-| session_purchase_ga4.purchase | gbt_lightgbm | validation | 11717055.2687501316/2474705625 | 0.4052 |
-| session_purchase_ga4.purchase | gbt_lightgbm | validation | 1184263.3715747778/9174036015 | 0.326 |
-| session_purchase_ga4.purchase | gbt_lightgbm | validation | 11844612.3163356090/8829148911 | 0.058 |
-| session_purchase_ga4.purchase | gbt_lightgbm | validation | 11873088.5450489759/6852646247 | 0.2995 |
-| session_purchase_ga4.purchase | gbt_lightgbm | validation | 1204621.8982188321/4253747812 | 0.2408 |
+| email_uplift.purchase | gbt_lightgbm | validation | 34b6e7c70b487d06184147090efda5662cdc871c4accf619b66045fa6ac8b398 | 0.0053 |
+| email_uplift.purchase | gbt_lightgbm | validation | 4d9f5accfd4d7997dc78f57bc9229318c6aba1d710acedd5fc8ec99300ced73f | 0.0144 |
+| email_uplift.purchase | gbt_lightgbm | validation | db69cdcd24e522790f20c9530aa28438290d689dfca5e8ae4d6073982c9340d8 | 0.0037 |
+| email_uplift.purchase | gbt_lightgbm | validation | f6260455afb87e4d64935787ebc8f5a6938378c70ecb52c601f6c4ad759c1fce | 0.0037 |
+| email_uplift.purchase | gbt_lightgbm | validation | 4829bebceb2b17c7288cbce183cbd078ebf4b48a79097a514b4e6d29750fede4 | 0.0067 |
+| email_uplift.purchase | gbt_lightgbm | validation | dace8a7c1b282bc3e9399a6d88294c4ee9b8c1216a0276657b08cca520af0104 | 0.01 |
+| email_uplift.purchase | gbt_lightgbm | validation | b7a66b48f5c2f55bc674833a813ce132059d2f5b9c74a51e3d5ba22913003dd3 | 0.0083 |
+| email_uplift.purchase | gbt_lightgbm | validation | ce20fe20a298bba3e48f44821abd05a635af0783ab241802baab0725b12c64b7 | 0.0083 |
+| email_uplift.purchase | gbt_lightgbm | validation | 375cf6d918f0a6708b4774c943367ab9a59542652eb59ec0ee75d4be62f981df | 0.0083 |
+| email_uplift.purchase | gbt_lightgbm | validation | ca862e947c3da6290bf61f90a89dcfffdd6f5c594a321de36dd89b39dd6e8f9f | 0.0035 |
+| email_uplift.purchase | gbt_lightgbm | validation | 702315dc699b059a0ce57e329341bf1e3018f26b37ed428e839c88c1147631c2 | 0.0042 |
+| email_uplift.purchase | gbt_lightgbm | validation | 72f0b0ed0d7f967955b1329ba1059e3cfe19d8953f3dd547f1b2f649b09a07c9 | 0.0042 |
+| email_uplift.purchase | gbt_lightgbm | validation | d8f6a949e4e74920fa8ce1cf32ed0801413ec638da78a3115d93d0f40148212a | 0.0043 |
+| email_uplift.purchase | gbt_lightgbm | validation | 4f3969ff7c6338a4d64fb1c13702b9fa9b3ab68079c6e75f2c69150a41a8b9ca | 0.0015 |
+| email_uplift.purchase | gbt_lightgbm | validation | 0dae9dc7dd97b2d729229259166e44853a89bf00bd428122930ba8cfa59a5ccc | 0.0015 |
+| email_uplift.purchase | gbt_lightgbm | validation | 91e8c18c706bbf921c7b1742c141b071da96349dbbd2bc3e72c8474c079513c4 | 0.001 |
+| email_uplift.purchase | gbt_lightgbm | validation | 16bc8b2f2d3a45f4e764eaa0f1c48578ff5a2a4a25fd7cf45ea22eee522973b4 | 0.001 |
+| email_uplift.purchase | gbt_lightgbm | validation | 34dd0351b14ddc9197f1953455e71ae693ae182802c45df356efcf40f8194f00 | 0.0042 |
+| email_uplift.purchase | gbt_lightgbm | validation | 4907e6b3f51741df1ed6873ef29b7014b9d29dfcaf39f9298f78e43bf2a7406c | 0.0042 |
+| email_uplift.purchase | gbt_lightgbm | validation | 8db6192f98a3a98bbba061fe0581be7b7d1cc3e45639afd6cda894b6bcd58c89 | 0.0143 |
+| email_uplift.purchase | gbt_lightgbm | validation | 1bdf5278d49812d30db5ee561dbcc10077bbf908aae7813e8d79f5944c22277a | 0.0143 |
+| email_uplift.purchase | gbt_lightgbm | validation | 09fba86be6e4862a23ba62e183f48aef8dfddf6eaa8dd988598ff6084cbf74d4 | 0.0041 |
+| email_uplift.purchase | gbt_lightgbm | validation | 81aff2a19f2807bb307f9b2b6c30fc7858d4882b4698666bfb4f2e6cace2cdce | 0.0041 |
+| email_uplift.purchase | gbt_lightgbm | validation | aaab27f5fc198e91f02b249e3dba35b0854f3511db898a8f2b680e6ab4a7f4ee | 0.0041 |
+| email_uplift.purchase | gbt_lightgbm | validation | 36e62cefb473be9bd89bd579e1bc358816f1063600fe3e214e76658cf9ccf565 | 0.0059 |
+| email_uplift.purchase | gbt_lightgbm | validation | 2996dee74f82403eea8e5d4583c68838055f941baf9bd2fbfbd117560a631e22 | 0.0059 |
+| email_uplift.purchase | gbt_lightgbm | validation | 63eac879d8453ed74339b4f3ed02588797c0847cdf732dcc2dc2680adb1533e3 | 0.004 |
+| email_uplift.purchase | gbt_lightgbm | validation | c32dd9b9619d3762febdee57800df22d9bb57acb679ebab46a3e469fee00a78d | 0.004 |
+| email_uplift.purchase | gbt_lightgbm | validation | b05e1495101c64aa745853a348e39c3ac05afe3e331eb3485fc1126452df2a88 | 0.004 |
+| email_uplift.purchase | gbt_lightgbm | validation | fac931d1c049fa2a972ac11cf070a33ad6426a1dc03aa986fc21a66ff74390c2 | 0.0071 |
 
 <!-- section: commerce__operate__01_reference_profiles_commerce -->
 ## Reference Profiles Commerce
@@ -1025,38 +994,38 @@ _no rows for this run_
 
 ### monitoring_results
 
-568 row(s), first 30 shown
+623 row(s), first 30 shown
 
 | task_id | model_name | window_id | check_kind | subject | value | level |
 |---|---|---|---|---|---|---|
-| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_event_count | 0.0178 | ok |
+| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_event_count | 0.015 | ok |
 | cart_abandonment.purchase | gbt_lightgbm | validation | null_rate | prefix_event_count | 0.0 | ok |
 | cart_abandonment.purchase | gbt_lightgbm | validation | out_of_range | prefix_event_count | 0.0 | info |
-| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_view_count | 0.0192 | ok |
+| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_view_count | 0.0162 | ok |
 | cart_abandonment.purchase | gbt_lightgbm | validation | null_rate | prefix_view_count | 0.0 | ok |
 | cart_abandonment.purchase | gbt_lightgbm | validation | out_of_range | prefix_view_count | 0.0 | info |
-| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_distinct_products | 0.0195 | ok |
+| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_distinct_products | 0.0177 | ok |
 | cart_abandonment.purchase | gbt_lightgbm | validation | null_rate | prefix_distinct_products | 0.0 | ok |
 | cart_abandonment.purchase | gbt_lightgbm | validation | out_of_range | prefix_distinct_products | 0.0 | info |
-| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_cart_category | 0.3294 | flag |
-| cart_abandonment.purchase | gbt_lightgbm | validation | null_rate | prefix_cart_category | 0.0 | ok |
-| cart_abandonment.purchase | gbt_lightgbm | validation | unseen_category | prefix_cart_category | 0.0 | info |
-| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_cart_brand | 0.3759 | flag |
-| cart_abandonment.purchase | gbt_lightgbm | validation | null_rate | prefix_cart_brand | 0.0 | ok |
-| cart_abandonment.purchase | gbt_lightgbm | validation | unseen_category | prefix_cart_brand | 0.3182 | info |
-| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_cart_price | 0.077 | ok |
-| cart_abandonment.purchase | gbt_lightgbm | validation | null_rate | prefix_cart_price | 0.0 | ok |
-| cart_abandonment.purchase | gbt_lightgbm | validation | out_of_range | prefix_cart_price | 0.0 | info |
-| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_span_seconds | 0.0159 | ok |
+| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_span_seconds | 0.0142 | ok |
 | cart_abandonment.purchase | gbt_lightgbm | validation | null_rate | prefix_span_seconds | 0.0 | ok |
 | cart_abandonment.purchase | gbt_lightgbm | validation | out_of_range | prefix_span_seconds | 0.0 | info |
+| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_cart_category | 0.3376 | flag |
+| cart_abandonment.purchase | gbt_lightgbm | validation | null_rate | prefix_cart_category | 0.0 | ok |
+| cart_abandonment.purchase | gbt_lightgbm | validation | unseen_category | prefix_cart_category | 0.0 | info |
+| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_cart_brand | 0.375 | flag |
+| cart_abandonment.purchase | gbt_lightgbm | validation | null_rate | prefix_cart_brand | 0.0 | ok |
+| cart_abandonment.purchase | gbt_lightgbm | validation | unseen_category | prefix_cart_brand | 0.3184 | info |
+| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_cart_price | 0.0804 | ok |
+| cart_abandonment.purchase | gbt_lightgbm | validation | null_rate | prefix_cart_price | 0.0 | ok |
+| cart_abandonment.purchase | gbt_lightgbm | validation | out_of_range | prefix_cart_price | 0.0 | info |
 | cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_hour_of_day | 0.0277 | ok |
 | cart_abandonment.purchase | gbt_lightgbm | validation | null_rate | prefix_hour_of_day | 0.0 | ok |
 | cart_abandonment.purchase | gbt_lightgbm | validation | out_of_range | prefix_hour_of_day | 0.0 | info |
-| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_day_of_week | 0.1857 | warning |
+| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_day_of_week | 0.1871 | warning |
 | cart_abandonment.purchase | gbt_lightgbm | validation | null_rate | prefix_day_of_week | 0.0 | ok |
 | cart_abandonment.purchase | gbt_lightgbm | validation | out_of_range | prefix_day_of_week | 0.0 | info |
-| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | user_hist_session_count | 0.3341 | flag |
+| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | user_hist_session_count | 0.3363 | flag |
 | cart_abandonment.purchase | gbt_lightgbm | validation | null_rate | user_hist_session_count | 0.0 | ok |
 | cart_abandonment.purchase | gbt_lightgbm | validation | out_of_range | user_hist_session_count | 0.0 | info |
 
@@ -1066,20 +1035,20 @@ _no rows for this run_
 
 | task_id | model_name | window_id | check_kind | subject | level | value | threshold |
 |---|---|---|---|---|---|---|---|
-| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_cart_category | flag | 0.3294 | 0.25 |
-| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_cart_brand | flag | 0.3759 | 0.25 |
-| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_day_of_week | warning | 0.1857 | 0.1 |
-| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | user_hist_session_count | flag | 0.3341 | 0.25 |
-| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | user_hist_event_count | flag | 0.307 | 0.25 |
-| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | user_hist_product_views | flag | 0.3414 | 0.25 |
-| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | user_hist_days_since_first_session | flag | 1.1627 | 0.25 |
-| cart_abandonment.purchase | gbt_lightgbm | held_out | feature_drift | prefix_cart_category | flag | 0.324 | 0.25 |
-| cart_abandonment.purchase | gbt_lightgbm | held_out | feature_drift | prefix_cart_brand | flag | 0.3703 | 0.25 |
-| cart_abandonment.purchase | gbt_lightgbm | held_out | feature_drift | prefix_day_of_week | warning | 0.191 | 0.1 |
-| cart_abandonment.purchase | gbt_lightgbm | held_out | feature_drift | user_hist_session_count | flag | 0.3441 | 0.25 |
-| cart_abandonment.purchase | gbt_lightgbm | held_out | feature_drift | user_hist_event_count | flag | 0.3139 | 0.25 |
-| cart_abandonment.purchase | gbt_lightgbm | held_out | feature_drift | user_hist_product_views | flag | 0.3495 | 0.25 |
-| cart_abandonment.purchase | gbt_lightgbm | held_out | feature_drift | user_hist_days_since_first_session | flag | 1.1748 | 0.25 |
+| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_cart_category | flag | 0.3376 | 0.25 |
+| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_cart_brand | flag | 0.375 | 0.25 |
+| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | prefix_day_of_week | warning | 0.1871 | 0.1 |
+| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | user_hist_session_count | flag | 0.3363 | 0.25 |
+| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | user_hist_event_count | flag | 0.3072 | 0.25 |
+| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | user_hist_product_views | flag | 0.3387 | 0.25 |
+| cart_abandonment.purchase | gbt_lightgbm | validation | feature_drift | user_hist_days_since_first_session | flag | 1.1542 | 0.25 |
+| cart_abandonment.purchase | gbt_lightgbm | held_out | feature_drift | prefix_cart_category | flag | 0.3329 | 0.25 |
+| cart_abandonment.purchase | gbt_lightgbm | held_out | feature_drift | prefix_cart_brand | flag | 0.3634 | 0.25 |
+| cart_abandonment.purchase | gbt_lightgbm | held_out | feature_drift | prefix_day_of_week | warning | 0.1874 | 0.1 |
+| cart_abandonment.purchase | gbt_lightgbm | held_out | feature_drift | user_hist_session_count | flag | 0.3411 | 0.25 |
+| cart_abandonment.purchase | gbt_lightgbm | held_out | feature_drift | user_hist_event_count | flag | 0.3127 | 0.25 |
+| cart_abandonment.purchase | gbt_lightgbm | held_out | feature_drift | user_hist_product_views | flag | 0.3443 | 0.25 |
+| cart_abandonment.purchase | gbt_lightgbm | held_out | feature_drift | user_hist_days_since_first_session | flag | 1.1627 | 0.25 |
 | lapse_ga4.return | gbt_lightgbm | validation | feature_drift | lapse_days_since_last_session | flag | 0.7674 | 0.25 |
 | lapse_ga4.return | gbt_lightgbm | validation | prediction_drift | __prediction__ | warning | 0.2445 | 0.1 |
 | lapse_ga4.return | gbt_lightgbm | held_out | feature_drift | lapse_days_since_last_session | flag | 0.7491 | 0.25 |
@@ -1089,13 +1058,13 @@ _no rows for this run_
 | retail_demand_monthly.volume_change | ridge | validation | prediction_drift | __prediction__ | flag | 6.0135 | 0.25 |
 | retail_demand_monthly.volume_change | ridge | held_out | feature_drift | temperature_lag31d | flag | 0.9228 | 0.25 |
 | retail_demand_monthly.volume_change | ridge | held_out | prediction_drift | __prediction__ | flag | 2.4893 | 0.25 |
-| session_purchase_rees46.purchase | gbt_lightgbm | validation | feature_drift | user_hist_session_count | flag | 0.3611 | 0.25 |
-| session_purchase_rees46.purchase | gbt_lightgbm | validation | feature_drift | user_hist_event_count | flag | 0.3072 | 0.25 |
-| session_purchase_rees46.purchase | gbt_lightgbm | validation | feature_drift | user_hist_product_views | flag | 0.3078 | 0.25 |
-| session_purchase_rees46.purchase | gbt_lightgbm | validation | feature_drift | user_hist_days_since_first_session | flag | 1.1263 | 0.25 |
-| session_purchase_rees46.purchase | gbt_lightgbm | held_out | feature_drift | user_hist_session_count | flag | 0.3658 | 0.25 |
-| session_purchase_rees46.purchase | gbt_lightgbm | held_out | feature_drift | user_hist_event_count | flag | 0.3085 | 0.25 |
-| session_purchase_rees46.purchase | gbt_lightgbm | held_out | feature_drift | user_hist_product_views | flag | 0.3098 | 0.25 |
+| session_purchase_rees46.purchase | gbt_lightgbm | validation | feature_drift | user_hist_session_count | flag | 0.359 | 0.25 |
+| session_purchase_rees46.purchase | gbt_lightgbm | validation | feature_drift | user_hist_event_count | flag | 0.3012 | 0.25 |
+| session_purchase_rees46.purchase | gbt_lightgbm | validation | feature_drift | user_hist_product_views | flag | 0.3023 | 0.25 |
+| session_purchase_rees46.purchase | gbt_lightgbm | validation | feature_drift | user_hist_days_since_first_session | flag | 1.1192 | 0.25 |
+| session_purchase_rees46.purchase | gbt_lightgbm | held_out | feature_drift | user_hist_session_count | flag | 0.3685 | 0.25 |
+| session_purchase_rees46.purchase | gbt_lightgbm | held_out | feature_drift | user_hist_event_count | flag | 0.3108 | 0.25 |
+| session_purchase_rees46.purchase | gbt_lightgbm | held_out | feature_drift | user_hist_product_views | flag | 0.312 | 0.25 |
 
 ### monitoring_triggers
 
@@ -1103,10 +1072,10 @@ _no rows for this run_
 
 | task_id | model_name | trigger_kind | source | condition | value | threshold |
 |---|---|---|---|---|---|---|
-| session_purchase_rees46.purchase | gbt_lightgbm | drift_flag | monitoring | a drift or input-quality check reached the flag level | 1.1263 | 0.25 |
-| cart_abandonment.purchase | gbt_lightgbm | drift_flag | monitoring | a drift or input-quality check reached the flag level | 1.1748 | 0.25 |
-| retail_demand_monthly.volume_change | ridge | drift_flag | monitoring | a drift or input-quality check reached the flag level | 6.0135 | 0.25 |
+| session_purchase_rees46.purchase | gbt_lightgbm | drift_flag | monitoring | a drift or input-quality check reached the flag level | 1.1222 | 0.25 |
 | lapse_ga4.return | gbt_lightgbm | drift_flag | monitoring | a drift or input-quality check reached the flag level | 0.7674 | 0.25 |
+| cart_abandonment.purchase | gbt_lightgbm | drift_flag | monitoring | a drift or input-quality check reached the flag level | 1.1627 | 0.25 |
+| retail_demand_monthly.volume_change | ridge | drift_flag | monitoring | a drift or input-quality check reached the flag level | 6.0135 | 0.25 |
 
 <!-- section: commerce__operate__03_performance_and_triggers -->
 ## Performance And Triggers
@@ -1233,32 +1202,11 @@ _no rows for this run_
 <!-- section: commerce__register__02_reproducibility -->
 ## Reproducibility Check
 
+Skipped, passed earlier at the same version on this processor type: session_purchase_ga4.purchase (gbt_lightgbm), session_purchase_ga4.purchase (base_rate), session_purchase_rees46.purchase (gbt_lightgbm), session_purchase_rees46.purchase (base_rate), lapse_ga4.return (gbt_lightgbm), lapse_ga4.return (base_rate), lapse_rees46.return (gbt_lightgbm), lapse_rees46.return (base_rate), next_item_ga4.next_item (sequence_transformer), next_item_ga4.next_item (popularity), next_item_rees46.next_item (sequence_transformer), next_item_rees46.next_item (popularity), rl_session_sequences.policy (behaviour_cloning_gbt_lightgbm), rl_session_sequences.policy (most_frequent_event), cart_abandonment.purchase (gbt_lightgbm), cart_abandonment.purchase (base_rate), session_revenue.revenue (ridge), session_revenue.revenue (train_mean), retail_demand_monthly.volume_change (ridge), retail_demand_monthly.volume_change (persistence), email_uplift.purchase (gbt_lightgbm), email_uplift.purchase (base_rate). Their rows stay in the tables under the run that wrote them.
+
 ### registry_check
 
-20 row(s)
-
-| task_id | model_name | role | registry_version | processor_type | reload_status | rescore_status | gap_relative | status | detail |
-|---|---|---|---|---|---|---|---|---|---|
-| session_purchase_ga4.purchase | gbt_lightgbm | selected | 1 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
-| session_purchase_ga4.purchase | base_rate | baseline_fallback | 2 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
-| session_purchase_rees46.purchase | gbt_lightgbm | selected | 2 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
-| session_purchase_rees46.purchase | base_rate | baseline_fallback | 2 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
-| lapse_ga4.return | gbt_lightgbm | selected | 1 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
-| lapse_ga4.return | base_rate | baseline_fallback | 2 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
-| lapse_rees46.return | gbt_lightgbm | selected | 2 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
-| lapse_rees46.return | base_rate | baseline_fallback | 2 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
-| next_item_ga4.next_item | sequence_transformer | selected | 2 | aarch64 | ok | matched | 0.0 | passed | ndcg_at_10 on validation |
-| next_item_ga4.next_item | popularity | baseline_fallback | 2 | aarch64 | ok | matched | 0.0 | passed | ndcg_at_10 on validation |
-| next_item_rees46.next_item | sequence_transformer | selected | 2 | aarch64 | ok | matched | 0.0 | passed | ndcg_at_10 on validation |
-| next_item_rees46.next_item | popularity | baseline_fallback | 2 | aarch64 | ok | matched | 0.0 | passed | ndcg_at_10 on validation |
-| rl_session_sequences.policy | sequence_gru | selected | 2 | aarch64 | ok | matched | 0.0 | passed | action_agreement on validation |
-| rl_session_sequences.policy | most_frequent_event | baseline_fallback | 2 | aarch64 | ok | matched | 0.0 | passed | action_agreement on validation |
-| cart_abandonment.purchase | gbt_lightgbm | selected | 1 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
-| cart_abandonment.purchase | base_rate | baseline_fallback | 1 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
-| session_revenue.revenue | ridge | selected | 1 | aarch64 | ok | matched | 0.0 | passed | mae on validation |
-| session_revenue.revenue | train_mean | baseline_fallback | 1 | aarch64 | ok | matched | 0.0 | passed | mae on validation |
-| retail_demand_monthly.volume_change | ridge | selected | 1 | aarch64 | ok | matched | 0.0 | passed | mae on validation |
-| retail_demand_monthly.volume_change | persistence | baseline_fallback | 1 | aarch64 | ok | matched | 0.0 | passed | mae on validation |
+_no rows for this run_
 
 <!-- section: commerce__register__02_reproducibility_commerce -->
 ## Reproducibility Check Commerce
@@ -1296,27 +1244,17 @@ _no rows for this run_
 
 ### evaluation_spec
 
-17 row(s)
+7 row(s)
 
 | dataset_id | spec_key | spec_value |
 |---|---|---|
-| evaluation | scoring_rule | models scored as stored, no refit, no re-selection |
-| evaluation | bootstrap_resamples | 200 |
-| evaluation | bootstrap_seed | 43 |
-| evaluation | interval_flag | skill interval includes zero |
-| evaluation | degradation_flag_relative | 0.2 |
-| evaluation | min_bootstrap_blocks | 5 |
-| evaluation | reproduction_tolerance_relative | 1e-06 |
-| evaluation | prediction_range_share_flag | 0.1 |
-| evaluation | min_segment_rows | 30 |
-| evaluation | injection_seed | 43 |
-| evaluation | reconstruction_event_seed | 43 |
-| next_item_rees46 | user_sample_percent | 10 |
-| next_item_rees46 | sample_seed | ecrmap-model-sample-s1 |
 | next_item_rees46 | rank_ks | (5, 10, 20) |
-| rl_session_sequences | user_sample_percent | 10 |
-| rl_session_sequences | sample_seed | ecrmap-model-sample-s1 |
+| next_item_rees46 | item_vocabulary | 20000 |
+| next_item_rees46 | sampled_items_per_batch | 1024 |
 | next_item_ga4 | rank_ks | (5, 10, 20) |
+| next_item_ga4 | item_vocabulary | 20000 |
+| next_item_ga4 | sampled_items_per_batch | 1024 |
+| rl_session_sequences | event_history | 10 |
 
 ### approval_spec
 
@@ -1342,16 +1280,7 @@ _no rows for this run_
 
 ### monitoring_spec
 
-6 row(s)
-
-| parameter | parameter_value |
-|---|---|
-| psi_warning | 0.10 |
-| psi_flag | 0.25 |
-| null_rate_increase_pp | 5.0 |
-| reference_bins | 10 |
-| max_window_rows | 100000 |
-| max_categories | 20 |
+_no rows for this run_
 
 <!-- section: commerce__split__03_evaluation_spec -->
 ## Evaluation Specification
@@ -1372,75 +1301,57 @@ _no rows for this run_
 <!-- section: commerce__train__01_train -->
 ## Model Training
 
-Skipped, finished earlier with the same data and settings: retail_demand_monthly.volume_change. Their rows stay in the tables under the run that wrote them.
+Skipped, finished earlier with the same data and settings: session_purchase_ga4.purchase, session_purchase_rees46.purchase, lapse_ga4.return, lapse_rees46.return, cart_abandonment.purchase, session_revenue.revenue, retail_demand_monthly.volume_change, email_uplift.purchase. Their rows stay in the tables under the run that wrote them.
 
 ### candidate_results
 
-268 row(s), first 30 shown
+100 row(s), first 30 shown
 
 | task_id | model_name | family | stage | partition | metric | value | n_rows | status | detail |
 |---|---|---|---|---|---|---|---|---|---|
-| session_purchase_ga4.purchase | base_rate | baseline | baseline | validation | pr_auc | 0.2376 | 2609 | ok | seconds=0.8 |
-| session_purchase_ga4.purchase | base_rate | baseline | baseline | validation | log_loss | 0.5485 | 2609 | ok | seconds=0.8 |
-| session_purchase_ga4.purchase | base_rate | baseline | baseline | validation | calibration_error | 0.0063 | 2609 | ok | seconds=0.8 |
-| session_purchase_ga4.purchase | base_rate | baseline | baseline | validation | base_rate | 0.2376 | 2609 | ok | seconds=0.8 |
-| session_purchase_ga4.purchase | base_rate | baseline | baseline | validation | pred_mean | 0.2439 | 2609 | ok | seconds=0.8 |
-| session_purchase_ga4.purchase | base_rate | baseline | baseline | validation | pred_positive_share | 0.0 | 2609 | ok | seconds=0.8 |
-| session_purchase_ga4.purchase | base_rate | baseline | baseline | validation | pr_auc_lift | 1.0 | 2609 | ok | seconds=0.8 |
-| session_purchase_ga4.purchase | logistic | tabular | candidate | validation | pr_auc | 0.3662 | 2609 | ok | seconds=3.3 |
-| session_purchase_ga4.purchase | logistic | tabular | candidate | validation | log_loss | 0.5176 | 2609 | ok | seconds=3.3 |
-| session_purchase_ga4.purchase | logistic | tabular | candidate | validation | calibration_error | 0.0224 | 2609 | ok | seconds=3.3 |
-| session_purchase_ga4.purchase | logistic | tabular | candidate | validation | base_rate | 0.2376 | 2609 | ok | seconds=3.3 |
-| session_purchase_ga4.purchase | logistic | tabular | candidate | validation | pred_mean | 0.2497 | 2609 | ok | seconds=3.3 |
-| session_purchase_ga4.purchase | logistic | tabular | candidate | validation | pred_positive_share | 0.0464 | 2609 | ok | seconds=3.3 |
-| session_purchase_ga4.purchase | logistic | tabular | candidate | validation | pr_auc_lift | 1.541 | 2609 | ok | seconds=3.3 |
-| session_purchase_ga4.purchase | logistic | tabular | candidate | validation | train_pr_auc | 0.4043 | 2609 | ok | seconds=3.3 |
-| session_purchase_ga4.purchase | logistic | tabular | candidate | validation | train_log_loss | 0.5142 | 2609 | ok | seconds=3.3 |
-| session_purchase_ga4.purchase | gbt_lightgbm | tabular | candidate | validation | pr_auc | 0.3886 | 2609 | ok | seconds=3.9 |
-| session_purchase_ga4.purchase | gbt_lightgbm | tabular | candidate | validation | log_loss | 0.5073 | 2609 | ok | seconds=3.9 |
-| session_purchase_ga4.purchase | gbt_lightgbm | tabular | candidate | validation | calibration_error | 0.0294 | 2609 | ok | seconds=3.9 |
-| session_purchase_ga4.purchase | gbt_lightgbm | tabular | candidate | validation | base_rate | 0.2376 | 2609 | ok | seconds=3.9 |
-| session_purchase_ga4.purchase | gbt_lightgbm | tabular | candidate | validation | pred_mean | 0.2537 | 2609 | ok | seconds=3.9 |
-| session_purchase_ga4.purchase | gbt_lightgbm | tabular | candidate | validation | pred_positive_share | 0.0778 | 2609 | ok | seconds=3.9 |
-| session_purchase_ga4.purchase | gbt_lightgbm | tabular | candidate | validation | pr_auc_lift | 1.6354 | 2609 | ok | seconds=3.9 |
-| session_purchase_ga4.purchase | gbt_lightgbm | tabular | candidate | validation | train_pr_auc | 0.6317 | 2609 | ok | seconds=3.9 |
-| session_purchase_ga4.purchase | gbt_lightgbm | tabular | candidate | validation | train_log_loss | 0.4359 | 2609 | ok | seconds=3.9 |
-| session_purchase_rees46.purchase | base_rate | baseline | baseline | validation | pr_auc | 0.0813 | 1309405 | ok | seconds=1.0 |
-| session_purchase_rees46.purchase | base_rate | baseline | baseline | validation | log_loss | 0.2819 | 1309405 | ok | seconds=1.0 |
-| session_purchase_rees46.purchase | base_rate | baseline | baseline | validation | calibration_error | 0.0019 | 1309405 | ok | seconds=1.0 |
-| session_purchase_rees46.purchase | base_rate | baseline | baseline | validation | base_rate | 0.0813 | 1309405 | ok | seconds=1.0 |
-| session_purchase_rees46.purchase | base_rate | baseline | baseline | validation | pred_mean | 0.0832 | 1309405 | ok | seconds=1.0 |
+| next_item_rees46.next_item | sequence_transformer | sequence | candidate | validation | recall_at_5 | 0.1434 | 6846474 | ok | seconds=8499.9; fingerprint=f641af6a9205 |
+| next_item_rees46.next_item | sequence_transformer | sequence | candidate | validation | ndcg_at_5 | 0.0976 | 6846474 | ok | seconds=8499.9; fingerprint=f641af6a9205 |
+| next_item_rees46.next_item | sequence_transformer | sequence | candidate | validation | recall_at_10 | 0.2015 | 6846474 | ok | seconds=8499.9; fingerprint=f641af6a9205 |
+| next_item_rees46.next_item | sequence_transformer | sequence | candidate | validation | ndcg_at_10 | 0.1164 | 6846474 | ok | seconds=8499.9; fingerprint=f641af6a9205 |
+| next_item_rees46.next_item | sequence_transformer | sequence | candidate | validation | recall_at_20 | 0.2666 | 6846474 | ok | seconds=8499.9; fingerprint=f641af6a9205 |
+| next_item_rees46.next_item | sequence_transformer | sequence | candidate | validation | ndcg_at_20 | 0.1328 | 6846474 | ok | seconds=8499.9; fingerprint=f641af6a9205 |
+| next_item_rees46.next_item | sequence_transformer | sequence | candidate | validation | mrr | 0.099 | 6846474 | ok | seconds=8499.9; fingerprint=f641af6a9205 |
+| next_item_rees46.next_item | sequence_transformer | sequence | candidate | validation | train_recall_at_10 | 0.2635 | 6846474 | ok | seconds=8499.9; fingerprint=f641af6a9205 |
+| next_item_rees46.next_item | sequence_transformer | sequence | candidate | validation | train_ndcg_at_10 | 0.1525 | 6846474 | ok | seconds=8499.9; fingerprint=f641af6a9205 |
+| next_item_rees46.next_item | sequence_transformer | sequence | candidate | validation | train_mrr | 0.129 | 6846474 | ok | seconds=8499.9; fingerprint=f641af6a9205 |
+| next_item_ga4.next_item | sequence_transformer | sequence | candidate | validation | recall_at_5 | 0.625 | 587889 | ok | seconds=1289.6; fingerprint=441e4497cf4a |
+| next_item_ga4.next_item | sequence_transformer | sequence | candidate | validation | ndcg_at_5 | 0.4257 | 587889 | ok | seconds=1289.6; fingerprint=441e4497cf4a |
+| next_item_ga4.next_item | sequence_transformer | sequence | candidate | validation | recall_at_10 | 0.8262 | 587889 | ok | seconds=1289.6; fingerprint=441e4497cf4a |
+| next_item_ga4.next_item | sequence_transformer | sequence | candidate | validation | ndcg_at_10 | 0.4911 | 587889 | ok | seconds=1289.6; fingerprint=441e4497cf4a |
+| next_item_ga4.next_item | sequence_transformer | sequence | candidate | validation | recall_at_20 | 0.9136 | 587889 | ok | seconds=1289.6; fingerprint=441e4497cf4a |
+| next_item_ga4.next_item | sequence_transformer | sequence | candidate | validation | ndcg_at_20 | 0.5137 | 587889 | ok | seconds=1289.6; fingerprint=441e4497cf4a |
+| next_item_ga4.next_item | sequence_transformer | sequence | candidate | validation | mrr | 0.3953 | 587889 | ok | seconds=1289.6; fingerprint=441e4497cf4a |
+| next_item_ga4.next_item | sequence_transformer | sequence | candidate | validation | train_recall_at_10 | 0.8344 | 587889 | ok | seconds=1289.6; fingerprint=441e4497cf4a |
+| next_item_ga4.next_item | sequence_transformer | sequence | candidate | validation | train_ndcg_at_10 | 0.4988 | 587889 | ok | seconds=1289.6; fingerprint=441e4497cf4a |
+| next_item_ga4.next_item | sequence_transformer | sequence | candidate | validation | train_mrr | 0.4025 | 587889 | ok | seconds=1289.6; fingerprint=441e4497cf4a |
+| next_item_ga4.next_item | sequence_gru | sequence | candidate | validation | recall_at_5 | 0.61 | 587889 | ok | seconds=299.1; fingerprint=441e4497cf4a |
+| next_item_ga4.next_item | sequence_gru | sequence | candidate | validation | ndcg_at_5 | 0.4132 | 587889 | ok | seconds=299.1; fingerprint=441e4497cf4a |
+| next_item_ga4.next_item | sequence_gru | sequence | candidate | validation | recall_at_10 | 0.8123 | 587889 | ok | seconds=299.1; fingerprint=441e4497cf4a |
+| next_item_ga4.next_item | sequence_gru | sequence | candidate | validation | ndcg_at_10 | 0.479 | 587889 | ok | seconds=299.1; fingerprint=441e4497cf4a |
+| next_item_ga4.next_item | sequence_gru | sequence | candidate | validation | recall_at_20 | 0.9087 | 587889 | ok | seconds=299.1; fingerprint=441e4497cf4a |
+| next_item_ga4.next_item | sequence_gru | sequence | candidate | validation | ndcg_at_20 | 0.5038 | 587889 | ok | seconds=299.1; fingerprint=441e4497cf4a |
+| next_item_ga4.next_item | sequence_gru | sequence | candidate | validation | mrr | 0.3846 | 587889 | ok | seconds=299.1; fingerprint=441e4497cf4a |
+| next_item_ga4.next_item | sequence_gru | sequence | candidate | validation | train_recall_at_10 | 0.8204 | 587889 | ok | seconds=299.1; fingerprint=441e4497cf4a |
+| next_item_ga4.next_item | sequence_gru | sequence | candidate | validation | train_ndcg_at_10 | 0.4874 | 587889 | ok | seconds=299.1; fingerprint=441e4497cf4a |
+| next_item_ga4.next_item | sequence_gru | sequence | candidate | validation | train_mrr | 0.3928 | 587889 | ok | seconds=299.1; fingerprint=441e4497cf4a |
 
 ### task_run_context
 
-27 row(s)
+9 row(s)
 
 | task_id | status | smoke | frozen_delta_version | detail | recorded_at |
 |---|---|---|---|---|---|
-| session_purchase_ga4.purchase | started | False | 98 |  | 2026-12-07 14:54:43.737261 |
-| session_purchase_ga4.purchase | data_ready | False | 98 |  | 2026-12-07 14:54:51.689452 |
-| session_purchase_ga4.purchase | finished | False | 98 | baseline_ok=True; fingerprint=3429ee272013 | 2026-12-07 14:55:01.596816 |
-| session_purchase_rees46.purchase | started | False | 98 |  | 2026-12-07 14:55:05.418264 |
-| session_purchase_rees46.purchase | data_ready | False | 98 |  | 2026-12-07 14:55:51.486330 |
-| session_purchase_rees46.purchase | finished | False | 98 | baseline_ok=True; fingerprint=58817de565b2 | 2026-12-07 14:57:05.625672 |
-| lapse_ga4.return | started | False | 30 |  | 2026-12-07 14:57:09.481124 |
-| lapse_ga4.return | data_ready | False | 30 |  | 2026-12-07 14:57:17.396046 |
-| lapse_ga4.return | finished | False | 30 | baseline_ok=True; fingerprint=e080076731f5 | 2026-12-07 14:57:26.659582 |
-| lapse_rees46.return | started | False | 30 |  | 2026-12-07 14:57:30.495004 |
-| lapse_rees46.return | data_ready | False | 30 |  | 2026-12-07 14:57:45.536631 |
-| lapse_rees46.return | finished | False | 30 | baseline_ok=True; fingerprint=e1f5bb4ad9b3 | 2026-12-07 14:58:11.681239 |
-| cart_abandonment.purchase | started | False | 98 |  | 2026-12-07 15:26:19.021157 |
-| cart_abandonment.purchase | data_ready | False | 98 |  | 2026-12-07 15:26:31.171821 |
-| cart_abandonment.purchase | finished | False | 98 | baseline_ok=True; fingerprint=198970126e34 | 2026-12-07 15:28:02.227632 |
-| session_revenue.revenue | started | False | 98 |  | 2026-12-07 15:28:05.880362 |
-| session_revenue.revenue | data_ready | False | 98 |  | 2026-12-07 15:28:13.253089 |
-| session_revenue.revenue | finished | False | 98 | baseline_ok=True; fingerprint=a4bfae5837a1 | 2026-12-07 15:28:19.302592 |
-| next_item_rees46.next_item | data_ready | False | 59 |  | 2026-12-07 16:27:35.293683 |
-| next_item_rees46.next_item | finished | False | 59 | baseline_ok=True; fingerprint=0f07d5097100 | 2026-12-07 16:45:41.519109 |
-| next_item_ga4.next_item | data_ready | False | 59 |  | 2026-12-07 16:16:14.459374 |
-| next_item_ga4.next_item | finished | False | 59 | baseline_ok=True; fingerprint=441e4497cf4a | 2026-12-07 16:27:09.852024 |
-| rl_session_sequences.policy | data_ready | False | 59 |  | 2026-12-07 16:08:41.738018 |
-| rl_session_sequences.policy | finished | False | 59 | baseline_ok=True; fingerprint=8e60bce80982 | 2026-12-07 16:15:53.513958 |
-| rl_session_sequences.policy | started | False | 59 |  | 2026-12-07 16:08:04.811436 |
-| next_item_rees46.next_item | started | False | 59 |  | 2026-12-07 16:27:14.010800 |
-| next_item_ga4.next_item | started | False | 59 |  | 2026-12-07 16:15:57.740821 |
+| next_item_rees46.next_item | data_ready | False | 84 |  | 2026-12-31 15:34:15.056218 |
+| next_item_ga4.next_item | data_ready | False | 84 |  | 2026-12-31 15:06:24.017113 |
+| rl_session_sequences.policy | data_ready | False | 84 |  | 2026-12-31 14:07:02.762627 |
+| rl_session_sequences.policy | finished | False | 84 | baseline_ok=True; fingerprint=b4b0cb9ae330 | 2026-12-31 15:06:00.470131 |
+| next_item_rees46.next_item | finished | False | 84 | baseline_ok=True; fingerprint=f641af6a9205 | 2026-12-31 17:56:10.424981 |
+| next_item_ga4.next_item | finished | False | 84 | baseline_ok=True; fingerprint=441e4497cf4a | 2026-12-31 15:33:04.758194 |
+| rl_session_sequences.policy | started | False | 84 |  | 2026-12-31 14:05:03.768531 |
+| next_item_rees46.next_item | started | False | 84 |  | 2026-12-31 15:33:11.319350 |
+| next_item_ga4.next_item | started | False | 84 |  | 2026-12-31 15:06:05.926404 |

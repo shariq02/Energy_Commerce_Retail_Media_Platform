@@ -1,6 +1,6 @@
 # Model card: ccpp.output
 
-_model `gbt_lightgbm`, dataset `ccpp`, frozen version 100, primary metric `mae` (lower is better). Generated: 2026-12-07T18:46Z_
+_model `gbt_lightgbm`, dataset `ccpp`, frozen version 149, primary metric `mae` (lower is better). Generated: 2027-01-01T21:30Z_
 
 ## Decision
 
@@ -9,7 +9,7 @@ _model `gbt_lightgbm`, dataset `ccpp`, frozen version 100, primary metric `mae` 
 - recommended by the rules: `approved`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: none
+- rules applied: R10
 
 ## Purpose and task
 
@@ -30,13 +30,13 @@ _model `gbt_lightgbm`, dataset `ccpp`, frozen version 100, primary metric `mae` 
 
 ## Data
 
-- frame: 1447 rows, columns 8, rows by partition {'test': 1447}
-- held-out read: partition test, frozen_delta_version 100, rows 1447, groups 1447
-- frame: 1369 rows, columns 8, rows by partition {'validation': 1369}
+- frame: 1445 rows, columns 8, rows by partition {'test': 1445}
+- held-out read: partition test, frozen_delta_version 149, rows 1445, groups 1445
+- frame: 1372 rows, columns 8, rows by partition {'validation': 1372}
 
 ## Training
 
-- model family: gbt_lightgbm; MLflow run `257a50e2c71b481ea783508b9cff9ad3`
+- model family: gbt_lightgbm; MLflow run `453d84d48efa405389a973ed17afb179`
 - parameters: {'row_fraction': 1.0, 'n_estimators': 300, 'learning_rate': 0.05, 'num_leaves': 31}
 - library versions: lightgbm 4.7.0
 - processor type: not recorded for the training and evaluation runs
@@ -45,16 +45,16 @@ _model `gbt_lightgbm`, dataset `ccpp`, frozen version 100, primary metric `mae` 
 
 | metric | gbt_lightgbm held-out | gbt_lightgbm validation | train_mean held-out |
 |---|---|---|---|
-| mae | 2.273 | 2.503 | 15.03 |
-| mean_error | -0.07873 | -0.04592 | 0.01432 |
-| mean_error_relative | -0.0001733 | -0.0001009 | 3.152e-05 |
-| primary_change_relative | -0.09208 |  | 0.01593 |
-| rmse | 3.113 | 3.447 | 17.28 |
-| skill_mae | 0.8488 | 0.8308 |  |
-| skill_primary | 0.8488 |  |  |
-| skill_primary_ci_high | 0.8582 |  |  |
-| skill_primary_ci_low | 0.8413 |  |  |
-| skill_rmse | 0.8199 | 0.7974 |  |
+| mae | 2.282 | 2.517 | 15.03 |
+| mean_error | -0.08922 | -0.04886 | -0.02244 |
+| mean_error_relative | -0.0001964 | -0.0001074 | -4.941e-05 |
+| primary_change_relative | -0.0932 |  | 0.01362 |
+| rmse | 3.117 | 3.459 | 17.28 |
+| skill_mae | 0.8482 | 0.8303 |  |
+| skill_primary | 0.8482 |  |  |
+| skill_primary_ci_high | 0.8569 |  |  |
+| skill_primary_ci_low | 0.837 |  |  |
+| skill_rmse | 0.8196 | 0.7972 |  |
 
 ## Flags
 
@@ -66,7 +66,7 @@ _model `gbt_lightgbm`, dataset `ccpp`, frozen version 100, primary metric `mae` 
 
 ## Disclosures
 
-- none
+- the held-out partition was read in at least 3 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
 
 ## Revalidation trigger
 
@@ -74,4 +74,4 @@ _model `gbt_lightgbm`, dataset `ccpp`, frozen version 100, primary metric `mae` 
 
 ## Baseline fallback
 
-- `train_mean`: validation 14.79, held-out 15.03 on `mae`
+- `train_mean`: validation 14.83, held-out 15.03 on `mae`

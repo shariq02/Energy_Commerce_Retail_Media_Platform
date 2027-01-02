@@ -1,6 +1,6 @@
 # Model card: lapse_rees46.return
 
-_model `gbt_lightgbm`, dataset `lapse_rees46`, frozen version 30, primary metric `pr_auc` (higher is better). Generated: 2026-12-07T18:46Z_
+_model `gbt_lightgbm`, dataset `lapse_rees46`, frozen version 63, primary metric `pr_auc` (higher is better). Generated: 2027-01-01T21:30Z_
 
 ## Decision
 
@@ -9,7 +9,7 @@ _model `gbt_lightgbm`, dataset `lapse_rees46`, frozen version 30, primary metric
 - recommended by the rules: `approved`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: none
+- rules applied: R10
 
 ## Purpose and task
 
@@ -31,12 +31,12 @@ _model `gbt_lightgbm`, dataset `lapse_rees46`, frozen version 30, primary metric
 ## Data
 
 - frame: 453593 rows, columns 12, rows by partition {'test': 453593}
-- held-out read: partition test, frozen_delta_version 30, rows 453593, groups 453593
+- held-out read: partition test, frozen_delta_version 63, rows 453593, groups 453593
 - frame: 453829 rows, columns 12, rows by partition {'validation': 453829}
 
 ## Training
 
-- model family: gbt_lightgbm; MLflow run `891153534d064f9a8f0d46b2a33b3416`
+- model family: gbt_lightgbm; MLflow run `d7ea095fd9f443d7a1d47c54a7abbd9d`
 - parameters: {'row_fraction': 1.0, 'n_estimators': 300, 'learning_rate': 0.05, 'num_leaves': 31}
 - library versions: lightgbm 4.7.0
 - processor type: not recorded for the training and evaluation runs
@@ -46,14 +46,14 @@ _model `gbt_lightgbm`, dataset `lapse_rees46`, frozen version 30, primary metric
 | metric | gbt_lightgbm held-out | gbt_lightgbm validation | base_rate held-out |
 |---|---|---|---|
 | base_rate | 0.463 | 0.4634 | 0.463 |
-| calibration_error | 0.002241 | 0.00226 | 0.0001588 |
+| calibration_error | 0.002381 | 0.002097 | 0.0001588 |
 | log_loss | 0.59 | 0.5906 | 0.6904 |
 | pr_auc | 0.7321 | 0.7318 | 0.463 |
 | pr_auc_lift | 1.581 | 1.579 | 1 |
-| primary_change_relative | -0.0003792 |  | 0.0008643 |
+| primary_change_relative | -0.0003699 |  | 0.0008643 |
 | skill_primary | 0.2692 |  |  |
-| skill_primary_ci_high | 0.2718 |  |  |
-| skill_primary_ci_low | 0.2647 |  |  |
+| skill_primary_ci_high | 0.2761 |  |  |
+| skill_primary_ci_low | 0.2686 |  |  |
 
 ## Flags
 
@@ -65,7 +65,7 @@ _model `gbt_lightgbm`, dataset `lapse_rees46`, frozen version 30, primary metric
 
 ## Disclosures
 
-- none
+- the held-out partition was read in at least 3 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
 
 ## Revalidation trigger
 

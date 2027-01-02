@@ -1,6 +1,6 @@
 # Model card: gene_disease_progression.strengthened
 
-_model `logistic`, dataset `gene_disease_progression`, frozen version 26, primary metric `pr_auc` (higher is better). Generated: 2026-12-07T18:46Z_
+_model `logistic`, dataset `gene_disease_progression`, frozen version 47, primary metric `pr_auc` (higher is better). Generated: 2027-01-01T21:30Z_
 
 ## Decision
 
@@ -9,7 +9,7 @@ _model `logistic`, dataset `gene_disease_progression`, frozen version 26, primar
 - recommended by the rules: `approved`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: none
+- rules applied: R10
 
 ## Purpose and task
 
@@ -30,13 +30,13 @@ _model `logistic`, dataset `gene_disease_progression`, frozen version 26, primar
 
 ## Data
 
-- frame: 146962 rows, columns 43, rows by partition {'test': 146962}
-- held-out read: partition test, frozen_delta_version 26, rows 146962, groups 3599
-- frame: 144810 rows, columns 43, rows by partition {'validation': 144810}
+- frame: 431399 rows, columns 43, rows by partition {'test': 431399}
+- held-out read: partition test, frozen_delta_version 47, rows 431399, groups 4300
+- frame: 426338 rows, columns 43, rows by partition {'validation': 426338}
 
 ## Training
 
-- model family: logistic; MLflow run `cec964ced2d343579d32d15d38b74310`
+- model family: logistic; MLflow run `eaf6a398b9804da8b08b101579d266a6`
 - parameters: {'row_fraction': 1.0, 'C': 0.1}
 - library versions: sklearn 1.7.2
 - processor type: not recorded for the training and evaluation runs
@@ -45,15 +45,15 @@ _model `logistic`, dataset `gene_disease_progression`, frozen version 26, primar
 
 | metric | logistic held-out | logistic validation | base_rate held-out |
 |---|---|---|---|
-| base_rate | 0.003532 | 0.004302 | 0.003532 |
-| calibration_error | 0.0005218 | 0.0004433 | 0.0004465 |
-| log_loss | 0.0113 | 0.01393 | 0.02349 |
-| pr_auc | 0.4335 | 0.4007 | 0.003532 |
-| pr_auc_lift | 122.8 | 93.14 | 1 |
-| primary_change_relative | -0.08181 |  | 0.1791 |
-| skill_primary | 0.43 |  |  |
-| skill_primary_ci_high | 0.5119 |  |  |
-| skill_primary_ci_low | 0.3929 |  |  |
+| base_rate | 0.003618 | 0.004342 | 0.003618 |
+| calibration_error | 0.0004205 | 0.0005183 | 0.0003351 |
+| log_loss | 0.01156 | 0.01383 | 0.02397 |
+| pr_auc | 0.4193 | 0.4112 | 0.003618 |
+| pr_auc_lift | 115.9 | 94.7 | 1 |
+| primary_change_relative | -0.01972 |  | 0.1666 |
+| skill_primary | 0.4157 |  |  |
+| skill_primary_ci_high | 0.538 |  |  |
+| skill_primary_ci_low | 0.4195 |  |  |
 
 ## Flags
 
@@ -65,7 +65,7 @@ _model `logistic`, dataset `gene_disease_progression`, frozen version 26, primar
 
 ## Disclosures
 
-- none
+- the held-out partition was read in at least 3 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
 
 ## Revalidation trigger
 
@@ -73,4 +73,4 @@ _model `logistic`, dataset `gene_disease_progression`, frozen version 26, primar
 
 ## Baseline fallback
 
-- `base_rate`: validation 0.004302, held-out 0.003532 on `pr_auc`
+- `base_rate`: validation 0.004342, held-out 0.003618 on `pr_auc`

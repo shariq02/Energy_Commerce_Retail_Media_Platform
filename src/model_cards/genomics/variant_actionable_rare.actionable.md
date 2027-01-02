@@ -1,6 +1,6 @@
 # Model card: variant_actionable_rare.actionable
 
-_model `gbt_lightgbm`, dataset `variant_actionable_rare`, frozen version 121, primary metric `pr_auc` (higher is better). Generated: 2026-12-07T18:46Z_
+_model `gbt_spark`, dataset `variant_actionable_rare`, frozen version 220, primary metric `pr_auc` (higher is better). Generated: 2027-01-01T21:30Z_
 
 ## Decision
 
@@ -9,7 +9,7 @@ _model `gbt_lightgbm`, dataset `variant_actionable_rare`, frozen version 121, pr
 - recommended by the rules: `approved`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: none
+- rules applied: R10
 
 ## Purpose and task
 
@@ -30,30 +30,28 @@ _model `gbt_lightgbm`, dataset `variant_actionable_rare`, frozen version 121, pr
 
 ## Data
 
-- frame: 323398 rows, columns 224, rows by partition {'test': 323398}
-- held-out read: partition test, frozen_delta_version 121, rows 323398, groups 2795
-- frame: 192655 rows, columns 224, rows by partition {'validation': 192655}
+- held-out read: partition test, frozen_delta_version 220, rows 321244, groups 3179
 
 ## Training
 
-- model family: gbt_lightgbm; MLflow run `cd9c5283aecd4de2a35215a9509a3f60`
-- parameters: {'row_fraction': 0.65, 'n_estimators': 300, 'learning_rate': 0.05, 'num_leaves': 31}
-- library versions: lightgbm 4.7.0
+- model family: gbt_spark; MLflow run `643db389580041339654bacfbf728c80`
+- parameters: {'row_fraction': 1.0, 'path': 'spark_all_rows', 'spec_model': 'gbt_lightgbm', 'n_estimators': 300, 'learning_rate': 0.05, 'num_leaves': 31}
+- library versions: not recorded
 - processor type: not recorded for the training and evaluation runs
 
 ## Metrics
 
-| metric | gbt_lightgbm held-out | gbt_lightgbm validation | base_rate held-out |
+| metric | gbt_spark held-out | gbt_spark validation | base_rate held-out |
 |---|---|---|---|
-| base_rate | 0.01487 | 0.01378 | 0.01487 |
-| calibration_error | 0.0003428 | 0.000354 | 0.0004207 |
-| log_loss | 0.00668 | 0.006503 | 0.07733 |
-| pr_auc | 0.9505 | 0.9456 | 0.01487 |
-| pr_auc_lift | 63.94 | 68.64 | 1 |
-| primary_change_relative | -0.005178 |  | -0.07921 |
-| skill_primary | 0.9357 |  |  |
-| skill_primary_ci_high | 0.9549 |  |  |
-| skill_primary_ci_low | 0.9369 |  |  |
+| base_rate | 0.01486 | 0.01388 | 0.01486 |
+| calibration_error | 0.008414 | 0.008337 | 0.0005394 |
+| log_loss | 0.01632 | 0.01633 | 0.07732 |
+| pr_auc | 0.9285 | 0.9163 | 0.01486 |
+| pr_auc_lift | 62.46 | 66.02 | 1 |
+| primary_change_relative | -0.01328 |  | -0.07091 |
+| skill_primary | 0.9136 |  |  |
+| skill_primary_ci_high | 0.9182 |  |  |
+| skill_primary_ci_low | 0.9044 |  |  |
 
 ## Flags
 
@@ -65,7 +63,7 @@ _model `gbt_lightgbm`, dataset `variant_actionable_rare`, frozen version 121, pr
 
 ## Disclosures
 
-- none
+- the held-out partition was read in at least 3 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
 
 ## Revalidation trigger
 
@@ -73,4 +71,4 @@ _model `gbt_lightgbm`, dataset `variant_actionable_rare`, frozen version 121, pr
 
 ## Baseline fallback
 
-- `base_rate`: validation 0.01378, held-out 0.01487 on `pr_auc`
+- `base_rate`: validation 0.01388, held-out 0.01486 on `pr_auc`

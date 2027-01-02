@@ -1,6 +1,6 @@
 # Model card: price_daily.price
 
-_model `quantile_gbt_lightgbm`, dataset `price_daily`, frozen version 66, primary metric `mae` (lower is better). Generated: 2026-12-07T18:46Z_
+_model `gbt_lightgbm`, dataset `price_daily`, frozen version 123, primary metric `mae` (lower is better). Generated: 2027-01-01T21:30Z_
 
 ## Decision
 
@@ -9,7 +9,7 @@ _model `quantile_gbt_lightgbm`, dataset `price_daily`, frozen version 66, primar
 - recommended by the rules: `approved_with_conditions`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: R04
+- rules applied: R04, R10
 
 ## Purpose and task
 
@@ -30,50 +30,44 @@ _model `quantile_gbt_lightgbm`, dataset `price_daily`, frozen version 66, primar
 
 ## Data
 
-- frame: 681 rows, columns 98, rows by partition {'test': 681}
-- held-out read: partition test, frozen_delta_version 66, rows 681, time_min 2025-01-01 00:00:00, time_max 2026-11-12 00:00:00, groups 681
-- frame: 364 rows, columns 98, rows by partition {'validation': 364}
+- frame: 316 rows, columns 89, rows by partition {'test': 316}
+- held-out read: partition test, frozen_delta_version 123, rows 316, time_min 2026-01-01 00:00:00, time_max 2026-11-12 00:00:00, groups 316
+- frame: 182 rows, columns 89, rows by partition {'validation': 182}
 
 ## Training
 
-- model family: quantile_gbt_lightgbm; MLflow run `01769976d7fe45339dae1d4600b9c87d`
-- parameters: {'quantiles': [0.1, 0.5, 0.9], 'n_estimators': 300, 'learning_rate': 0.05, 'num_leaves': 31}
+- model family: gbt_lightgbm; MLflow run `c0fd9e38535b43079c395889f1629289`
+- parameters: {'row_fraction': 1.0, 'n_estimators': 300, 'learning_rate': 0.05, 'num_leaves': 31}
 - library versions: lightgbm 4.7.0
 - processor type: not recorded for the training and evaluation runs
 
 ## Metrics
 
-| metric | quantile_gbt_lightgbm held-out | quantile_gbt_lightgbm validation | seasonal_naive held-out |
+| metric | gbt_lightgbm held-out | gbt_lightgbm validation | seasonal_naive held-out |
 |---|---|---|---|
-| interval_coverage_80 | 0.7004 | 0.6758 |  |
-| mae | 20.29 | 12.45 | 32.74 |
-| mean_error | -13.13 | -4.564 | -1.893 |
-| mean_error_relative | -0.1267 | -0.0581 | -0.01827 |
-| pinball_q10 | 3.797 | 2.928 |  |
-| pinball_q50 | 10.14 | 6.224 | 16.37 |
-| pinball_q90 | 4.773 | 4.465 |  |
-| primary_change_relative | 0.6298 |  | 0.1675 |
-| rmse | 28.21 | 21.19 | 45.64 |
-| skill_mae | 0.3804 | 0.5561 |  |
-| skill_pinball_q10 | 0.5372 | 0.4954 |  |
-| skill_pinball_q50 | 0.5721 | 0.5732 |  |
-| skill_pinball_q90 | 0.7125 | 0.7342 |  |
-| skill_primary | 0.3804 |  |  |
-| skill_primary_ci_high | 0.4744 |  |  |
-| skill_primary_ci_low | 0.2794 |  |  |
-| skill_rmse | 0.3819 | 0.5061 |  |
+| mae | 22.46 | 10.26 | 39.02 |
+| mean_error | -14.45 | 0.2886 | -4.334 |
+| mean_error_relative | -0.1203 | 0.003281 | -0.03608 |
+| pinball_q50 | 11.23 | 5.131 | 19.51 |
+| primary_change_relative | 1.189 |  | 0.5152 |
+| rmse | 29.9 | 13.45 | 53.28 |
+| skill_mae | 0.4243 | 0.6015 |  |
+| skill_primary | 0.4243 |  |  |
+| skill_primary_ci_high | 0.5441 |  |  |
+| skill_primary_ci_low | 0.2901 |  |  |
+| skill_rmse | 0.4388 | 0.639 |  |
 
 ## Flags
 
-- validation-to-test degradation above the threshold: primary metric +63.0% worse than on validation
+- validation-to-test degradation above the threshold: primary metric +118.9% worse than on validation
 
 ## Conditions and known limits
 
-- primary metric +63.0% worse than on validation; revalidate on newer data before relying on it
+- primary metric +118.9% worse than on validation; revalidate on newer data before relying on it
 
 ## Disclosures
 
-- none
+- the held-out partition was read in at least 4 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
 
 ## Revalidation trigger
 
@@ -81,4 +75,4 @@ _model `quantile_gbt_lightgbm`, dataset `price_daily`, frozen version 66, primar
 
 ## Baseline fallback
 
-- `seasonal_naive`: validation 28.04, held-out 32.74 on `mae`
+- `seasonal_naive`: validation 25.75, held-out 39.02 on `mae`

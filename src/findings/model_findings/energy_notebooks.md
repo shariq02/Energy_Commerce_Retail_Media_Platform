@@ -1,6 +1,6 @@
 # ENERGY NOTEBOOK FINDINGS
 
-_Merged by the findings gate from the files of the model notebooks; a section is replaced when its notebook runs again. Generated: 2026-12-07T20:49Z_
+_Merged by the findings gate from the files of the model notebooks; a section is replaced when its notebook runs again. Generated: 2027-01-02T14:38Z_
 
 <!-- section: energy__approve__00_approval_setup -->
 ## Approval Setup
@@ -37,36 +37,36 @@ _Merged by the findings gate from the files of the model notebooks; a section is
 
 | task_id | model_name | role | decision | restriction | overridden | primary_metric | validation_value | evaluated_value |
 |---|---|---|---|---|---|---|---|---|
-| price_daily.price | quantile_gbt_lightgbm | selected | approved_with_conditions |  | False | mae | 12.4472 | 20.2867 |
-| price_daily.price | gbt_lightgbm | runner_up | not_approved |  | False | mae | 13.343 | 19.8072 |
-| price_daily.price | seasonal_naive | baseline_fallback | approved |  | False | mae | 28.0429 | 32.7406 |
-| price_quarter_hour.price | quantile_gbt_lightgbm | selected | approved_with_conditions |  | False | mae | 18.5871 | 39.1354 |
-| price_quarter_hour.price | gbt_lightgbm | runner_up | not_approved |  | False | mae | 18.8567 | 38.5603 |
+| price_daily.price | gbt_lightgbm | selected | approved_with_conditions |  | False | mae | 10.2627 | 22.4606 |
+| price_daily.price | quantile_gbt_lightgbm | runner_up | not_approved |  | False | mae | 10.5061 | 24.4423 |
+| price_daily.price | seasonal_naive | baseline_fallback | approved |  | False | mae | 25.7513 | 39.0175 |
+| price_quarter_hour.price | quantile_gbt_lightgbm | selected | approved_with_conditions |  | False | mae | 18.3833 | 39.061 |
+| price_quarter_hour.price | gbt_lightgbm | runner_up | not_approved |  | False | mae | 18.7748 | 37.6586 |
 | price_quarter_hour.price | persistence | baseline_fallback | approved |  | False | mae | 33.1459 | 42.9314 |
-| price_quarter_hour.negative_price | logistic | selected | approved |  | False | pr_auc | 0.5941 | 0.7244 |
-| price_quarter_hour.negative_price | gbt_lightgbm | runner_up | not_approved |  | False | pr_auc | 0.5778 | 0.6789 |
+| price_quarter_hour.negative_price | gbt_lightgbm | selected | approved |  | False | pr_auc | 0.5987 | 0.6788 |
+| price_quarter_hour.negative_price | logistic | runner_up | not_approved |  | False | pr_auc | 0.5941 | 0.7244 |
 | price_quarter_hour.negative_price | base_rate | baseline_fallback | approved |  | False | pr_auc | 0.0425 | 0.0613 |
-| load.load | gbt_lightgbm | selected | approved |  | False | mae | 22987.9503 | 24586.0736 |
-| load.load | ridge | runner_up | not_approved |  | False | mae | 42298.9348 | 43391.0436 |
-| load.load | seasonal_mean | baseline_fallback | approved |  | False | mae | 57004.7223 | 64905.5682 |
-| bias.bias | gbt_lightgbm | selected | approved_with_conditions |  | False | mae | 15338.4626 | 16570.2119 |
-| bias.bias | ridge | runner_up | not_approved |  | False | mae | 96824.3242 | 99772.2675 |
-| bias.bias | zero_correction | baseline_fallback | approved |  | False | mae | 93650.1115 | 103336.4667 |
-| zone_generation.generation | gbt_lightgbm | selected | approved_with_conditions |  | False | mae | 8908.5072 | 13528.4159 |
-| zone_generation.generation | ridge | runner_up | not_approved |  | False | mae | 29978.1561 | 33131.1735 |
-| zone_generation.generation | capacity_factor | baseline_fallback | approved |  | False | mae | 25712.8807 | 31872.745 |
-| honda_forecast.increment | gbt_lightgbm | selected | approved_with_conditions |  | False | mae | 17.944 | 20.4496 |
+| load.load | gbt_lightgbm | selected | approved_with_conditions |  | False | mae | 19357.4171 | 24047.7729 |
+| load.load | ridge | runner_up | not_approved |  | False | mae | 43415.3465 | 43575.3484 |
+| load.load | seasonal_mean | baseline_fallback | approved |  | False | mae | 58921.8593 | 61458.1279 |
+| bias.bias | gbt_lightgbm | selected | approved_with_conditions |  | False | mae | 18367.0879 | 19412.3779 |
+| bias.bias | ridge | runner_up | not_approved |  | False | mae | 113888.2871 | 118098.835 |
+| bias.bias | zero_correction | baseline_fallback | approved |  | False | mae | 91779.2621 | 94212.8354 |
+| zone_generation.generation | gbt_lightgbm | selected | approved_with_conditions |  | False | mae | 7194.0325 | 8915.6843 |
+| zone_generation.generation | ridge | runner_up | not_approved |  | False | mae | 35067.072 | 32567.6654 |
+| zone_generation.generation | capacity_factor | baseline_fallback | approved |  | False | mae | 26464.9499 | 28089.0896 |
+| honda_forecast.increment | gbt_lightgbm | selected | approved_with_conditions |  | False | mae | 17.9328 | 20.446 |
 | honda_forecast.increment | ridge | runner_up | not_approved |  | False | mae | 19.3798 | 21.618 |
 | honda_forecast.increment | persistence | baseline_fallback | approved |  | False | mae | 20.3038 | 23.2843 |
-| honda_anomaly.anomaly | forecast_residual_lightgbm | selected | approved_with_conditions | offline_only | False | pr_auc | 0.6483 | 0.5568 |
-| honda_anomaly.anomaly | autoencoder | runner_up | not_approved |  | False | pr_auc | 0.2965 | 0.2015 |
+| honda_anomaly.anomaly | forecast_residual_lightgbm | selected | approved_with_conditions | offline_only | False | pr_auc | 0.6477 | 0.5582 |
+| honda_anomaly.anomaly | autoencoder | runner_up | not_approved |  | False | pr_auc | 0.2758 | 0.1922 |
 | honda_anomaly.anomaly | seasonal_zscore | baseline_fallback | approved |  | False | pr_auc | 0.442 | 0.357 |
-| ccpp.output | gbt_lightgbm | selected | approved |  | False | mae | 2.5034 | 2.2729 |
-| ccpp.output | mlp | runner_up | not_approved |  | False | mae | 3.2383 | 2.9104 |
-| ccpp.output | train_mean | baseline_fallback | approved |  | False | mae | 14.7944 | 15.0301 |
-| capacity_additions.additions | poisson_gbt_lightgbm | selected | approved_with_conditions |  | False | mae | 152.1609 | 172.7419 |
-| capacity_additions.additions | ridge | runner_up | not_approved |  | False | mae | 228.6475 | 253.8162 |
-| capacity_additions.additions | seasonal_mean | baseline_fallback | approved |  | False | mae | 151.9985 | 173.8152 |
+| ccpp.output | gbt_lightgbm | selected | approved |  | False | mae | 2.5166 | 2.282 |
+| ccpp.output | mlp | runner_up | not_approved |  | False | mae | 3.234 | 2.9052 |
+| ccpp.output | train_mean | baseline_fallback | approved |  | False | mae | 14.8278 | 15.0298 |
+| capacity_additions.additions | poisson_gbt_lightgbm | selected | approved_with_conditions |  | False | mae | 178.0283 | 123.7816 |
+| capacity_additions.additions | ridge | runner_up | not_approved |  | False | mae | 257.9329 | 231.0892 |
+| capacity_additions.additions | seasonal_mean | baseline_fallback | approved |  | False | mae | 179.1161 | 126.2535 |
 
 <!-- section: energy__approve__02_record_decisions -->
 ## Approval Decisions
@@ -77,41 +77,41 @@ _Merged by the findings gate from the files of the model notebooks; a section is
 
 | task_id | model_name | role | decision | restriction | overridden | primary_metric | validation_value | evaluated_value |
 |---|---|---|---|---|---|---|---|---|
-| price_daily.price | quantile_gbt_lightgbm | selected | approved_with_conditions |  | False | mae | 12.4472 | 20.2867 |
-| price_daily.price | gbt_lightgbm | runner_up | not_approved |  | False | mae | 13.343 | 19.8072 |
-| price_daily.price | seasonal_naive | baseline_fallback | approved |  | False | mae | 28.0429 | 32.7406 |
-| price_quarter_hour.price | quantile_gbt_lightgbm | selected | approved_with_conditions |  | False | mae | 18.5871 | 39.1354 |
-| price_quarter_hour.price | gbt_lightgbm | runner_up | not_approved |  | False | mae | 18.8567 | 38.5603 |
+| price_daily.price | gbt_lightgbm | selected | approved_with_conditions |  | False | mae | 10.2627 | 22.4606 |
+| price_daily.price | quantile_gbt_lightgbm | runner_up | not_approved |  | False | mae | 10.5061 | 24.4423 |
+| price_daily.price | seasonal_naive | baseline_fallback | approved |  | False | mae | 25.7513 | 39.0175 |
+| price_quarter_hour.price | quantile_gbt_lightgbm | selected | approved_with_conditions |  | False | mae | 18.3833 | 39.061 |
+| price_quarter_hour.price | gbt_lightgbm | runner_up | not_approved |  | False | mae | 18.7748 | 37.6586 |
 | price_quarter_hour.price | persistence | baseline_fallback | approved |  | False | mae | 33.1459 | 42.9314 |
-| price_quarter_hour.negative_price | logistic | selected | approved |  | False | pr_auc | 0.5941 | 0.7244 |
-| price_quarter_hour.negative_price | gbt_lightgbm | runner_up | not_approved |  | False | pr_auc | 0.5778 | 0.6789 |
+| price_quarter_hour.negative_price | gbt_lightgbm | selected | approved |  | False | pr_auc | 0.5987 | 0.6788 |
+| price_quarter_hour.negative_price | logistic | runner_up | not_approved |  | False | pr_auc | 0.5941 | 0.7244 |
 | price_quarter_hour.negative_price | base_rate | baseline_fallback | approved |  | False | pr_auc | 0.0425 | 0.0613 |
-| load.load | gbt_lightgbm | selected | approved |  | False | mae | 22987.9503 | 24586.0736 |
-| load.load | ridge | runner_up | not_approved |  | False | mae | 42298.9348 | 43391.0436 |
-| load.load | seasonal_mean | baseline_fallback | approved |  | False | mae | 57004.7223 | 64905.5682 |
-| bias.bias | gbt_lightgbm | selected | approved_with_conditions |  | False | mae | 15338.4626 | 16570.2119 |
-| bias.bias | ridge | runner_up | not_approved |  | False | mae | 96824.3242 | 99772.2675 |
-| bias.bias | zero_correction | baseline_fallback | approved |  | False | mae | 93650.1115 | 103336.4667 |
-| zone_generation.generation | gbt_lightgbm | selected | approved_with_conditions |  | False | mae | 8908.5072 | 13528.4159 |
-| zone_generation.generation | ridge | runner_up | not_approved |  | False | mae | 29978.1561 | 33131.1735 |
-| zone_generation.generation | capacity_factor | baseline_fallback | approved |  | False | mae | 25712.8807 | 31872.745 |
-| honda_forecast.increment | gbt_lightgbm | selected | approved_with_conditions |  | False | mae | 17.944 | 20.4496 |
+| load.load | gbt_lightgbm | selected | approved_with_conditions |  | False | mae | 19357.4171 | 24047.7729 |
+| load.load | ridge | runner_up | not_approved |  | False | mae | 43415.3465 | 43575.3484 |
+| load.load | seasonal_mean | baseline_fallback | approved |  | False | mae | 58921.8593 | 61458.1279 |
+| bias.bias | gbt_lightgbm | selected | approved_with_conditions |  | False | mae | 18367.0879 | 19412.3779 |
+| bias.bias | ridge | runner_up | not_approved |  | False | mae | 113888.2871 | 118098.835 |
+| bias.bias | zero_correction | baseline_fallback | approved |  | False | mae | 91779.2621 | 94212.8354 |
+| zone_generation.generation | gbt_lightgbm | selected | approved_with_conditions |  | False | mae | 7194.0325 | 8915.6843 |
+| zone_generation.generation | ridge | runner_up | not_approved |  | False | mae | 35067.072 | 32567.6654 |
+| zone_generation.generation | capacity_factor | baseline_fallback | approved |  | False | mae | 26464.9499 | 28089.0896 |
+| honda_forecast.increment | gbt_lightgbm | selected | approved_with_conditions |  | False | mae | 17.9328 | 20.446 |
 | honda_forecast.increment | ridge | runner_up | not_approved |  | False | mae | 19.3798 | 21.618 |
 | honda_forecast.increment | persistence | baseline_fallback | approved |  | False | mae | 20.3038 | 23.2843 |
-| honda_anomaly.anomaly | forecast_residual_lightgbm | selected | approved_with_conditions | offline_only | False | pr_auc | 0.6483 | 0.5568 |
-| honda_anomaly.anomaly | autoencoder | runner_up | not_approved |  | False | pr_auc | 0.2965 | 0.2015 |
+| honda_anomaly.anomaly | forecast_residual_lightgbm | selected | approved_with_conditions | offline_only | False | pr_auc | 0.6477 | 0.5582 |
+| honda_anomaly.anomaly | autoencoder | runner_up | not_approved |  | False | pr_auc | 0.2758 | 0.1922 |
 | honda_anomaly.anomaly | seasonal_zscore | baseline_fallback | approved |  | False | pr_auc | 0.442 | 0.357 |
-| ccpp.output | gbt_lightgbm | selected | approved |  | False | mae | 2.5034 | 2.2729 |
-| ccpp.output | mlp | runner_up | not_approved |  | False | mae | 3.2383 | 2.9104 |
-| ccpp.output | train_mean | baseline_fallback | approved |  | False | mae | 14.7944 | 15.0301 |
-| capacity_additions.additions | poisson_gbt_lightgbm | selected | approved_with_conditions |  | False | mae | 152.1609 | 172.7419 |
-| capacity_additions.additions | ridge | runner_up | not_approved |  | False | mae | 228.6475 | 253.8162 |
-| capacity_additions.additions | seasonal_mean | baseline_fallback | approved |  | False | mae | 151.9985 | 173.8152 |
+| ccpp.output | gbt_lightgbm | selected | approved |  | False | mae | 2.5166 | 2.282 |
+| ccpp.output | mlp | runner_up | not_approved |  | False | mae | 3.234 | 2.9052 |
+| ccpp.output | train_mean | baseline_fallback | approved |  | False | mae | 14.8278 | 15.0298 |
+| capacity_additions.additions | poisson_gbt_lightgbm | selected | approved_with_conditions |  | False | mae | 178.0283 | 123.7816 |
+| capacity_additions.additions | ridge | runner_up | not_approved |  | False | mae | 257.9329 | 231.0892 |
+| capacity_additions.additions | seasonal_mean | baseline_fallback | approved |  | False | mae | 179.1161 | 126.2535 |
 
 <!-- section: energy__approve__03_model_cards -->
 ## Model Cards
 
-19 card(s) written to src/model_cards/energy
+20 card(s) written to src/model_cards/energy
 
 <!-- section: energy__energy__01_price_daily -->
 ## Model Price Daily
@@ -968,40 +968,40 @@ _no rows for this run_
 
 ### evaluation_results
 
-2014 row(s), first 30 shown
+1753 row(s), first 30 shown
 
 | task_id | model_name | stage | partition | metric | value | validation_value | n_rows | status | detail |
 |---|---|---|---|---|---|---|---|---|---|
-| price_daily.price | seasonal_naive | baseline | test | mae | 32.7406 | 28.0429 | 681 | ok | on test |
-| price_daily.price | seasonal_naive | baseline | test | rmse | 45.6375 | 42.9023 | 681 | ok | on test |
-| price_daily.price | seasonal_naive | baseline | test | mean_error | -1.8928 | -1.5877 | 681 | ok | on test |
-| price_daily.price | seasonal_naive | baseline | test | mean_error_relative | -0.0183 | -0.0202 | 681 | ok | on test |
-| price_daily.price | seasonal_naive | baseline | test | pred_std_ratio | 0.9137 | 1.0185 | 681 | ok | on test |
-| price_daily.price | seasonal_naive | baseline | test | pinball_q50 | 16.3703 | 14.0215 | 681 | ok | on test |
-| price_daily.price | seasonal_naive | baseline | test | primary_change_relative | 0.1675 |  | 681 | ok | on test |
-| price_daily.price | seasonal_naive | baseline | test | mae__market_area_code__de_lu | 32.7406 |  | 681 | ok | on test |
-| price_daily.price | seasonal_naive | baseline | test | mae__month__2025-01 | 51.8913 |  | 681 | ok | on test |
-| price_daily.price | seasonal_naive | baseline | test | mae__month__2025-03 | 27.4197 |  | 681 | ok | on test |
-| price_daily.price | seasonal_naive | baseline | test | mae__month__2025-04 | 18.0803 |  | 681 | ok | on test |
-| price_daily.price | seasonal_naive | baseline | test | mae__month__2025-05 | 19.1765 |  | 681 | ok | on test |
-| price_daily.price | seasonal_naive | baseline | test | mae__month__2025-06 | 21.5253 |  | 681 | ok | on test |
-| price_daily.price | seasonal_naive | baseline | test | mae__month__2025-07 | 11.6842 |  | 681 | ok | on test |
-| price_daily.price | seasonal_naive | baseline | test | mae__month__2025-08 | 15.3887 |  | 681 | ok | on test |
-| price_daily.price | seasonal_naive | baseline | test | mae__month__2025-09 | 35.4757 |  | 681 | ok | on test |
-| price_daily.price | seasonal_naive | baseline | test | mae__month__2025-10 | 38.3406 |  | 681 | ok | on test |
-| price_daily.price | seasonal_naive | baseline | test | mae__month__2025-11 | 29.5123 |  | 681 | ok | on test |
-| price_daily.price | seasonal_naive | baseline | test | mae__month__2025-12 | 23.8787 |  | 681 | ok | on test |
-| price_daily.price | seasonal_naive | baseline | test | mae__month__2026-01 | 23.6926 |  | 681 | ok | on test |
-| price_daily.price | seasonal_naive | baseline | test | mae__month__2026-03 | 38.681 |  | 681 | ok | on test |
-| price_daily.price | seasonal_naive | baseline | test | mae__month__2026-04 | 42.6217 |  | 681 | ok | on test |
-| price_daily.price | seasonal_naive | baseline | test | mae__month__2026-05 | 29.7623 |  | 681 | ok | on test |
-| price_daily.price | seasonal_naive | baseline | test | mae__month__2026-06 | 31.2587 |  | 681 | ok | on test |
-| price_daily.price | seasonal_naive | baseline | test | mae__month__2026-07 | 32.7994 |  | 681 | ok | on test |
-| price_daily.price | seasonal_naive | baseline | test | mae__month__2026-08 | 27.3252 |  | 681 | ok | on test |
-| price_daily.price | seasonal_naive | baseline | test | mae__month__2026-09 | 57.9493 |  | 681 | ok | on test |
-| price_daily.price | seasonal_naive | baseline | test | mae__month__2026-10 | 72.5735 |  | 681 | ok | on test |
-| price_daily.price | seasonal_naive | baseline | test | pred_finite_share | 1.0 |  | 681 | ok | on test |
-| price_daily.price | seasonal_naive | baseline | test | pred_std | 42.8215 |  | 681 | ok | on test |
+| price_daily.price | seasonal_naive | baseline | test | mae | 39.0175 | 25.7513 | 316 | ok | on test |
+| price_daily.price | seasonal_naive | baseline | test | rmse | 53.285 | 37.2584 | 316 | ok | on test |
+| price_daily.price | seasonal_naive | baseline | test | mean_error | -4.3339 | -0.4449 | 316 | ok | on test |
+| price_daily.price | seasonal_naive | baseline | test | mean_error_relative | -0.0361 | -0.0051 | 316 | ok | on test |
+| price_daily.price | seasonal_naive | baseline | test | pred_std_ratio | 0.8829 | 1.0108 | 316 | ok | on test |
+| price_daily.price | seasonal_naive | baseline | test | pinball_q50 | 19.5087 | 12.8757 | 316 | ok | on test |
+| price_daily.price | seasonal_naive | baseline | test | primary_change_relative | 0.5152 |  | 316 | ok | on test |
+| price_daily.price | seasonal_naive | baseline | test | mae__market_area_code__de_lu | 39.0175 |  | 316 | ok | on test |
+| price_daily.price | seasonal_naive | baseline | test | mae__month__2026-01 | 23.6926 |  | 316 | ok | on test |
+| price_daily.price | seasonal_naive | baseline | test | mae__month__2026-03 | 38.681 |  | 316 | ok | on test |
+| price_daily.price | seasonal_naive | baseline | test | mae__month__2026-04 | 42.6217 |  | 316 | ok | on test |
+| price_daily.price | seasonal_naive | baseline | test | mae__month__2026-05 | 29.7623 |  | 316 | ok | on test |
+| price_daily.price | seasonal_naive | baseline | test | mae__month__2026-06 | 31.2587 |  | 316 | ok | on test |
+| price_daily.price | seasonal_naive | baseline | test | mae__month__2026-07 | 32.7994 |  | 316 | ok | on test |
+| price_daily.price | seasonal_naive | baseline | test | mae__month__2026-08 | 27.3252 |  | 316 | ok | on test |
+| price_daily.price | seasonal_naive | baseline | test | mae__month__2026-09 | 57.9493 |  | 316 | ok | on test |
+| price_daily.price | seasonal_naive | baseline | test | mae__month__2026-10 | 72.5735 |  | 316 | ok | on test |
+| price_daily.price | seasonal_naive | baseline | test | pred_finite_share | 1.0 |  | 316 | ok | on test |
+| price_daily.price | seasonal_naive | baseline | test | pred_std | 48.0839 |  | 316 | ok | on test |
+| price_daily.price | seasonal_naive | baseline | test | pred_outside_range_share | 0.0 |  | 316 | ok | on test |
+| price_daily.price | seasonal_naive | baseline | test | reproduced_validation_value | 25.7513 |  | 316 | ok | on test |
+| price_daily.price | seasonal_naive | baseline | test | reproduction_gap_relative | 0.0 |  | 316 | ok | on test |
+| price_daily.price | gbt_lightgbm | candidate | test | mae | 22.4606 | 10.2627 | 316 | ok | on test |
+| price_daily.price | gbt_lightgbm | candidate | test | rmse | 29.9031 | 13.4494 | 316 | ok | on test |
+| price_daily.price | gbt_lightgbm | candidate | test | mean_error | -14.4501 | 0.2886 | 316 | ok | on test |
+| price_daily.price | gbt_lightgbm | candidate | test | mean_error_relative | -0.1203 | 0.0033 | 316 | ok | on test |
+| price_daily.price | gbt_lightgbm | candidate | test | pred_std_ratio | 0.9072 | 1.0337 | 316 | ok | on test |
+| price_daily.price | gbt_lightgbm | candidate | test | skill_mae | 0.4243 | 0.6015 | 316 | ok | on test |
+| price_daily.price | gbt_lightgbm | candidate | test | skill_rmse | 0.4388 | 0.639 | 316 | ok | on test |
+| price_daily.price | gbt_lightgbm | candidate | test | pinball_q50 | 11.2303 | 5.1313 | 316 | ok | on test |
 
 ### evaluation_flags
 
@@ -1013,36 +1013,36 @@ _no rows for this run_
 
 | task_id | status | smoke | frozen_delta_version | detail | recorded_at |
 |---|---|---|---|---|---|
-| price_daily.price | started | False | 66 |  | 2026-12-07 17:11:07.189244 |
-| price_daily.price | data_ready | False | 66 |  | 2026-12-07 17:12:10.864102 |
-| price_daily.price | finished | False | 66 | baseline_ok=True; fingerprint=fb64391ec4b3 | 2026-12-07 17:16:14.067101 |
-| price_quarter_hour.price | started | False | 22 |  | 2026-12-07 17:16:32.516090 |
-| price_quarter_hour.price | data_ready | False | 22 |  | 2026-12-07 17:16:38.699001 |
-| price_quarter_hour.price | finished | False | 22 | baseline_ok=True; fingerprint=f9de5439a844 | 2026-12-07 17:16:44.481199 |
-| price_quarter_hour.negative_price | started | False | 22 |  | 2026-12-07 17:16:58.638962 |
-| price_quarter_hour.negative_price | data_ready | False | 22 |  | 2026-12-07 17:17:03.365359 |
-| price_quarter_hour.negative_price | finished | False | 22 | baseline_ok=True; fingerprint=ad232bd95d91 | 2026-12-07 17:17:08.732815 |
-| load.load | started | False | 66 |  | 2026-12-07 17:17:28.746937 |
-| load.load | data_ready | False | 66 |  | 2026-12-07 17:17:33.597293 |
-| load.load | finished | False | 66 | baseline_ok=True; fingerprint=c15ec3300ec3 | 2026-12-07 17:17:49.863541 |
-| bias.bias | started | False | 66 |  | 2026-12-07 17:18:03.031956 |
-| bias.bias | data_ready | False | 66 |  | 2026-12-07 17:18:07.476849 |
-| bias.bias | finished | False | 66 | baseline_ok=True; fingerprint=a4733874ade7 | 2026-12-07 17:18:11.472890 |
-| zone_generation.generation | started | False | 100 |  | 2026-12-07 17:18:25.479875 |
-| zone_generation.generation | data_ready | False | 100 |  | 2026-12-07 17:18:30.092591 |
-| zone_generation.generation | finished | False | 100 | baseline_ok=True; fingerprint=6de90d6f34f0 | 2026-12-07 17:18:33.960667 |
-| honda_forecast.increment | started | False | 37 |  | 2026-12-07 17:18:48.893098 |
-| honda_forecast.increment | data_ready | False | 37 |  | 2026-12-07 17:18:53.380652 |
-| honda_forecast.increment | finished | False | 37 | baseline_ok=True; fingerprint=ad4bac53056e | 2026-12-07 17:19:00.034330 |
-| ccpp.output | started | False | 100 |  | 2026-12-07 17:19:11.836552 |
-| ccpp.output | data_ready | False | 100 |  | 2026-12-07 17:19:16.309098 |
-| ccpp.output | finished | False | 100 | baseline_ok=True; fingerprint=be4d578c908f | 2026-12-07 17:19:19.303932 |
-| capacity_additions.additions | started | False | 100 |  | 2026-12-07 17:19:30.221681 |
-| capacity_additions.additions | data_ready | False | 100 |  | 2026-12-07 17:19:34.417630 |
-| capacity_additions.additions | finished | False | 100 | baseline_ok=True; fingerprint=fda30c07a7ff | 2026-12-07 17:19:37.706652 |
-| redispatch.any_event | started | False | 34 |  | 2026-12-07 17:19:51.291435 |
-| redispatch.any_event | data_ready | False | 34 |  | 2026-12-07 17:19:57.163384 |
-| redispatch.any_event | finished | False | 34 | baseline_ok=True; fingerprint=0771b3cfc692 | 2026-12-07 17:20:00.439251 |
+| price_daily.price | started | False | 123 |  | 2027-01-01 19:26:53.907164 |
+| price_daily.price | data_ready | False | 123 |  | 2027-01-01 19:27:04.441545 |
+| price_daily.price | finished | False | 123 | baseline_ok=True; fingerprint=48d23f0d27ac | 2027-01-01 19:31:04.227222 |
+| price_quarter_hour.price | started | False | 37 |  | 2027-01-01 19:31:20.875034 |
+| price_quarter_hour.price | data_ready | False | 37 |  | 2027-01-01 19:31:25.891943 |
+| price_quarter_hour.price | finished | False | 37 | baseline_ok=True; fingerprint=bca7597b745d | 2027-01-01 19:31:30.987699 |
+| price_quarter_hour.negative_price | started | False | 37 |  | 2027-01-01 19:31:43.847408 |
+| price_quarter_hour.negative_price | data_ready | False | 37 |  | 2027-01-01 19:31:47.831476 |
+| price_quarter_hour.negative_price | finished | False | 37 | baseline_ok=True; fingerprint=56b2ab95c00f | 2027-01-01 19:31:52.626850 |
+| load.load | started | False | 123 |  | 2027-01-01 19:32:11.029544 |
+| load.load | data_ready | False | 123 |  | 2027-01-01 19:32:15.442855 |
+| load.load | finished | False | 123 | baseline_ok=True; fingerprint=0a1134896154 | 2027-01-01 19:32:32.361760 |
+| bias.bias | started | False | 123 |  | 2027-01-01 19:32:44.693733 |
+| bias.bias | data_ready | False | 123 |  | 2027-01-01 19:32:48.737737 |
+| bias.bias | finished | False | 123 | baseline_ok=True; fingerprint=9bd0ac762f2c | 2027-01-01 19:32:52.335405 |
+| zone_generation.generation | started | False | 149 |  | 2027-01-01 19:33:04.806731 |
+| zone_generation.generation | data_ready | False | 149 |  | 2027-01-01 19:33:08.755646 |
+| zone_generation.generation | finished | False | 149 | baseline_ok=True; fingerprint=e688bb65cc00 | 2027-01-01 19:33:11.969416 |
+| honda_forecast.increment | started | False | 54 |  | 2027-01-01 19:33:24.798897 |
+| honda_forecast.increment | data_ready | False | 54 |  | 2027-01-01 19:33:28.630694 |
+| honda_forecast.increment | finished | False | 54 | baseline_ok=True; fingerprint=8159b3fb4c60 | 2027-01-01 19:33:34.659947 |
+| ccpp.output | started | False | 149 |  | 2027-01-01 19:33:47.150993 |
+| ccpp.output | data_ready | False | 149 |  | 2027-01-01 19:33:50.891741 |
+| ccpp.output | finished | False | 149 | baseline_ok=True; fingerprint=24654f7ff116 | 2027-01-01 19:33:53.386075 |
+| capacity_additions.additions | started | False | 149 |  | 2027-01-01 19:34:04.753560 |
+| capacity_additions.additions | data_ready | False | 149 |  | 2027-01-01 19:34:08.714563 |
+| capacity_additions.additions | finished | False | 149 | baseline_ok=True; fingerprint=10fb5663d46a | 2027-01-01 19:34:11.577289 |
+| redispatch.any_event | started | False | 55 |  | 2027-01-01 19:34:22.901253 |
+| redispatch.any_event | data_ready | False | 55 |  | 2027-01-01 19:34:26.916655 |
+| redispatch.any_event | finished | False | 55 | baseline_ok=True; fingerprint=1e494c59ecd9 | 2027-01-01 19:34:29.770750 |
 
 <!-- section: energy__evaluate__01a_forecast_energy -->
 ## Evaluate Forecast Models Energy
@@ -1517,153 +1517,122 @@ _no rows for this run_
 <!-- section: energy__operate__01_reference_and_monitor -->
 ## Reference Profiles And Monitoring
 
+Skipped, stored at the registered and frozen version: bias.bias (profile), capacity_additions.additions (profile), ccpp.output (profile), cross_border_spread.spread (profile), honda_anomaly.anomaly (profile), honda_forecast.increment (profile), load.load (profile), price_daily.price (profile), price_quarter_hour.negative_price (profile), price_quarter_hour.price (profile), price_spike.spike (profile), price_volatility.volatility (profile), redispatch.any_event (profile), redispatch.event_energy (profile), rl_pumped_storage.policy (profile), rl_redispatch.policy (profile), solar_storage_buildout.units_added (profile), survival.unit_lifetime (profile), weather_imputation.reconstruction (profile), zone_generation.generation (profile). Their rows stay in the tables under the run that wrote them.
+
 ### reference_profile
 
-175 row(s), first 30 shown
-
-| task_id | model_name | subject | value_kind | n_rows | null_rate |
-|---|---|---|---|---|---|
-| bias.bias | gbt_lightgbm | forecast_mwh | numeric | 11319 | 0.0 |
-| bias.bias | gbt_lightgbm | is_weekend | numeric | 11319 | 0.0 |
-| bias.bias | gbt_lightgbm | is_holiday | numeric | 11319 | 0.0 |
-| bias.bias | gbt_lightgbm | is_bridge_day | numeric | 11319 | 0.0 |
-| bias.bias | gbt_lightgbm | market_area_code | categorical | 11319 | 0.0 |
-| bias.bias | gbt_lightgbm | forecast_scope | categorical | 11319 | 0.0 |
-| bias.bias | gbt_lightgbm | __prediction__ | numeric | 11319 | 0.0 |
-| capacity_additions.additions | poisson_gbt_lightgbm | month | numeric | 530 | 0.0 |
-| capacity_additions.additions | poisson_gbt_lightgbm | carrier_key | categorical | 530 | 0.0 |
-| capacity_additions.additions | poisson_gbt_lightgbm | __prediction__ | numeric | 530 | 0.0 |
-| ccpp.output | gbt_lightgbm | ambient_temperature_degc | numeric | 6711 | 0.0 |
-| ccpp.output | gbt_lightgbm | exhaust_vacuum_cm_of_mercury | numeric | 6711 | 0.0 |
-| ccpp.output | gbt_lightgbm | ambient_pressure_mbar | numeric | 6711 | 0.0 |
-| ccpp.output | gbt_lightgbm | relative_humidity_percent | numeric | 6711 | 0.0 |
-| ccpp.output | gbt_lightgbm | __prediction__ | numeric | 6711 | 0.0 |
-| cross_border_spread.spread | gbt_lightgbm | spread_eur_per_mwh_lag7_imputed | numeric | 24908 | 0.0 |
-| cross_border_spread.spread | gbt_lightgbm | spread_eur_per_mwh_lag7_is_missing | numeric | 24908 | 0.0 |
-| cross_border_spread.spread | gbt_lightgbm | day_of_week | numeric | 24908 | 0.0 |
-| cross_border_spread.spread | gbt_lightgbm | is_weekend | numeric | 24908 | 0.0 |
-| cross_border_spread.spread | gbt_lightgbm | month | numeric | 24908 | 0.0 |
-| cross_border_spread.spread | gbt_lightgbm | is_holiday | numeric | 24908 | 0.0 |
-| cross_border_spread.spread | gbt_lightgbm | is_bridge_day | numeric | 24908 | 0.0 |
-| cross_border_spread.spread | gbt_lightgbm | market_area_code | categorical | 24908 | 0.0 |
-| cross_border_spread.spread | gbt_lightgbm | __prediction__ | numeric | 24908 | 0.0 |
-| honda_anomaly.anomaly | forecast_residual_lightgbm | relative_humidity_percent_lag2d | numeric | 92062 | 1.0 |
-| honda_anomaly.anomaly | forecast_residual_lightgbm | hour_of_day | numeric | 92062 | 0.0 |
-| honda_anomaly.anomaly | forecast_residual_lightgbm | day_of_week | numeric | 92062 | 0.0 |
-| honda_anomaly.anomaly | forecast_residual_lightgbm | month | numeric | 92062 | 0.0 |
-| honda_anomaly.anomaly | forecast_residual_lightgbm | is_holiday | numeric | 92062 | 0.0 |
-| honda_anomaly.anomaly | forecast_residual_lightgbm | is_bridge_day | numeric | 92062 | 0.0 |
+_no rows for this run_
 
 ### monitoring_results
 
-1052 row(s), first 30 shown
+1448 row(s), first 30 shown
 
 | task_id | model_name | window_id | check_kind | subject | value | level |
 |---|---|---|---|---|---|---|
-| bias.bias | gbt_lightgbm | validation | feature_drift | forecast_mwh | 0.4007 | flag |
+| bias.bias | gbt_lightgbm | validation | feature_drift | forecast_mwh | 0.0657 | ok |
 | bias.bias | gbt_lightgbm | validation | null_rate | forecast_mwh | 0.0 | ok |
 | bias.bias | gbt_lightgbm | validation | out_of_range | forecast_mwh | 0.0 | info |
+| bias.bias | gbt_lightgbm | validation | feature_drift | day_of_week | 0.0 | ok |
+| bias.bias | gbt_lightgbm | validation | null_rate | day_of_week | 0.0 | ok |
+| bias.bias | gbt_lightgbm | validation | out_of_range | day_of_week | 0.0 | info |
 | bias.bias | gbt_lightgbm | validation | feature_drift | is_weekend | 0.0 | ok |
 | bias.bias | gbt_lightgbm | validation | null_rate | is_weekend | 0.0 | ok |
 | bias.bias | gbt_lightgbm | validation | out_of_range | is_weekend | 0.0 | info |
-| bias.bias | gbt_lightgbm | validation | feature_drift | is_holiday | 0.0 | ok |
+| bias.bias | gbt_lightgbm | validation | feature_drift | month | 4.045 | info |
+| bias.bias | gbt_lightgbm | validation | null_rate | month | 0.0 | ok |
+| bias.bias | gbt_lightgbm | validation | out_of_range | month | 0.0 | info |
+| bias.bias | gbt_lightgbm | validation | feature_drift | day_of_year | 3.8272 | info |
+| bias.bias | gbt_lightgbm | validation | null_rate | day_of_year | 0.0 | ok |
+| bias.bias | gbt_lightgbm | validation | out_of_range | day_of_year | 0.0 | info |
+| bias.bias | gbt_lightgbm | validation | feature_drift | iso_week | 3.4277 | info |
+| bias.bias | gbt_lightgbm | validation | null_rate | iso_week | 0.0 | ok |
+| bias.bias | gbt_lightgbm | validation | out_of_range | iso_week | 0.0 | info |
+| bias.bias | gbt_lightgbm | validation | feature_drift | is_holiday | 0.0039 | ok |
 | bias.bias | gbt_lightgbm | validation | null_rate | is_holiday | 0.0 | ok |
 | bias.bias | gbt_lightgbm | validation | out_of_range | is_holiday | 0.0 | info |
-| bias.bias | gbt_lightgbm | validation | feature_drift | is_bridge_day | 0.0007 | ok |
+| bias.bias | gbt_lightgbm | validation | feature_drift | is_bridge_day | 0.0001 | ok |
 | bias.bias | gbt_lightgbm | validation | null_rate | is_bridge_day | 0.0 | ok |
 | bias.bias | gbt_lightgbm | validation | out_of_range | is_bridge_day | 0.0 | info |
-| bias.bias | gbt_lightgbm | validation | feature_drift | market_area_code | 0.0 | ok |
-| bias.bias | gbt_lightgbm | validation | null_rate | market_area_code | 0.0 | ok |
-| bias.bias | gbt_lightgbm | validation | unseen_category | market_area_code | 0.0 | info |
-| bias.bias | gbt_lightgbm | validation | feature_drift | forecast_scope | 0.3505 | flag |
-| bias.bias | gbt_lightgbm | validation | null_rate | forecast_scope | 0.0 | ok |
-| bias.bias | gbt_lightgbm | validation | unseen_category | forecast_scope | 0.0 | info |
-| bias.bias | gbt_lightgbm | validation | prediction_drift | __prediction__ | 0.4985 | flag |
-| bias.bias | gbt_lightgbm | validation | prediction_null_rate | __prediction__ | 0.0 | ok |
-| bias.bias | gbt_lightgbm | validation | prediction_out_of_range | __prediction__ | 0.0 | info |
-| bias.bias | gbt_lightgbm | held_out | feature_drift | forecast_mwh | 0.7421 | flag |
-| bias.bias | gbt_lightgbm | held_out | null_rate | forecast_mwh | 0.0 | ok |
-| bias.bias | gbt_lightgbm | held_out | out_of_range | forecast_mwh | 0.0 | info |
-| bias.bias | gbt_lightgbm | held_out | feature_drift | is_weekend | 0.0 | ok |
-| bias.bias | gbt_lightgbm | held_out | null_rate | is_weekend | 0.0 | ok |
-| bias.bias | gbt_lightgbm | held_out | out_of_range | is_weekend | 0.0 | info |
-| bias.bias | gbt_lightgbm | held_out | feature_drift | is_holiday | 0.0001 | ok |
-| bias.bias | gbt_lightgbm | held_out | null_rate | is_holiday | 0.0 | ok |
-| bias.bias | gbt_lightgbm | held_out | out_of_range | is_holiday | 0.0 | info |
+| bias.bias | gbt_lightgbm | validation | feature_drift | local_day_hours | 0.0012 | ok |
+| bias.bias | gbt_lightgbm | validation | null_rate | local_day_hours | 0.0 | ok |
+| bias.bias | gbt_lightgbm | validation | out_of_range | local_day_hours | 0.0 | info |
+| bias.bias | gbt_lightgbm | validation | feature_drift | forecast_onshore_wind_mwh | 0.0522 | ok |
+| bias.bias | gbt_lightgbm | validation | null_rate | forecast_onshore_wind_mwh | 0.0 | ok |
+| bias.bias | gbt_lightgbm | validation | out_of_range | forecast_onshore_wind_mwh | 0.0 | info |
 
 ### monitoring_flags
 
-44 row(s), first 30 shown
+122 row(s), first 30 shown
 
 | task_id | model_name | window_id | check_kind | subject | level | value | threshold |
 |---|---|---|---|---|---|---|---|
-| bias.bias | gbt_lightgbm | validation | feature_drift | forecast_mwh | flag | 0.4007 | 0.25 |
-| bias.bias | gbt_lightgbm | validation | feature_drift | forecast_scope | flag | 0.3505 | 0.25 |
-| bias.bias | gbt_lightgbm | validation | prediction_drift | __prediction__ | flag | 0.4985 | 0.25 |
-| bias.bias | gbt_lightgbm | held_out | feature_drift | forecast_mwh | flag | 0.7421 | 0.25 |
-| bias.bias | gbt_lightgbm | held_out | feature_drift | forecast_scope | flag | 1.1952 | 0.25 |
-| bias.bias | gbt_lightgbm | held_out | prediction_drift | __prediction__ | flag | 0.9527 | 0.25 |
-| cross_border_spread.spread | gbt_lightgbm | validation | feature_drift | spread_eur_per_mwh_lag7_imputed | warning | 0.1674 | 0.1 |
-| cross_border_spread.spread | gbt_lightgbm | validation | prediction_drift | __prediction__ | warning | 0.1367 | 0.1 |
-| cross_border_spread.spread | gbt_lightgbm | held_out | feature_drift | spread_eur_per_mwh_lag7_imputed | warning | 0.1377 | 0.1 |
-| cross_border_spread.spread | gbt_lightgbm | held_out | prediction_drift | __prediction__ | warning | 0.1103 | 0.1 |
-| honda_forecast.increment | gbt_lightgbm | held_out | feature_drift | increment_lag2d_imputed | warning | 0.1537 | 0.1 |
-| load.load | gbt_lightgbm | held_out | feature_drift | weather_global_radiation_mean_w_per_m2 | warning | 0.105 | 0.1 |
-| price_daily.price | quantile_gbt_lightgbm | validation | feature_drift | price_eur_per_mwh_lag7_imputed | flag | 1.0104 | 0.25 |
-| price_daily.price | quantile_gbt_lightgbm | validation | prediction_drift | __prediction__ | flag | 1.3318 | 0.25 |
-| price_daily.price | quantile_gbt_lightgbm | held_out | feature_drift | price_eur_per_mwh_lag7_imputed | flag | 1.2836 | 0.25 |
-| price_daily.price | quantile_gbt_lightgbm | held_out | prediction_drift | __prediction__ | flag | 1.018 | 0.25 |
-| price_quarter_hour.negative_price | logistic | validation | feature_drift | forecast_offshore_wind_mwh | warning | 0.1979 | 0.1 |
-| price_quarter_hour.negative_price | logistic | held_out | feature_drift | forecast_onshore_wind_mwh | warning | 0.1147 | 0.1 |
-| price_quarter_hour.negative_price | logistic | held_out | feature_drift | forecast_offshore_wind_mwh | warning | 0.1668 | 0.1 |
-| price_quarter_hour.negative_price | logistic | held_out | feature_drift | forecast_wind_and_photovoltaic_mwh | warning | 0.1837 | 0.1 |
+| bias.bias | gbt_lightgbm | validation | feature_drift | forecast_offshore_wind_mwh | warning | 0.1526 | 0.1 |
+| bias.bias | gbt_lightgbm | validation | feature_drift | forecast_wind_and_photovoltaic_mwh | flag | 0.2759 | 0.25 |
+| bias.bias | gbt_lightgbm | validation | prediction_drift | __prediction__ | warning | 0.1876 | 0.1 |
+| bias.bias | gbt_lightgbm | held_out | feature_drift | forecast_wind_and_photovoltaic_mwh | flag | 0.4905 | 0.25 |
+| bias.bias | gbt_lightgbm | held_out | prediction_drift | __prediction__ | flag | 0.2796 | 0.25 |
+| capacity_additions.additions | poisson_gbt_lightgbm | validation | prediction_drift | __prediction__ | warning | 0.1154 | 0.1 |
+| capacity_additions.additions | poisson_gbt_lightgbm | held_out | prediction_drift | __prediction__ | warning | 0.1007 | 0.1 |
+| cross_border_spread.spread | gbt_lightgbm | validation | feature_drift | spread_eur_per_mwh_lag7_imputed | warning | 0.1382 | 0.1 |
+| cross_border_spread.spread | gbt_lightgbm | validation | prediction_drift | __prediction__ | warning | 0.1494 | 0.1 |
+| cross_border_spread.spread | gbt_lightgbm | held_out | feature_drift | spread_eur_per_mwh_lag7_imputed | warning | 0.1035 | 0.1 |
+| honda_forecast.increment | gbt_lightgbm | held_out | feature_drift | increment_lag2d_imputed | warning | 0.154 | 0.1 |
+| load.load | gbt_lightgbm | validation | feature_drift | weather_temperature_mean_degc | warning | 0.1683 | 0.1 |
+| load.load | gbt_lightgbm | validation | feature_drift | heating_degree_days | warning | 0.1602 | 0.1 |
+| load.load | gbt_lightgbm | validation | feature_drift | weather_global_radiation_mean_w_per_m2 | warning | 0.1323 | 0.1 |
+| load.load | gbt_lightgbm | held_out | feature_drift | weather_temperature_mean_degc | warning | 0.1727 | 0.1 |
+| load.load | gbt_lightgbm | held_out | feature_drift | heating_degree_days | warning | 0.1699 | 0.1 |
+| load.load | gbt_lightgbm | held_out | feature_drift | weather_global_radiation_mean_w_per_m2 | warning | 0.2035 | 0.1 |
+| price_daily.price | gbt_lightgbm | validation | feature_drift | price_eur_per_mwh_lag7_imputed | flag | 1.2288 | 0.25 |
+| price_daily.price | gbt_lightgbm | validation | feature_drift | forecast_offshore_wind_mwh | warning | 0.1392 | 0.1 |
+| price_daily.price | gbt_lightgbm | validation | feature_drift | forecast_wind_and_photovoltaic_mwh | flag | 0.2782 | 0.25 |
+| price_daily.price | gbt_lightgbm | validation | prediction_drift | __prediction__ | flag | 1.447 | 0.25 |
+| price_daily.price | gbt_lightgbm | held_out | feature_drift | price_eur_per_mwh_lag7_imputed | flag | 1.051 | 0.25 |
+| price_daily.price | gbt_lightgbm | held_out | feature_drift | forecast_wind_and_photovoltaic_mwh | flag | 0.4751 | 0.25 |
+| price_daily.price | gbt_lightgbm | held_out | prediction_drift | __prediction__ | flag | 0.734 | 0.25 |
+| price_quarter_hour.negative_price | gbt_lightgbm | validation | feature_drift | forecast_offshore_wind_mwh | warning | 0.1979 | 0.1 |
+| price_quarter_hour.negative_price | gbt_lightgbm | held_out | feature_drift | forecast_onshore_wind_mwh | warning | 0.1147 | 0.1 |
+| price_quarter_hour.negative_price | gbt_lightgbm | held_out | feature_drift | forecast_offshore_wind_mwh | warning | 0.1668 | 0.1 |
+| price_quarter_hour.negative_price | gbt_lightgbm | held_out | feature_drift | forecast_wind_and_photovoltaic_mwh | warning | 0.1837 | 0.1 |
 | price_quarter_hour.price | quantile_gbt_lightgbm | validation | feature_drift | price_eur_per_mwh_lag2d_imputed | warning | 0.2026 | 0.1 |
 | price_quarter_hour.price | quantile_gbt_lightgbm | validation | feature_drift | forecast_offshore_wind_mwh | warning | 0.1979 | 0.1 |
-| price_quarter_hour.price | quantile_gbt_lightgbm | held_out | feature_drift | price_eur_per_mwh_lag2d_imputed | flag | 0.2872 | 0.25 |
-| price_quarter_hour.price | quantile_gbt_lightgbm | held_out | feature_drift | forecast_onshore_wind_mwh | warning | 0.1147 | 0.1 |
-| price_quarter_hour.price | quantile_gbt_lightgbm | held_out | feature_drift | forecast_offshore_wind_mwh | warning | 0.1668 | 0.1 |
-| price_quarter_hour.price | quantile_gbt_lightgbm | held_out | feature_drift | forecast_wind_and_photovoltaic_mwh | warning | 0.1837 | 0.1 |
-| price_spike.spike | logistic | validation | prediction_drift | __prediction__ | flag | 0.3205 | 0.25 |
-| price_spike.spike | logistic | held_out | prediction_drift | __prediction__ | flag | 0.3276 | 0.25 |
-| price_volatility.volatility | gbt_lightgbm | validation | feature_drift | price_volatility_trailing_7d_lag2_imputed | flag | 1.3843 | 0.25 |
-| price_volatility.volatility | gbt_lightgbm | validation | prediction_drift | __prediction__ | flag | 2.6639 | 0.25 |
 
 ### model_predictions
 
-1165919 row(s), first 30 shown
+644927 row(s), first 30 shown
 
 | task_id | model_name | window_id | row_key | prediction |
 |---|---|---|---|---|
-| price_daily.price | quantile_gbt_lightgbm | validation | de_lu/2024-01-25 | 77.4633 |
-| price_daily.price | quantile_gbt_lightgbm | validation | de_lu/2024-10-02 | 83.4081 |
-| price_daily.price | quantile_gbt_lightgbm | validation | de_lu/2024-01-17 | 107.4018 |
-| price_daily.price | quantile_gbt_lightgbm | validation | de_lu/2024-10-08 | 79.2737 |
-| price_daily.price | quantile_gbt_lightgbm | validation | de_lu/2024-02-02 | 66.102 |
-| price_daily.price | quantile_gbt_lightgbm | validation | de_lu/2024-09-13 | 92.0994 |
-| price_daily.price | quantile_gbt_lightgbm | validation | de_lu/2024-08-28 | 82.5062 |
-| price_daily.price | quantile_gbt_lightgbm | validation | de_lu/2024-07-24 | 58.1265 |
-| price_daily.price | quantile_gbt_lightgbm | validation | de_lu/2024-10-30 | 120.6491 |
-| price_daily.price | quantile_gbt_lightgbm | validation | de_lu/2024-11-04 | 126.7809 |
-| price_daily.price | quantile_gbt_lightgbm | validation | de_lu/2024-02-27 | 80.6487 |
-| price_daily.price | quantile_gbt_lightgbm | validation | de_lu/2024-09-20 | 68.8396 |
-| price_daily.price | quantile_gbt_lightgbm | validation | de_lu/2024-09-01 | 58.5574 |
-| price_daily.price | quantile_gbt_lightgbm | validation | de_lu/2024-07-22 | 81.6696 |
-| price_daily.price | quantile_gbt_lightgbm | validation | de_lu/2024-09-26 | 35.404 |
-| price_daily.price | quantile_gbt_lightgbm | validation | de_lu/2024-09-30 | 43.5294 |
-| price_daily.price | quantile_gbt_lightgbm | validation | de_lu/2024-05-27 | 86.2087 |
-| price_daily.price | quantile_gbt_lightgbm | validation | de_lu/2024-04-25 | 101.1106 |
-| price_daily.price | quantile_gbt_lightgbm | validation | de_lu/2024-02-08 | 91.6181 |
-| price_daily.price | quantile_gbt_lightgbm | validation | de_lu/2024-03-28 | 29.325 |
-| price_daily.price | quantile_gbt_lightgbm | validation | de_lu/2024-03-20 | 87.6902 |
-| price_daily.price | quantile_gbt_lightgbm | validation | de_lu/2024-11-01 | 85.4864 |
-| price_daily.price | quantile_gbt_lightgbm | validation | de_lu/2024-02-19 | 64.0889 |
-| price_daily.price | quantile_gbt_lightgbm | validation | de_lu/2024-06-18 | 77.7755 |
-| price_daily.price | quantile_gbt_lightgbm | validation | de_lu/2024-08-26 | 101.8659 |
-| price_daily.price | quantile_gbt_lightgbm | validation | de_lu/2024-05-14 | 27.1443 |
-| price_daily.price | quantile_gbt_lightgbm | validation | de_lu/2024-01-01 | 26.5788 |
-| price_daily.price | quantile_gbt_lightgbm | validation | de_lu/2024-12-10 | 132.225 |
-| price_daily.price | quantile_gbt_lightgbm | validation | de_lu/2024-08-11 | 49.3873 |
-| price_daily.price | quantile_gbt_lightgbm | validation | de_lu/2024-03-14 | 74.0547 |
+| price_spike.spike | gbt_lightgbm | validation | de_lu/2025-07-01 | 0.0002 |
+| price_spike.spike | gbt_lightgbm | validation | de_lu/2025-07-02 | 0.0 |
+| price_spike.spike | gbt_lightgbm | validation | de_lu/2025-07-03 | 0.0 |
+| price_spike.spike | gbt_lightgbm | validation | de_lu/2025-07-04 | 0.0 |
+| price_spike.spike | gbt_lightgbm | validation | de_lu/2025-07-05 | 0.0 |
+| price_spike.spike | gbt_lightgbm | validation | de_lu/2025-07-06 | 0.0 |
+| price_spike.spike | gbt_lightgbm | validation | de_lu/2025-07-07 | 0.0001 |
+| price_spike.spike | gbt_lightgbm | validation | de_lu/2025-07-08 | 0.0001 |
+| price_spike.spike | gbt_lightgbm | validation | de_lu/2025-07-09 | 0.0001 |
+| price_spike.spike | gbt_lightgbm | validation | de_lu/2025-07-10 | 0.0008 |
+| price_spike.spike | gbt_lightgbm | validation | de_lu/2025-07-11 | 0.0 |
+| price_spike.spike | gbt_lightgbm | validation | de_lu/2025-07-12 | 0.0 |
+| price_spike.spike | gbt_lightgbm | validation | de_lu/2025-07-13 | 0.0001 |
+| price_spike.spike | gbt_lightgbm | validation | de_lu/2025-07-14 | 0.0013 |
+| price_spike.spike | gbt_lightgbm | validation | de_lu/2025-07-15 | 0.0001 |
+| price_spike.spike | gbt_lightgbm | validation | de_lu/2025-07-16 | 0.0009 |
+| price_spike.spike | gbt_lightgbm | validation | de_lu/2025-07-17 | 0.0001 |
+| price_spike.spike | gbt_lightgbm | validation | de_lu/2025-07-18 | 0.0328 |
+| price_spike.spike | gbt_lightgbm | validation | de_lu/2025-07-19 | 0.0 |
+| price_spike.spike | gbt_lightgbm | validation | de_lu/2025-07-20 | 0.0 |
+| price_spike.spike | gbt_lightgbm | validation | de_lu/2025-07-21 | 0.0018 |
+| price_spike.spike | gbt_lightgbm | validation | de_lu/2025-07-22 | 0.0 |
+| price_spike.spike | gbt_lightgbm | validation | de_lu/2025-07-23 | 0.0 |
+| price_spike.spike | gbt_lightgbm | validation | de_lu/2025-07-24 | 0.0004 |
+| price_spike.spike | gbt_lightgbm | validation | de_lu/2025-07-25 | 0.0025 |
+| price_spike.spike | gbt_lightgbm | validation | de_lu/2025-07-26 | 0.0 |
+| price_spike.spike | gbt_lightgbm | validation | de_lu/2025-07-27 | 0.0 |
+| price_spike.spike | gbt_lightgbm | validation | de_lu/2025-07-28 | 0.0 |
+| price_spike.spike | gbt_lightgbm | validation | de_lu/2025-07-29 | 0.0 |
+| price_spike.spike | gbt_lightgbm | validation | de_lu/2025-07-30 | 0.0 |
 
 <!-- section: energy__operate__01_reference_profiles_energy -->
 ## Reference Profiles Energy
@@ -1824,95 +1793,96 @@ _no rows for this run_
 
 ### monitoring_results
 
-1071 row(s), first 30 shown
+1468 row(s), first 30 shown
 
 | task_id | model_name | window_id | check_kind | subject | value | level |
 |---|---|---|---|---|---|---|
-| bias.bias | gbt_lightgbm | validation | feature_drift | forecast_mwh | 0.4007 | flag |
+| bias.bias | gbt_lightgbm | validation | feature_drift | forecast_mwh | 0.0657 | ok |
 | bias.bias | gbt_lightgbm | validation | null_rate | forecast_mwh | 0.0 | ok |
 | bias.bias | gbt_lightgbm | validation | out_of_range | forecast_mwh | 0.0 | info |
+| bias.bias | gbt_lightgbm | validation | feature_drift | day_of_week | 0.0 | ok |
+| bias.bias | gbt_lightgbm | validation | null_rate | day_of_week | 0.0 | ok |
+| bias.bias | gbt_lightgbm | validation | out_of_range | day_of_week | 0.0 | info |
 | bias.bias | gbt_lightgbm | validation | feature_drift | is_weekend | 0.0 | ok |
 | bias.bias | gbt_lightgbm | validation | null_rate | is_weekend | 0.0 | ok |
 | bias.bias | gbt_lightgbm | validation | out_of_range | is_weekend | 0.0 | info |
-| bias.bias | gbt_lightgbm | validation | feature_drift | is_holiday | 0.0 | ok |
+| bias.bias | gbt_lightgbm | validation | feature_drift | month | 4.045 | info |
+| bias.bias | gbt_lightgbm | validation | null_rate | month | 0.0 | ok |
+| bias.bias | gbt_lightgbm | validation | out_of_range | month | 0.0 | info |
+| bias.bias | gbt_lightgbm | validation | feature_drift | day_of_year | 3.8272 | info |
+| bias.bias | gbt_lightgbm | validation | null_rate | day_of_year | 0.0 | ok |
+| bias.bias | gbt_lightgbm | validation | out_of_range | day_of_year | 0.0 | info |
+| bias.bias | gbt_lightgbm | validation | feature_drift | iso_week | 3.4277 | info |
+| bias.bias | gbt_lightgbm | validation | null_rate | iso_week | 0.0 | ok |
+| bias.bias | gbt_lightgbm | validation | out_of_range | iso_week | 0.0 | info |
+| bias.bias | gbt_lightgbm | validation | feature_drift | is_holiday | 0.0039 | ok |
 | bias.bias | gbt_lightgbm | validation | null_rate | is_holiday | 0.0 | ok |
 | bias.bias | gbt_lightgbm | validation | out_of_range | is_holiday | 0.0 | info |
-| bias.bias | gbt_lightgbm | validation | feature_drift | is_bridge_day | 0.0007 | ok |
+| bias.bias | gbt_lightgbm | validation | feature_drift | is_bridge_day | 0.0001 | ok |
 | bias.bias | gbt_lightgbm | validation | null_rate | is_bridge_day | 0.0 | ok |
 | bias.bias | gbt_lightgbm | validation | out_of_range | is_bridge_day | 0.0 | info |
-| bias.bias | gbt_lightgbm | validation | feature_drift | market_area_code | 0.0 | ok |
-| bias.bias | gbt_lightgbm | validation | null_rate | market_area_code | 0.0 | ok |
-| bias.bias | gbt_lightgbm | validation | unseen_category | market_area_code | 0.0 | info |
-| bias.bias | gbt_lightgbm | validation | feature_drift | forecast_scope | 0.3505 | flag |
-| bias.bias | gbt_lightgbm | validation | null_rate | forecast_scope | 0.0 | ok |
-| bias.bias | gbt_lightgbm | validation | unseen_category | forecast_scope | 0.0 | info |
-| bias.bias | gbt_lightgbm | validation | prediction_drift | __prediction__ | 0.4985 | flag |
-| bias.bias | gbt_lightgbm | validation | prediction_null_rate | __prediction__ | 0.0 | ok |
-| bias.bias | gbt_lightgbm | validation | prediction_out_of_range | __prediction__ | 0.0 | info |
-| bias.bias | gbt_lightgbm | held_out | feature_drift | forecast_mwh | 0.7421 | flag |
-| bias.bias | gbt_lightgbm | held_out | null_rate | forecast_mwh | 0.0 | ok |
-| bias.bias | gbt_lightgbm | held_out | out_of_range | forecast_mwh | 0.0 | info |
-| bias.bias | gbt_lightgbm | held_out | feature_drift | is_weekend | 0.0 | ok |
-| bias.bias | gbt_lightgbm | held_out | null_rate | is_weekend | 0.0 | ok |
-| bias.bias | gbt_lightgbm | held_out | out_of_range | is_weekend | 0.0 | info |
-| bias.bias | gbt_lightgbm | held_out | feature_drift | is_holiday | 0.0001 | ok |
-| bias.bias | gbt_lightgbm | held_out | null_rate | is_holiday | 0.0 | ok |
-| bias.bias | gbt_lightgbm | held_out | out_of_range | is_holiday | 0.0 | info |
+| bias.bias | gbt_lightgbm | validation | feature_drift | local_day_hours | 0.0012 | ok |
+| bias.bias | gbt_lightgbm | validation | null_rate | local_day_hours | 0.0 | ok |
+| bias.bias | gbt_lightgbm | validation | out_of_range | local_day_hours | 0.0 | info |
+| bias.bias | gbt_lightgbm | validation | feature_drift | forecast_onshore_wind_mwh | 0.0522 | ok |
+| bias.bias | gbt_lightgbm | validation | null_rate | forecast_onshore_wind_mwh | 0.0 | ok |
+| bias.bias | gbt_lightgbm | validation | out_of_range | forecast_onshore_wind_mwh | 0.0 | info |
 
 ### monitoring_flags
 
-48 row(s), first 30 shown
+126 row(s), first 30 shown
 
 | task_id | model_name | window_id | check_kind | subject | level | value | threshold |
 |---|---|---|---|---|---|---|---|
-| bias.bias | gbt_lightgbm | validation | feature_drift | forecast_mwh | flag | 0.4007 | 0.25 |
-| bias.bias | gbt_lightgbm | validation | feature_drift | forecast_scope | flag | 0.3505 | 0.25 |
-| bias.bias | gbt_lightgbm | validation | prediction_drift | __prediction__ | flag | 0.4985 | 0.25 |
-| bias.bias | gbt_lightgbm | held_out | feature_drift | forecast_mwh | flag | 0.7421 | 0.25 |
-| bias.bias | gbt_lightgbm | held_out | feature_drift | forecast_scope | flag | 1.1952 | 0.25 |
-| bias.bias | gbt_lightgbm | held_out | prediction_drift | __prediction__ | flag | 0.9527 | 0.25 |
-| cross_border_spread.spread | gbt_lightgbm | validation | feature_drift | spread_eur_per_mwh_lag7_imputed | warning | 0.1674 | 0.1 |
-| cross_border_spread.spread | gbt_lightgbm | validation | prediction_drift | __prediction__ | warning | 0.1367 | 0.1 |
-| cross_border_spread.spread | gbt_lightgbm | held_out | feature_drift | spread_eur_per_mwh_lag7_imputed | warning | 0.1377 | 0.1 |
-| cross_border_spread.spread | gbt_lightgbm | held_out | prediction_drift | __prediction__ | warning | 0.1103 | 0.1 |
-| honda_forecast.increment | gbt_lightgbm | held_out | feature_drift | increment_lag2d_imputed | warning | 0.1537 | 0.1 |
-| load.load | gbt_lightgbm | held_out | feature_drift | weather_global_radiation_mean_w_per_m2 | warning | 0.105 | 0.1 |
-| price_daily.price | quantile_gbt_lightgbm | validation | feature_drift | price_eur_per_mwh_lag7_imputed | flag | 1.0104 | 0.25 |
-| price_daily.price | quantile_gbt_lightgbm | validation | prediction_drift | __prediction__ | flag | 1.3318 | 0.25 |
-| price_daily.price | quantile_gbt_lightgbm | held_out | feature_drift | price_eur_per_mwh_lag7_imputed | flag | 1.2836 | 0.25 |
-| price_daily.price | quantile_gbt_lightgbm | held_out | prediction_drift | __prediction__ | flag | 1.018 | 0.25 |
-| price_quarter_hour.negative_price | logistic | validation | feature_drift | forecast_offshore_wind_mwh | warning | 0.1979 | 0.1 |
-| price_quarter_hour.negative_price | logistic | held_out | feature_drift | forecast_onshore_wind_mwh | warning | 0.1147 | 0.1 |
-| price_quarter_hour.negative_price | logistic | held_out | feature_drift | forecast_offshore_wind_mwh | warning | 0.1668 | 0.1 |
-| price_quarter_hour.negative_price | logistic | held_out | feature_drift | forecast_wind_and_photovoltaic_mwh | warning | 0.1837 | 0.1 |
+| bias.bias | gbt_lightgbm | validation | feature_drift | forecast_offshore_wind_mwh | warning | 0.1526 | 0.1 |
+| bias.bias | gbt_lightgbm | validation | feature_drift | forecast_wind_and_photovoltaic_mwh | flag | 0.2759 | 0.25 |
+| bias.bias | gbt_lightgbm | validation | prediction_drift | __prediction__ | warning | 0.1876 | 0.1 |
+| bias.bias | gbt_lightgbm | held_out | feature_drift | forecast_wind_and_photovoltaic_mwh | flag | 0.4905 | 0.25 |
+| bias.bias | gbt_lightgbm | held_out | prediction_drift | __prediction__ | flag | 0.2796 | 0.25 |
+| capacity_additions.additions | poisson_gbt_lightgbm | validation | prediction_drift | __prediction__ | warning | 0.1154 | 0.1 |
+| capacity_additions.additions | poisson_gbt_lightgbm | held_out | prediction_drift | __prediction__ | warning | 0.1007 | 0.1 |
+| cross_border_spread.spread | gbt_lightgbm | validation | feature_drift | spread_eur_per_mwh_lag7_imputed | warning | 0.1382 | 0.1 |
+| cross_border_spread.spread | gbt_lightgbm | validation | prediction_drift | __prediction__ | warning | 0.1494 | 0.1 |
+| cross_border_spread.spread | gbt_lightgbm | held_out | feature_drift | spread_eur_per_mwh_lag7_imputed | warning | 0.1035 | 0.1 |
+| honda_forecast.increment | gbt_lightgbm | held_out | feature_drift | increment_lag2d_imputed | warning | 0.154 | 0.1 |
+| load.load | gbt_lightgbm | validation | feature_drift | weather_temperature_mean_degc | warning | 0.1683 | 0.1 |
+| load.load | gbt_lightgbm | validation | feature_drift | heating_degree_days | warning | 0.1602 | 0.1 |
+| load.load | gbt_lightgbm | validation | feature_drift | weather_global_radiation_mean_w_per_m2 | warning | 0.1323 | 0.1 |
+| load.load | gbt_lightgbm | held_out | feature_drift | weather_temperature_mean_degc | warning | 0.1727 | 0.1 |
+| load.load | gbt_lightgbm | held_out | feature_drift | heating_degree_days | warning | 0.1699 | 0.1 |
+| load.load | gbt_lightgbm | held_out | feature_drift | weather_global_radiation_mean_w_per_m2 | warning | 0.2035 | 0.1 |
+| price_daily.price | gbt_lightgbm | validation | feature_drift | price_eur_per_mwh_lag7_imputed | flag | 1.2288 | 0.25 |
+| price_daily.price | gbt_lightgbm | validation | feature_drift | forecast_offshore_wind_mwh | warning | 0.1392 | 0.1 |
+| price_daily.price | gbt_lightgbm | validation | feature_drift | forecast_wind_and_photovoltaic_mwh | flag | 0.2782 | 0.25 |
+| price_daily.price | gbt_lightgbm | validation | prediction_drift | __prediction__ | flag | 1.447 | 0.25 |
+| price_daily.price | gbt_lightgbm | held_out | feature_drift | price_eur_per_mwh_lag7_imputed | flag | 1.051 | 0.25 |
+| price_daily.price | gbt_lightgbm | held_out | feature_drift | forecast_wind_and_photovoltaic_mwh | flag | 0.4751 | 0.25 |
+| price_daily.price | gbt_lightgbm | held_out | prediction_drift | __prediction__ | flag | 0.734 | 0.25 |
+| price_quarter_hour.negative_price | gbt_lightgbm | validation | feature_drift | forecast_offshore_wind_mwh | warning | 0.1979 | 0.1 |
+| price_quarter_hour.negative_price | gbt_lightgbm | held_out | feature_drift | forecast_onshore_wind_mwh | warning | 0.1147 | 0.1 |
+| price_quarter_hour.negative_price | gbt_lightgbm | held_out | feature_drift | forecast_offshore_wind_mwh | warning | 0.1668 | 0.1 |
+| price_quarter_hour.negative_price | gbt_lightgbm | held_out | feature_drift | forecast_wind_and_photovoltaic_mwh | warning | 0.1837 | 0.1 |
 | price_quarter_hour.price | quantile_gbt_lightgbm | validation | feature_drift | price_eur_per_mwh_lag2d_imputed | warning | 0.2026 | 0.1 |
 | price_quarter_hour.price | quantile_gbt_lightgbm | validation | feature_drift | forecast_offshore_wind_mwh | warning | 0.1979 | 0.1 |
-| price_quarter_hour.price | quantile_gbt_lightgbm | held_out | feature_drift | price_eur_per_mwh_lag2d_imputed | flag | 0.2872 | 0.25 |
-| price_quarter_hour.price | quantile_gbt_lightgbm | held_out | feature_drift | forecast_onshore_wind_mwh | warning | 0.1147 | 0.1 |
-| price_quarter_hour.price | quantile_gbt_lightgbm | held_out | feature_drift | forecast_offshore_wind_mwh | warning | 0.1668 | 0.1 |
-| price_quarter_hour.price | quantile_gbt_lightgbm | held_out | feature_drift | forecast_wind_and_photovoltaic_mwh | warning | 0.1837 | 0.1 |
-| price_spike.spike | logistic | validation | prediction_drift | __prediction__ | flag | 0.3205 | 0.25 |
-| price_spike.spike | logistic | held_out | prediction_drift | __prediction__ | flag | 0.3276 | 0.25 |
-| price_volatility.volatility | gbt_lightgbm | validation | feature_drift | price_volatility_trailing_7d_lag2_imputed | flag | 1.3843 | 0.25 |
-| price_volatility.volatility | gbt_lightgbm | validation | prediction_drift | __prediction__ | flag | 2.6639 | 0.25 |
 
 ### monitoring_triggers
 
-11 row(s)
+12 row(s)
 
 | task_id | model_name | trigger_kind | source | condition | value | threshold |
 |---|---|---|---|---|---|---|
-| price_daily.price | quantile_gbt_lightgbm | performance_degradation | R04 | primary metric +63.0% worse than on validation; revalidate on newer data before relying on it | 0.6298 | 0.2 |
-| price_daily.price | quantile_gbt_lightgbm | drift_flag | monitoring | a drift or input-quality check reached the flag level | 1.3318 | 0.25 |
-| price_quarter_hour.price | quantile_gbt_lightgbm | performance_degradation | R04 | primary metric +110.6% worse than on validation; revalidate on newer data before relying on it | 1.1055 | 0.2 |
+| price_quarter_hour.price | quantile_gbt_lightgbm | performance_degradation | R04 | primary metric +112.5% worse than on validation; revalidate on newer data before relying on it | 1.1248 | 0.2 |
 | price_quarter_hour.price | quantile_gbt_lightgbm | drift_flag | monitoring | a drift or input-quality check reached the flag level | 0.2872 | 0.25 |
-| bias.bias | gbt_lightgbm | drift_flag | monitoring | a drift or input-quality check reached the flag level | 1.1952 | 0.25 |
-| zone_generation.generation | gbt_lightgbm | performance_degradation | R04 | primary metric +51.9% worse than on validation; revalidate on newer data before relying on it | 0.5186 | 0.2 |
-| zone_generation.generation | gbt_lightgbm | drift_flag | monitoring | a drift or input-quality check reached the flag level | 2.196 | 0.25 |
+| load.load | gbt_lightgbm | performance_degradation | R04 | primary metric +24.2% worse than on validation; revalidate on newer data before relying on it | 0.2423 | 0.2 |
+| bias.bias | gbt_lightgbm | drift_flag | monitoring | a drift or input-quality check reached the flag level | 0.4905 | 0.25 |
+| zone_generation.generation | gbt_lightgbm | performance_degradation | R04 | primary metric +23.9% worse than on validation; revalidate on newer data before relying on it | 0.2393 | 0.2 |
+| zone_generation.generation | gbt_lightgbm | drift_flag | monitoring | a drift or input-quality check reached the flag level | 4.2522 | 0.25 |
 | rl_pumped_storage.policy | conservative_q | drift_flag | monitoring | a drift or input-quality check reached the flag level | 0.2898 | 0.25 |
-| price_spike.spike | logistic | performance_degradation | R04 | primary metric +24.6% worse than on validation; revalidate on newer data before relying on it | 0.2457 | 0.2 |
-| price_spike.spike | logistic | drift_flag | monitoring | a drift or input-quality check reached the flag level | 0.3276 | 0.25 |
-| price_volatility.volatility | gbt_lightgbm | drift_flag | monitoring | a drift or input-quality check reached the flag level | 2.6639 | 0.25 |
+| price_daily.price | gbt_lightgbm | performance_degradation | R04 | primary metric +118.9% worse than on validation; revalidate on newer data before relying on it | 1.1886 | 0.2 |
+| price_daily.price | gbt_lightgbm | drift_flag | monitoring | a drift or input-quality check reached the flag level | 1.447 | 0.25 |
+| price_spike.spike | gbt_lightgbm | drift_flag | monitoring | a drift or input-quality check reached the flag level | 6.3397 | 0.25 |
+| price_volatility.volatility | ridge | drift_flag | monitoring | a drift or input-quality check reached the flag level | 5.183 | 0.25 |
+| solar_storage_buildout.units_added | poisson_gbt_lightgbm | drift_flag | monitoring | a drift or input-quality check reached the flag level | 3.767 | 0.25 |
 
 <!-- section: energy__operate__03_performance_and_triggers -->
 ## Performance And Triggers
@@ -2064,42 +2034,11 @@ _no rows for this run_
 <!-- section: energy__register__02_reproducibility -->
 ## Reproducibility Check
 
+Skipped, passed earlier at the same version on this processor type: price_daily.price (seasonal_naive), price_daily.price (gbt_lightgbm), price_quarter_hour.price (quantile_gbt_lightgbm), price_quarter_hour.price (persistence), price_quarter_hour.negative_price (base_rate), price_quarter_hour.negative_price (gbt_lightgbm), load.load (gbt_lightgbm), load.load (seasonal_mean), bias.bias (gbt_lightgbm), bias.bias (zero_correction), zone_generation.generation (gbt_lightgbm), zone_generation.generation (capacity_factor), honda_forecast.increment (gbt_lightgbm), honda_forecast.increment (persistence), honda_anomaly.anomaly (forecast_residual_lightgbm), honda_anomaly.anomaly (seasonal_zscore), ccpp.output (gbt_lightgbm), ccpp.output (train_mean), capacity_additions.additions (poisson_gbt_lightgbm), capacity_additions.additions (seasonal_mean), redispatch.any_event (logistic), redispatch.any_event (base_rate), redispatch.event_energy (gbt_lightgbm), redispatch.event_energy (zone_mean), survival.unit_lifetime (boosted_cox_xgboost), survival.unit_lifetime (kaplan_meier), weather_imputation.reconstruction (gbt_cross_variable_lightgbm), weather_imputation.reconstruction (causal_baseline), rl_pumped_storage.policy (conservative_q), rl_pumped_storage.policy (rule_policy), rl_redispatch.policy (majority_action), rl_redispatch.policy (reward_weighted_gbt_sklearn), price_spike.spike (base_rate), price_spike.spike (gbt_lightgbm), cross_border_spread.spread (gbt_lightgbm), cross_border_spread.spread (seasonal_naive), price_volatility.volatility (persistence), price_volatility.volatility (ridge), solar_storage_buildout.units_added (poisson_gbt_lightgbm), solar_storage_buildout.units_added (seasonal_mean). Their rows stay in the tables under the run that wrote them.
+
 ### registry_check
 
-38 row(s), first 30 shown
-
-| task_id | model_name | role | registry_version | processor_type | reload_status | rescore_status | gap_relative | status | detail |
-|---|---|---|---|---|---|---|---|---|---|
-| price_daily.price | quantile_gbt_lightgbm | selected | 1 | aarch64 | ok | matched | 0.0 | passed | mae on validation |
-| price_daily.price | seasonal_naive | baseline_fallback | 2 | aarch64 | ok | matched | 0.0 | passed | mae on validation |
-| price_quarter_hour.price | quantile_gbt_lightgbm | selected | 1 | aarch64 | ok | matched | 0.0 | passed | mae on validation |
-| price_quarter_hour.price | persistence | baseline_fallback | 2 | aarch64 | ok | matched | 0.0 | passed | mae on validation |
-| price_quarter_hour.negative_price | logistic | selected | 1 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
-| price_quarter_hour.negative_price | base_rate | baseline_fallback | 2 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
-| load.load | gbt_lightgbm | selected | 1 | aarch64 | ok | matched | 0.0 | passed | mae on validation |
-| load.load | seasonal_mean | baseline_fallback | 2 | aarch64 | ok | matched | 0.0 | passed | mae on validation |
-| bias.bias | gbt_lightgbm | selected | 2 | aarch64 | ok | matched | 0.0 | passed | mae on validation |
-| bias.bias | zero_correction | baseline_fallback | 2 | aarch64 | ok | matched | 0.0 | passed | mae on validation |
-| zone_generation.generation | gbt_lightgbm | selected | 2 | aarch64 | ok | matched | 0.0 | passed | mae on validation |
-| zone_generation.generation | capacity_factor | baseline_fallback | 2 | aarch64 | ok | matched | 0.0 | passed | mae on validation |
-| honda_forecast.increment | gbt_lightgbm | selected | 1 | aarch64 | ok | matched | 0.0 | passed | mae on validation |
-| honda_forecast.increment | persistence | baseline_fallback | 2 | aarch64 | ok | matched | 0.0 | passed | mae on validation |
-| honda_anomaly.anomaly | forecast_residual_lightgbm | selected | 1 | aarch64 | ok | not_comparable |  | passed | events are drawn again, the validation value cannot be reproduced |
-| honda_anomaly.anomaly | seasonal_zscore | baseline_fallback | 2 | aarch64 | ok | not_comparable |  | passed | events are drawn again, the validation value cannot be reproduced |
-| ccpp.output | gbt_lightgbm | selected | 1 | aarch64 | ok | matched | 0.0 | passed | mae on validation |
-| ccpp.output | train_mean | baseline_fallback | 2 | aarch64 | ok | matched | 0.0 | passed | mae on validation |
-| capacity_additions.additions | poisson_gbt_lightgbm | selected | 1 | aarch64 | ok | matched | 0.0 | passed | mae on validation |
-| capacity_additions.additions | seasonal_mean | baseline_fallback | 2 | aarch64 | ok | matched | 0.0 | passed | mae on validation |
-| redispatch.any_event | logistic | selected | 2 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
-| redispatch.any_event | base_rate | baseline_fallback | 2 | aarch64 | ok | matched | 0.0 | passed | pr_auc on validation |
-| redispatch.event_energy | gbt_lightgbm | selected | 1 | aarch64 | ok | matched | 0.0 | passed | mae on validation |
-| redispatch.event_energy | zone_mean | baseline_fallback | 2 | aarch64 | ok | matched | 0.0 | passed | mae on validation |
-| survival.unit_lifetime | boosted_cox_xgboost | selected | 2 | aarch64 | ok | matched | 0.0 | passed | concordance on validation |
-| survival.unit_lifetime | kaplan_meier | baseline_fallback | 2 | aarch64 | ok | matched | 0.0 | passed | concordance on validation |
-| weather_imputation.reconstruction | gbt_cross_variable_lightgbm | selected | 2 | aarch64 | ok | not_comparable |  | passed | events are drawn again, the validation value cannot be reproduced |
-| weather_imputation.reconstruction | causal_baseline | baseline_fallback | 2 | aarch64 | ok | not_comparable |  | passed | events are drawn again, the validation value cannot be reproduced |
-| rl_pumped_storage.policy | conservative_q | selected | 2 | aarch64 | ok | matched | 0.0 | passed | reward_timing on validation |
-| rl_pumped_storage.policy | rule_policy | baseline_fallback | 2 | aarch64 | ok | matched | 0.0 | passed | reward_timing on validation |
+_no rows for this run_
 
 <!-- section: energy__register__02_reproducibility_energy -->
 ## Reproducibility Check Energy
@@ -2153,21 +2092,10 @@ _no rows for this run_
 
 ### evaluation_spec
 
-17 row(s)
+6 row(s)
 
 | dataset_id | spec_key | spec_value |
 |---|---|---|
-| evaluation | scoring_rule | models scored as stored, no refit, no re-selection |
-| evaluation | bootstrap_resamples | 200 |
-| evaluation | bootstrap_seed | 43 |
-| evaluation | interval_flag | skill interval includes zero |
-| evaluation | degradation_flag_relative | 0.2 |
-| evaluation | min_bootstrap_blocks | 5 |
-| evaluation | reproduction_tolerance_relative | 1e-06 |
-| evaluation | prediction_range_share_flag | 0.1 |
-| evaluation | min_segment_rows | 30 |
-| evaluation | injection_seed | 43 |
-| evaluation | reconstruction_event_seed | 43 |
 | survival | horizons_years | (1, 3, 5) |
 | price_daily | quantiles | (0.1, 0.5, 0.9) |
 | price_quarter_hour | quantiles | (0.1, 0.5, 0.9) |
@@ -2199,16 +2127,7 @@ _no rows for this run_
 
 ### monitoring_spec
 
-6 row(s)
-
-| parameter | parameter_value |
-|---|---|
-| psi_warning | 0.10 |
-| psi_flag | 0.25 |
-| null_rate_increase_pp | 5.0 |
-| reference_bins | 10 |
-| max_window_rows | 100000 |
-| max_categories | 20 |
+_no rows for this run_
 
 <!-- section: energy__split__01_weak_supervision_split -->
 ## Weak Supervision Split
@@ -2266,76 +2185,63 @@ _no rows for this run_
 <!-- section: energy__train__01_train -->
 ## Model Training
 
+Skipped, finished earlier with the same data and settings: price_daily.price, price_quarter_hour.price, price_quarter_hour.negative_price, load.load, bias.bias, zone_generation.generation, honda_forecast.increment, ccpp.output, capacity_additions.additions, redispatch.any_event, redispatch.event_energy, price_spike.spike, unit_decommissioning.ended, cross_border_spread.spread, price_volatility.volatility, solar_storage_buildout.units_added. Their rows stay in the tables under the run that wrote them.
+
 ### candidate_results
 
-749 row(s), first 30 shown
+286 row(s), first 30 shown
 
 | task_id | model_name | family | stage | partition | metric | value | n_rows | status | detail |
 |---|---|---|---|---|---|---|---|---|---|
-| price_daily.price | seasonal_naive | baseline | baseline | validation | mae | 28.0429 | 364 | ok | seconds=52.0 |
-| price_daily.price | seasonal_naive | baseline | baseline | validation | rmse | 42.9023 | 364 | ok | seconds=52.0 |
-| price_daily.price | seasonal_naive | baseline | baseline | validation | mean_error | -1.5877 | 364 | ok | seconds=52.0 |
-| price_daily.price | seasonal_naive | baseline | baseline | validation | mean_error_relative | -0.0202 | 364 | ok | seconds=52.0 |
-| price_daily.price | seasonal_naive | baseline | baseline | validation | pred_std_ratio | 1.0185 | 364 | ok | seconds=52.0 |
-| price_daily.price | seasonal_naive | baseline | baseline | validation | pinball_q50 | 14.0215 | 364 | ok | seconds=52.0 |
-| price_daily.price | empirical_quantiles | baseline | baseline | validation | pinball_q10 | 5.8028 | 364 | ok | seconds=0.9 |
-| price_daily.price | empirical_quantiles | baseline | baseline | validation | pinball_q50 | 14.5833 | 364 | ok | seconds=0.9 |
-| price_daily.price | empirical_quantiles | baseline | baseline | validation | pinball_q90 | 16.8015 | 364 | ok | seconds=0.9 |
-| price_daily.price | empirical_quantiles | baseline | baseline | validation | interval_coverage_80 | 0.9313 | 364 | ok | seconds=0.9 |
-| price_daily.price | ridge | tabular | candidate | validation | mae | 14.3796 | 364 | ok | seconds=1.9 |
-| price_daily.price | ridge | tabular | candidate | validation | rmse | 22.0732 | 364 | ok | seconds=1.9 |
-| price_daily.price | ridge | tabular | candidate | validation | mean_error | -1.9049 | 364 | ok | seconds=1.9 |
-| price_daily.price | ridge | tabular | candidate | validation | mean_error_relative | -0.0242 | 364 | ok | seconds=1.9 |
-| price_daily.price | ridge | tabular | candidate | validation | pred_std_ratio | 0.8922 | 364 | ok | seconds=1.9 |
-| price_daily.price | ridge | tabular | candidate | validation | skill_mae | 0.4872 | 364 | ok | seconds=1.9 |
-| price_daily.price | ridge | tabular | candidate | validation | skill_rmse | 0.4855 | 364 | ok | seconds=1.9 |
-| price_daily.price | ridge | tabular | candidate | validation | pinball_q50 | 7.1898 | 364 | ok | seconds=1.9 |
-| price_daily.price | ridge | tabular | candidate | validation | train_mae | 20.195 | 364 | ok | seconds=1.9 |
-| price_daily.price | ridge | tabular | candidate | validation | train_rmse | 31.5309 | 364 | ok | seconds=1.9 |
-| price_daily.price | gbt_lightgbm | tabular | candidate | validation | mae | 13.343 | 364 | ok | seconds=8.9 |
-| price_daily.price | gbt_lightgbm | tabular | candidate | validation | rmse | 22.5071 | 364 | ok | seconds=8.9 |
-| price_daily.price | gbt_lightgbm | tabular | candidate | validation | mean_error | -5.1305 | 364 | ok | seconds=8.9 |
-| price_daily.price | gbt_lightgbm | tabular | candidate | validation | mean_error_relative | -0.0653 | 364 | ok | seconds=8.9 |
-| price_daily.price | gbt_lightgbm | tabular | candidate | validation | pred_std_ratio | 0.8947 | 364 | ok | seconds=8.9 |
-| price_daily.price | gbt_lightgbm | tabular | candidate | validation | skill_mae | 0.5242 | 364 | ok | seconds=8.9 |
-| price_daily.price | gbt_lightgbm | tabular | candidate | validation | skill_rmse | 0.4754 | 364 | ok | seconds=8.9 |
-| price_daily.price | gbt_lightgbm | tabular | candidate | validation | pinball_q50 | 6.6715 | 364 | ok | seconds=8.9 |
-| price_daily.price | gbt_lightgbm | tabular | candidate | validation | train_mae | 2.4168 | 364 | ok | seconds=8.9 |
-| price_daily.price | gbt_lightgbm | tabular | candidate | validation | train_rmse | 4.3027 | 364 | ok | seconds=8.9 |
+| survival.unit_lifetime | kaplan_meier | baseline | baseline | validation | concordance | 0.504 | 5244 | ok | seconds=1.4; fingerprint=2c80718d5881 |
+| survival.unit_lifetime | kaplan_meier | baseline | baseline | validation | brier_1y | 0.0008 | 5244 | ok | seconds=1.4; fingerprint=2c80718d5881 |
+| survival.unit_lifetime | kaplan_meier | baseline | baseline | validation | calibration_gap_1y | 0.0004 | 5244 | ok | seconds=1.4; fingerprint=2c80718d5881 |
+| survival.unit_lifetime | kaplan_meier | baseline | baseline | validation | brier_3y | 0.0026 | 5244 | ok | seconds=1.4; fingerprint=2c80718d5881 |
+| survival.unit_lifetime | kaplan_meier | baseline | baseline | validation | calibration_gap_3y | 0.0011 | 5244 | ok | seconds=1.4; fingerprint=2c80718d5881 |
+| survival.unit_lifetime | kaplan_meier | baseline | baseline | validation | brier_5y | 0.003 | 5244 | ok | seconds=1.4; fingerprint=2c80718d5881 |
+| survival.unit_lifetime | kaplan_meier | baseline | baseline | validation | calibration_gap_5y | 0.0012 | 5244 | ok | seconds=1.4; fingerprint=2c80718d5881 |
+| survival.unit_lifetime | cox_lifelines | survival | candidate | validation | concordance | 0.9109 | 5244 | ok | seconds=9.2; fingerprint=2c80718d5881 |
+| survival.unit_lifetime | cox_lifelines | survival | candidate | validation | brier_1y | 0.0007 | 5244 | ok | seconds=9.2; fingerprint=2c80718d5881 |
+| survival.unit_lifetime | cox_lifelines | survival | candidate | validation | calibration_gap_1y | 0.0007 | 5244 | ok | seconds=9.2; fingerprint=2c80718d5881 |
+| survival.unit_lifetime | cox_lifelines | survival | candidate | validation | brier_3y | 0.0025 | 5244 | ok | seconds=9.2; fingerprint=2c80718d5881 |
+| survival.unit_lifetime | cox_lifelines | survival | candidate | validation | calibration_gap_3y | 0.0008 | 5244 | ok | seconds=9.2; fingerprint=2c80718d5881 |
+| survival.unit_lifetime | cox_lifelines | survival | candidate | validation | brier_5y | 0.0029 | 5244 | ok | seconds=9.2; fingerprint=2c80718d5881 |
+| survival.unit_lifetime | cox_lifelines | survival | candidate | validation | calibration_gap_5y | 0.0006 | 5244 | ok | seconds=9.2; fingerprint=2c80718d5881 |
+| survival.unit_lifetime | cox_lifelines | survival | candidate | validation | train_concordance | 0.9022 | 5244 | ok | seconds=9.2; fingerprint=2c80718d5881 |
+| survival.unit_lifetime | survival_forest | survival | candidate | validation | concordance | 0.9649 | 5244 | ok | seconds=315.1; fingerprint=2c80718d5881 |
+| survival.unit_lifetime | survival_forest | survival | candidate | validation | brier_1y | 0.0008 | 5244 | ok | seconds=315.1; fingerprint=2c80718d5881 |
+| survival.unit_lifetime | survival_forest | survival | candidate | validation | calibration_gap_1y | 0.0007 | 5244 | ok | seconds=315.1; fingerprint=2c80718d5881 |
+| survival.unit_lifetime | survival_forest | survival | candidate | validation | brier_3y | 0.0018 | 5244 | ok | seconds=315.1; fingerprint=2c80718d5881 |
+| survival.unit_lifetime | survival_forest | survival | candidate | validation | calibration_gap_3y | 0.0015 | 5244 | ok | seconds=315.1; fingerprint=2c80718d5881 |
+| survival.unit_lifetime | survival_forest | survival | candidate | validation | brier_5y | 0.0018 | 5244 | ok | seconds=315.1; fingerprint=2c80718d5881 |
+| survival.unit_lifetime | survival_forest | survival | candidate | validation | calibration_gap_5y | 0.002 | 5244 | ok | seconds=315.1; fingerprint=2c80718d5881 |
+| survival.unit_lifetime | survival_forest | survival | candidate | validation | train_concordance | 0.972 | 5244 | ok | seconds=315.1; fingerprint=2c80718d5881 |
+| survival.unit_lifetime | boosted_cox_xgboost | survival | candidate | validation | concordance | 0.9674 | 5244 | ok | seconds=3.1; fingerprint=2c80718d5881 |
+| survival.unit_lifetime | boosted_cox_xgboost | survival | candidate | validation | brier_1y | 0.0009 | 5244 | ok | seconds=3.1; fingerprint=2c80718d5881 |
+| survival.unit_lifetime | boosted_cox_xgboost | survival | candidate | validation | calibration_gap_1y | 0.0009 | 5244 | ok | seconds=3.1; fingerprint=2c80718d5881 |
+| survival.unit_lifetime | boosted_cox_xgboost | survival | candidate | validation | brier_3y | 0.0016 | 5244 | ok | seconds=3.1; fingerprint=2c80718d5881 |
+| survival.unit_lifetime | boosted_cox_xgboost | survival | candidate | validation | calibration_gap_3y | 0.0005 | 5244 | ok | seconds=3.1; fingerprint=2c80718d5881 |
+| survival.unit_lifetime | boosted_cox_xgboost | survival | candidate | validation | brier_5y | 0.0015 | 5244 | ok | seconds=3.1; fingerprint=2c80718d5881 |
+| survival.unit_lifetime | boosted_cox_xgboost | survival | candidate | validation | calibration_gap_5y | 0.0002 | 5244 | ok | seconds=3.1; fingerprint=2c80718d5881 |
 
 ### task_run_context
 
-63 row(s), first 30 shown
+15 row(s)
 
 | task_id | status | smoke | frozen_delta_version | detail | recorded_at |
 |---|---|---|---|---|---|
-| price_daily.price | started | False | 66 |  | 2026-12-07 14:44:23.792649 |
-| price_daily.price | data_ready | False | 66 |  | 2026-12-07 14:44:46.783879 |
-| price_daily.price | finished | False | 66 | baseline_ok=True; fingerprint=605e6a339a25 | 2026-12-07 14:50:03.900944 |
-| price_quarter_hour.price | started | False | 22 |  | 2026-12-07 14:50:09.271398 |
-| price_quarter_hour.price | data_ready | False | 22 |  | 2026-12-07 14:50:19.545344 |
-| price_quarter_hour.price | finished | False | 22 | baseline_ok=True; fingerprint=ed5b43cbd3f2 | 2026-12-07 14:50:36.145323 |
-| price_quarter_hour.negative_price | started | False | 22 |  | 2026-12-07 14:50:40.401636 |
-| price_quarter_hour.negative_price | data_ready | False | 22 |  | 2026-12-07 14:50:48.615689 |
-| price_quarter_hour.negative_price | finished | False | 22 | baseline_ok=True; fingerprint=fd7de2e23fee | 2026-12-07 14:50:59.845909 |
-| load.load | started | False | 66 |  | 2026-12-07 14:51:04.790792 |
-| load.load | data_ready | False | 66 |  | 2026-12-07 14:51:21.660820 |
-| load.load | finished | False | 66 | baseline_ok=True; fingerprint=b6e5eacde462 | 2026-12-07 14:51:43.408370 |
-| bias.bias | started | False | 66 |  | 2026-12-07 14:51:47.438367 |
-| bias.bias | data_ready | False | 66 |  | 2026-12-07 14:51:56.774864 |
-| bias.bias | finished | False | 66 | baseline_ok=True; fingerprint=4d5eaa9f8bd3 | 2026-12-07 14:52:11.232551 |
-| zone_generation.generation | started | False | 100 |  | 2026-12-07 14:52:15.070879 |
-| zone_generation.generation | data_ready | False | 100 |  | 2026-12-07 14:52:22.862792 |
-| zone_generation.generation | finished | False | 100 | baseline_ok=True; fingerprint=96f24a0c8b61 | 2026-12-07 14:52:30.716014 |
-| honda_forecast.increment | started | False | 37 |  | 2026-12-07 14:52:34.408703 |
-| honda_forecast.increment | data_ready | False | 37 |  | 2026-12-07 14:52:46.380538 |
-| honda_forecast.increment | finished | False | 37 | baseline_ok=True; fingerprint=79ab4d91a40d | 2026-12-07 14:53:12.004518 |
-| ccpp.output | started | False | 100 |  | 2026-12-07 14:53:15.746477 |
-| ccpp.output | data_ready | False | 100 |  | 2026-12-07 14:53:24.159705 |
-| ccpp.output | finished | False | 100 | baseline_ok=True; fingerprint=3b3b93f92ef9 | 2026-12-07 14:53:40.661839 |
-| capacity_additions.additions | started | False | 100 |  | 2026-12-07 14:53:44.355132 |
-| capacity_additions.additions | data_ready | False | 100 |  | 2026-12-07 14:53:51.364755 |
-| capacity_additions.additions | finished | False | 100 | baseline_ok=True; fingerprint=59c7707fbc8b | 2026-12-07 14:53:56.281543 |
-| redispatch.any_event | started | False | 34 |  | 2026-12-07 14:53:59.745144 |
-| redispatch.any_event | data_ready | False | 34 |  | 2026-12-07 14:54:08.123415 |
-| redispatch.any_event | finished | False | 34 | baseline_ok=True; fingerprint=deef9c07a7fe | 2026-12-07 14:54:18.931475 |
+| rl_redispatch.policy | data_ready | False | 55 |  | 2026-12-31 14:04:23.524171 |
+| weather_imputation.reconstruction | data_ready | False | 67 |  | 2026-12-31 14:02:07.323762 |
+| rl_pumped_storage.policy | data_ready | False | 67 |  | 2026-12-31 14:03:46.524605 |
+| honda_anomaly.anomaly | data_ready | False | 54 |  | 2026-12-31 13:57:43.399668 |
+| survival.unit_lifetime | data_ready | False | 149 |  | 2026-12-31 13:50:47.643089 |
+| weather_imputation.reconstruction | finished | False | 67 | baseline_ok=True; fingerprint=6575616546d4 | 2026-12-31 14:03:36.960765 |
+| rl_pumped_storage.policy | finished | False | 67 | baseline_ok=True; fingerprint=bdeaea463ee1 | 2026-12-31 14:04:12.389974 |
+| honda_anomaly.anomaly | finished | False | 54 | baseline_ok=True; fingerprint=2ab758389d53 | 2026-12-31 14:01:40.526139 |
+| rl_redispatch.policy | finished | False | 55 | baseline_ok=True; fingerprint=8a28689fd48e | 2026-12-31 14:05:00.580499 |
+| survival.unit_lifetime | finished | False | 149 | baseline_ok=True; fingerprint=2c80718d5881 | 2026-12-31 13:57:27.163763 |
+| weather_imputation.reconstruction | started | False | 67 |  | 2026-12-31 14:01:44.847346 |
+| rl_pumped_storage.policy | started | False | 67 |  | 2026-12-31 14:03:41.116609 |
+| honda_anomaly.anomaly | started | False | 54 |  | 2026-12-31 13:57:34.436083 |
+| rl_redispatch.policy | started | False | 55 |  | 2026-12-31 14:04:16.385861 |
+| survival.unit_lifetime | started | False | 149 |  | 2026-12-31 13:50:40.274649 |

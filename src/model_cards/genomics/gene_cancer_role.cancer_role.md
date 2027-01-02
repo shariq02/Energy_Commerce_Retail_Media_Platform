@@ -1,6 +1,6 @@
 # Model card: gene_cancer_role.cancer_role
 
-_model `gbt_lightgbm`, dataset `gene_cancer_role`, frozen version 51, primary metric `balanced_accuracy` (higher is better). Generated: 2026-12-07T18:46Z_
+_model `gbt_lightgbm`, dataset `gene_cancer_role`, frozen version 98, primary metric `balanced_accuracy` (higher is better). Generated: 2027-01-01T21:30Z_
 
 ## Decision
 
@@ -9,7 +9,7 @@ _model `gbt_lightgbm`, dataset `gene_cancer_role`, frozen version 51, primary me
 - recommended by the rules: `approved`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: none
+- rules applied: R10
 
 ## Purpose and task
 
@@ -30,13 +30,13 @@ _model `gbt_lightgbm`, dataset `gene_cancer_role`, frozen version 51, primary me
 
 ## Data
 
-- frame: 3132 rows, columns 737, rows by partition {'test': 3132}
-- frame: 3136 rows, columns 737, rows by partition {'validation': 3136}
-- held-out read: partition test, frozen_delta_version 51, rows 3132, groups 3132
+- frame: 3132 rows, columns 712, rows by partition {'test': 3132}
+- frame: 3136 rows, columns 712, rows by partition {'validation': 3136}
+- held-out read: partition test, frozen_delta_version 98, rows 3132, groups 3132
 
 ## Training
 
-- model family: gbt_lightgbm; MLflow run `2426d51296974399a2fc0bcdcb4cef89`
+- model family: gbt_lightgbm; MLflow run `d1e73aaf43b440c383c352baa0ed6f7e`
 - parameters: {'n_estimators': 300, 'learning_rate': 0.05, 'num_leaves': 15, 'min_child_samples': 50}
 - library versions: lightgbm 4.7.0
 - processor type: not recorded for the training and evaluation runs
@@ -45,13 +45,13 @@ _model `gbt_lightgbm`, dataset `gene_cancer_role`, frozen version 51, primary me
 
 | metric | gbt_lightgbm held-out | gbt_lightgbm validation | majority_class held-out |
 |---|---|---|---|
-| accuracy | 0.9933 | 0.9927 | 0.9029 |
-| balanced_accuracy | 0.8598 | 0.8474 | 0.3333 |
+| accuracy | 0.9971 | 0.9978 | 0.9029 |
+| balanced_accuracy | 0.9725 | 0.9786 | 0.3333 |
 | estimable_classes | 3 | 3 | 3 |
-| primary_change_relative | -0.0146 |  | 0 |
-| skill_primary | 0.5265 |  |  |
-| skill_primary_ci_high | 0.578 |  |  |
-| skill_primary_ci_low | 0.4796 |  |  |
+| primary_change_relative | 0.006242 |  | 0 |
+| skill_primary | 0.6392 |  |  |
+| skill_primary_ci_high | 0.6601 |  |  |
+| skill_primary_ci_low | 0.6089 |  |  |
 
 ## Flags
 
@@ -63,7 +63,7 @@ _model `gbt_lightgbm`, dataset `gene_cancer_role`, frozen version 51, primary me
 
 ## Disclosures
 
-- none
+- the held-out partition was read in at least 4 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
 
 ## Revalidation trigger
 

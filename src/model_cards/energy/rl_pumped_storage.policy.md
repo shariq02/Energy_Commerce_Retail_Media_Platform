@@ -1,6 +1,6 @@
 # Model card: rl_pumped_storage.policy
 
-_model `conservative_q`, dataset `rl_pumped_storage`, frozen version 42, primary metric `reward_timing` (higher is better). Generated: 2026-12-07T18:46Z_
+_model `conservative_q`, dataset `rl_pumped_storage`, frozen version 67, primary metric `reward_timing` (higher is better). Generated: 2027-01-01T21:30Z_
 
 ## Decision
 
@@ -9,7 +9,7 @@ _model `conservative_q`, dataset `rl_pumped_storage`, frozen version 42, primary
 - recommended by the rules: `approved_with_conditions`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: R09
+- rules applied: R09, R10
 
 ## Purpose and task
 
@@ -32,12 +32,12 @@ _model `conservative_q`, dataset `rl_pumped_storage`, frozen version 42, primary
 ## Data
 
 - frame: 30086 rows, columns 11, rows by partition {'test': 30086}
-- held-out read: partition test, frozen_delta_version 42, rows 30086, groups 314
+- held-out read: partition test, frozen_delta_version 67, rows 30086, groups 314
 - frame: 17476 rows, columns 11, rows by partition {'validation': 17476}
 
 ## Training
 
-- model family: conservative_q; MLflow run `3326c0c4594548fbbb41199c61d57050`
+- model family: conservative_q; MLflow run `84e2d1157ec14748bfc9606e054d21b0`
 - parameters: {'row_fraction': 1.0, 'reward': 'price x net energy, price-taker', 'alpha': 1.0, 'bins': 9, 'discount': 0.0}
 - library versions: torch 2.14.1+cpu
 - processor type: not recorded for the training and evaluation runs
@@ -46,19 +46,19 @@ _model `conservative_q`, dataset `rl_pumped_storage`, frozen version 42, primary
 
 | metric | conservative_q held-out | conservative_q validation | rule_policy held-out |
 |---|---|---|---|
-| action_mae | 607 | 563.3 | 579.7 |
+| action_mae | 597.2 | 559.8 | 579.7 |
 | episode_net_abs_logged | 1.302e+04 | 1.127e+04 | 1.302e+04 |
-| episode_net_abs_policy | 4.993e+04 | 4.424e+04 | 3.064e+04 |
-| primary_change_relative | -0.7263 |  | -3.152 |
-| reward_gain | 7.139e+04 | 4.538e+04 | 2.503e+04 |
+| episode_net_abs_policy | 4.919e+04 | 4.406e+04 | 3.064e+04 |
+| primary_change_relative | -0.6159 |  | -3.152 |
+| reward_gain | 6.99e+04 | 4.483e+04 | 2.503e+04 |
 | reward_logged | 3.008e+04 | 1.483e+04 | 3.008e+04 |
-| reward_policy | 1.015e+05 | 6.021e+04 | 5.51e+04 |
-| reward_timing | 5.264e+04 | 3.049e+04 | 4.906e+04 |
-| reward_timing_gain | 2.256e+04 | 1.566e+04 | 1.899e+04 |
-| sign_agreement | 0.7317 | 0.679 | 0.7393 |
-| skill_primary | 3577 |  |  |
-| skill_primary_ci_high | 4859 |  |  |
-| skill_primary_ci_low | 2387 |  |  |
+| reward_policy | 9.997e+04 | 5.966e+04 | 5.51e+04 |
+| reward_timing | 5.271e+04 | 3.262e+04 | 4.906e+04 |
+| reward_timing_gain | 2.263e+04 | 1.779e+04 | 1.899e+04 |
+| sign_agreement | 0.7323 | 0.6563 | 0.7393 |
+| skill_primary | 3643 |  |  |
+| skill_primary_ci_high | 4739 |  |  |
+| skill_primary_ci_low | 2236 |  |  |
 
 ## Flags
 
@@ -67,11 +67,11 @@ _model `conservative_q`, dataset `rl_pumped_storage`, frozen version 42, primary
 ## Conditions and known limits
 
 - offline evidence only; operational feasibility is not shown
-- net energy per episode 4.993e+04 for the policy against 1.302e+04 in the logged data
+- net energy per episode 4.919e+04 for the policy against 1.302e+04 in the logged data
 
 ## Disclosures
 
-- none
+- the held-out partition was read in at least 3 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
 
 ## Revalidation trigger
 

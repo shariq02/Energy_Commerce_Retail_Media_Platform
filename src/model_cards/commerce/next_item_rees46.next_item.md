@@ -1,6 +1,6 @@
 # Model card: next_item_rees46.next_item
 
-_model `sequence_transformer`, dataset `next_item_rees46`, frozen version 59, primary metric `ndcg_at_10` (higher is better). Generated: 2026-12-07T18:46Z_
+_model `sequence_transformer`, dataset `next_item_rees46`, frozen version 84, primary metric `ndcg_at_10` (higher is better). Generated: 2027-01-01T21:30Z_
 
 ## Decision
 
@@ -9,7 +9,7 @@ _model `sequence_transformer`, dataset `next_item_rees46`, frozen version 59, pr
 - recommended by the rules: `approved`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: none
+- rules applied: R10
 
 ## Purpose and task
 
@@ -30,14 +30,14 @@ _model `sequence_transformer`, dataset `next_item_rees46`, frozen version 59, pr
 
 ## Data
 
-- frame: 695418 rows, columns 6, rows by partition {'test': 695418}
-- held-out read: partition test, frozen_delta_version 59, rows 300524, groups 21853
-- frame: 688462 rows, columns 6, rows by partition {'validation': 688462}
+- frame: 6859737 rows, columns 6, rows by partition {'test': 6859737}
+- held-out read: partition test, frozen_delta_version 84, rows 6859737, groups 338171
+- frame: 6846474 rows, columns 6, rows by partition {'validation': 6846474}
 
 ## Training
 
-- model family: sequence_transformer; MLflow run `c57601305bd24dc3830b91dcb41c6cb8`
-- parameters: {'vocab': 20000, 'dim': 64, 'epochs': 2, 'history': 10, 'train_rows': 1000000, 'eval_rows': 302614, 'row_fraction': 1.0}
+- model family: sequence_transformer; MLflow run `902db8ebf3804fbbbf8e0ca79f7d064c`
+- parameters: {'vocab': 20000, 'dim': 64, 'epochs': 2, 'history': 10, 'drawn_items': 1024, 'train_rows': 16393069, 'eval_rows': 6846474, 'row_fraction': 1.0}
 - library versions: torch 2.14.1+cpu
 - processor type: not recorded for the training and evaluation runs
 
@@ -45,17 +45,17 @@ _model `sequence_transformer`, dataset `next_item_rees46`, frozen version 59, pr
 
 | metric | sequence_transformer held-out | sequence_transformer validation | popularity held-out |
 |---|---|---|---|
-| mrr | 0.08371 | 0.08156 | 0.01557 |
-| ndcg_at_10 | 0.09919 | 0.0963 | 0.01693 |
-| ndcg_at_20 | 0.1141 | 0.1112 | 0.02188 |
-| ndcg_at_5 | 0.08156 | 0.07952 | 0.01251 |
-| primary_change_relative | -0.03003 |  | -0.04211 |
-| recall_at_10 | 0.1764 | 0.1709 | 0.03409 |
-| recall_at_20 | 0.2355 | 0.2298 | 0.05386 |
-| recall_at_5 | 0.1217 | 0.1189 | 0.02032 |
-| skill_primary | 0.08227 |  |  |
-| skill_primary_ci_high | 0.08695 |  |  |
-| skill_primary_ci_low | 0.07947 |  |  |
+| mrr | 0.09853 | 0.09896 | 0.01529 |
+| ndcg_at_10 | 0.1158 | 0.1164 | 0.01645 |
+| ndcg_at_20 | 0.1323 | 0.1328 | 0.02162 |
+| ndcg_at_5 | 0.09719 | 0.09761 | 0.01209 |
+| primary_change_relative | 0.004513 |  | 0.004949 |
+| recall_at_10 | 0.2006 | 0.2015 | 0.03312 |
+| recall_at_20 | 0.2658 | 0.2666 | 0.05365 |
+| recall_at_5 | 0.1429 | 0.1434 | 0.01957 |
+| skill_primary | 0.09938 |  |  |
+| skill_primary_ci_high | 0.1002 |  |  |
+| skill_primary_ci_low | 0.09118 |  |  |
 
 ## Flags
 
@@ -67,7 +67,7 @@ _model `sequence_transformer`, dataset `next_item_rees46`, frozen version 59, pr
 
 ## Disclosures
 
-- none
+- the held-out partition was read in at least 3 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
 
 ## Revalidation trigger
 
@@ -75,4 +75,4 @@ _model `sequence_transformer`, dataset `next_item_rees46`, frozen version 59, pr
 
 ## Baseline fallback
 
-- `popularity`: validation 0.01624, held-out 0.01693 on `ndcg_at_10`
+- `popularity`: validation 0.01653, held-out 0.01645 on `ndcg_at_10`

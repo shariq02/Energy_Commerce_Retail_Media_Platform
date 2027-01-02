@@ -1,6 +1,6 @@
 # Model card: allele_frequency.frequency
 
-_model `gbt_lightgbm`, dataset `allele_frequency`, frozen version 16, primary metric `mae` (lower is better). Generated: 2026-12-07T18:46Z_
+_model `gbt_spark`, dataset `allele_frequency`, frozen version 46, primary metric `mae` (lower is better). Generated: 2027-01-01T21:30Z_
 
 ## Decision
 
@@ -9,7 +9,7 @@ _model `gbt_lightgbm`, dataset `allele_frequency`, frozen version 16, primary me
 - recommended by the rules: `approved`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: none
+- rules applied: R10
 
 ## Purpose and task
 
@@ -30,31 +30,29 @@ _model `gbt_lightgbm`, dataset `allele_frequency`, frozen version 16, primary me
 
 ## Data
 
-- frame: 155192 rows, columns 223, rows by partition {'test': 155192}
-- held-out read: partition test, frozen_delta_version 16, rows 155192, groups 11133
-- frame: 145318 rows, columns 223, rows by partition {'validation': 145318}
+- held-out read: partition test, frozen_delta_version 46, rows 430151, groups 25953
 
 ## Training
 
-- model family: gbt_lightgbm; MLflow run `0136db4e9bae43fb8dcad4b8c31b9c93`
-- parameters: {'row_fraction': 1.0, 'n_estimators': 300, 'learning_rate': 0.05, 'num_leaves': 31}
-- library versions: lightgbm 4.7.0
+- model family: gbt_spark; MLflow run `160f3f772902401abfa7f681da63311f`
+- parameters: {'row_fraction': 1.0, 'path': 'spark_all_rows', 'spec_model': 'gbt_lightgbm', 'n_estimators': 300, 'learning_rate': 0.05, 'num_leaves': 31}
+- library versions: not recorded
 - processor type: not recorded for the training and evaluation runs
 
 ## Metrics
 
-| metric | gbt_lightgbm held-out | gbt_lightgbm validation | train_mean held-out |
+| metric | gbt_spark held-out | gbt_spark validation | train_mean held-out |
 |---|---|---|---|
-| mae | 0.4114 | 0.4205 | 0.8254 |
-| mean_error | -0.01367 | 0.001504 | 0.02319 |
-| mean_error_relative | -0.003141 | 0.0003467 | 0.005331 |
-| primary_change_relative | -0.02147 |  | -0.01507 |
-| rmse | 0.5927 | 0.605 | 1.153 |
-| skill_mae | 0.5016 | 0.4983 |  |
-| skill_primary | 0.5016 |  |  |
-| skill_primary_ci_high | 0.5151 |  |  |
-| skill_primary_ci_low | 0.4919 |  |  |
-| skill_rmse | 0.4858 | 0.4828 |  |
+| mae | 0.4147 | 0.4213 | 0.8247 |
+| mean_error | -0.01019 | 0.002451 | 0.02163 |
+| mean_error_relative | -0.002343 | 0.0005656 | 0.004972 |
+| primary_change_relative | -0.01571 |  | -0.01935 |
+| rmse | 0.5955 | 0.606 | 1.151 |
+| skill_mae | 0.4972 | 0.499 |  |
+| skill_primary | 0.4972 |  |  |
+| skill_primary_ci_high | 0.5042 |  |  |
+| skill_primary_ci_low | 0.4892 |  |  |
+| skill_rmse | 0.4826 | 0.4841 |  |
 
 ## Flags
 
@@ -66,7 +64,7 @@ _model `gbt_lightgbm`, dataset `allele_frequency`, frozen version 16, primary me
 
 ## Disclosures
 
-- none
+- the held-out partition was read in at least 3 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
 
 ## Revalidation trigger
 
@@ -74,4 +72,4 @@ _model `gbt_lightgbm`, dataset `allele_frequency`, frozen version 16, primary me
 
 ## Baseline fallback
 
-- `train_mean`: validation 0.838, held-out 0.8254 on `mae`
+- `train_mean`: validation 0.841, held-out 0.8247 on `mae`

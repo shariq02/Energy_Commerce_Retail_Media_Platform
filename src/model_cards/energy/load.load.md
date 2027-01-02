@@ -1,15 +1,15 @@
 # Model card: load.load
 
-_model `gbt_lightgbm`, dataset `load`, frozen version 66, primary metric `mae` (lower is better). Generated: 2026-12-07T18:46Z_
+_model `gbt_lightgbm`, dataset `load`, frozen version 123, primary metric `mae` (lower is better). Generated: 2027-01-01T21:30Z_
 
 ## Decision
 
-- decision: `approved`
+- decision: `approved_with_conditions`
 - restriction: `none`
-- recommended by the rules: `approved`
+- recommended by the rules: `approved_with_conditions`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: none
+- rules applied: R04, R10
 
 ## Purpose and task
 
@@ -30,13 +30,13 @@ _model `gbt_lightgbm`, dataset `load`, frozen version 66, primary metric `mae` (
 
 ## Data
 
-- frame: 4073 rows, columns 106, rows by partition {'test': 4073}
-- held-out read: partition test, frozen_delta_version 66, rows 4073, time_min 2025-01-01 00:00:00, time_max 2026-11-10 00:00:00, groups 679
-- frame: 2184 rows, columns 106, rows by partition {'validation': 2184}
+- frame: 1883 rows, columns 99, rows by partition {'test': 1883}
+- held-out read: partition test, frozen_delta_version 123, rows 1883, time_min 2026-01-01 00:00:00, time_max 2026-11-10 00:00:00, groups 314
+- frame: 1092 rows, columns 99, rows by partition {'validation': 1092}
 
 ## Training
 
-- model family: gbt_lightgbm; MLflow run `dd88f998d6f14cf4b24d47c547916fd8`
+- model family: gbt_lightgbm; MLflow run `d60a788f42594fa18cedcdf958b89077`
 - parameters: {'row_fraction': 1.0, 'n_estimators': 300, 'learning_rate': 0.05, 'num_leaves': 31}
 - library versions: lightgbm 4.7.0
 - processor type: not recorded for the training and evaluation runs
@@ -45,28 +45,28 @@ _model `gbt_lightgbm`, dataset `load`, frozen version 66, primary metric `mae` (
 
 | metric | gbt_lightgbm held-out | gbt_lightgbm validation | seasonal_mean held-out |
 |---|---|---|---|
-| mae | 2.459e+04 | 2.299e+04 | 6.491e+04 |
-| mean_error | 5203 | 737.9 | 4.606e+04 |
-| mean_error_relative | 0.009608 | 0.001345 | 0.08504 |
-| primary_change_relative | 0.06952 |  | 0.1386 |
-| rmse | 4.169e+04 | 4.022e+04 | 1.273e+05 |
-| skill_mae | 0.6212 | 0.5967 |  |
-| skill_primary | 0.6212 |  |  |
-| skill_primary_ci_high | 0.6603 |  |  |
-| skill_primary_ci_low | 0.5786 |  |  |
-| skill_rmse | 0.6726 | 0.6349 |  |
+| mae | 2.405e+04 | 1.936e+04 | 6.146e+04 |
+| mean_error | 5823 | 2346 | 4.043e+04 |
+| mean_error_relative | 0.0109 | 0.004323 | 0.07566 |
+| primary_change_relative | 0.2423 |  | 0.04304 |
+| rmse | 4.087e+04 | 3.51e+04 | 1.252e+05 |
+| skill_mae | 0.6087 | 0.6715 |  |
+| skill_primary | 0.6087 |  |  |
+| skill_primary_ci_high | 0.6473 |  |  |
+| skill_primary_ci_low | 0.5603 |  |  |
+| skill_rmse | 0.6735 | 0.6989 |  |
 
 ## Flags
 
-- none
+- validation-to-test degradation above the threshold: primary metric +24.2% worse than on validation
 
 ## Conditions and known limits
 
-- none
+- primary metric +24.2% worse than on validation; revalidate on newer data before relying on it
 
 ## Disclosures
 
-- none
+- the held-out partition was read in at least 4 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
 
 ## Revalidation trigger
 
@@ -74,4 +74,4 @@ _model `gbt_lightgbm`, dataset `load`, frozen version 66, primary metric `mae` (
 
 ## Baseline fallback
 
-- `seasonal_mean`: validation 5.7e+04, held-out 6.491e+04 on `mae`
+- `seasonal_mean`: validation 5.892e+04, held-out 6.146e+04 on `mae`

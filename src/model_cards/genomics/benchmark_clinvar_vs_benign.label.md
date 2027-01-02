@@ -1,6 +1,6 @@
 # Model card: benchmark_clinvar_vs_benign.label
 
-_model `gbt_lightgbm`, dataset `benchmark_clinvar_vs_benign`, frozen version 193, primary metric `pr_auc` (higher is better). Generated: 2026-12-07T18:46Z_
+_model `gbt_lightgbm`, dataset `benchmark_clinvar_vs_benign`, frozen version 353, primary metric `pr_auc` (higher is better). Generated: 2027-01-01T21:30Z_
 
 ## Decision
 
@@ -9,7 +9,7 @@ _model `gbt_lightgbm`, dataset `benchmark_clinvar_vs_benign`, frozen version 193
 - recommended by the rules: `approved`
 - overridden by the owner: no
 - decided by: owner
-- rules applied: none
+- rules applied: R10
 
 ## Purpose and task
 
@@ -31,12 +31,12 @@ _model `gbt_lightgbm`, dataset `benchmark_clinvar_vs_benign`, frozen version 193
 ## Data
 
 - frame: 8007 rows, columns 22, rows by partition {'test': 8007}
-- held-out read: partition test, frozen_delta_version 193, rows 8007, groups 1180
+- held-out read: partition test, frozen_delta_version 353, rows 8007, groups 1180
 - frame: 7120 rows, columns 22, rows by partition {'validation': 7120}
 
 ## Training
 
-- model family: gbt_lightgbm; MLflow run `3ff5f4d0c0374a59b90ca96da8079d6a`
+- model family: gbt_lightgbm; MLflow run `704f4757873f49889344174a231e46b5`
 - parameters: {'row_fraction': 1.0, 'n_estimators': 300, 'learning_rate': 0.05, 'num_leaves': 15, 'min_child_samples': 50}
 - library versions: lightgbm 4.7.0
 - processor type: not recorded for the training and evaluation runs
@@ -46,14 +46,14 @@ _model `gbt_lightgbm`, dataset `benchmark_clinvar_vs_benign`, frozen version 193
 | metric | gbt_lightgbm held-out | gbt_lightgbm validation | base_rate held-out |
 |---|---|---|---|
 | base_rate | 0.4339 | 0.4667 | 0.4339 |
-| calibration_error | 0.007735 | 0.0228 | 0.007292 |
-| log_loss | 0.3322 | 0.3409 | 0.6845 |
-| pr_auc | 0.9089 | 0.9204 | 0.4339 |
-| pr_auc_lift | 2.095 | 1.972 | 1 |
-| primary_change_relative | 0.01251 |  | 0.07037 |
-| skill_primary | 0.475 |  |  |
-| skill_primary_ci_high | 0.5065 |  |  |
-| skill_primary_ci_low | 0.4323 |  |  |
+| calibration_error | 0.007031 | 0.02275 | 0.007292 |
+| log_loss | 0.332 | 0.3411 | 0.6845 |
+| pr_auc | 0.9095 | 0.9204 | 0.4339 |
+| pr_auc_lift | 2.096 | 1.972 | 1 |
+| primary_change_relative | 0.01187 |  | 0.07037 |
+| skill_primary | 0.4756 |  |  |
+| skill_primary_ci_high | 0.5126 |  |  |
+| skill_primary_ci_low | 0.4283 |  |  |
 
 ## Flags
 
@@ -65,7 +65,7 @@ _model `gbt_lightgbm`, dataset `benchmark_clinvar_vs_benign`, frozen version 193
 
 ## Disclosures
 
-- none
+- the held-out partition was read in at least 3 evaluation runs; the exact number of held-out reads is not recoverable; scores unchanged
 
 ## Revalidation trigger
 
