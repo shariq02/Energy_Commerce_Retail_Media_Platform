@@ -3666,6 +3666,16 @@ def test_a_long_notebook_has_an_empty_override_list_and_shows_its_run_times(
     assert not untimed, f"{name}: work outside a timed cell: {untimed}"
 
 
+def test_the_operate_notebook_commits_the_debug_task_switched_off():
+    """The debug cell runs before the gate and only when a task is named."""
+    text = _read(_MODELS / "operate" / "01_reference_and_monitor.py")
+    assert re.search(r"^DEBUG_TASK = None$", text, re.MULTILINE)
+    assert text.index("debug_task_windows(") < text.index(
+        '"every_registered_model_profiled:'
+    )
+    assert "DEBUG_TASK not in TASK_BY_ID" in text
+
+
 @pytest.mark.parametrize("path", _MODEL_NOTEBOOKS, ids=_mrel)
 def test_every_model_notebook_checks_the_spark_session_first(path):
     text = _read(path)

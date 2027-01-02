@@ -28,11 +28,18 @@ COMPONENT = "models/operate/01_reference_and_monitor"
 # (): what is missing or out of date; ("dataset",) or ("dataset.task",): these; ("all",)
 RERUN = ()
 PERFORMANCE_WINDOW = "held_out"
+# a task id ("dataset.task") to read and score in every window with at most DEBUG_ROWS
+# rows, with the seconds of each step and the whole traceback of an error; it stores
+# nothing. None: off
+DEBUG_TASK = None
+DEBUG_ROWS = 50_000
 
 # COMMAND ----------
 
 # DBTITLE 1,Run identity
 check_redo_names("RERUN", RERUN, TASKS)
+if DEBUG_TASK and DEBUG_TASK not in TASK_BY_ID:
+    raise RuntimeError(f"DEBUG_TASK names no known task: {DEBUG_TASK!r}")
 require_spark_session("the first read")
 rid = model_run_id()
 start_log_batch()  # the check rows are appended before the findings read them
@@ -58,6 +65,14 @@ with timed_cell("Profile every registered model"):
     profile_failed = {
         eco: operate_ecosystem(eco, rid, "profile", RERUN) for eco in ECOSYSTEMS
     }
+
+# COMMAND ----------
+
+# DBTITLE 1,Debug one task
+# runs before the gate, so that the traceback shows when a model failed to profile
+with timed_cell("Debug one task"):
+    if DEBUG_TASK:
+        debug_task_windows(DEBUG_TASK, rid, DEBUG_ROWS)
 
 # COMMAND ----------
 

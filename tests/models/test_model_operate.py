@@ -9,6 +9,7 @@ session and the Files API are small fakes."""
 
 import datetime as dt
 import json
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -475,6 +476,183 @@ def test_sampling_is_stable_and_within_the_cap(lib):
     first = lib["sample_positions"](1000, 100)
     assert len(first) == 100 and list(first) == sorted(first)
     assert list(first) == list(lib["sample_positions"](1000, 100))
+
+
+def test_the_window_cap_follows_the_width_only_when_memory_binds(lib, monkeypatch):
+    cap = lib["SPARK_CAP_FACTOR"] * SPEC["max_window_rows"]
+    monkeypatch.setitem(
+        lib, "driver_row_capacity", lambda n, ceiling: min(ceiling, 5_000_000 // n)
+    )
+    unknown = SimpleNamespace(read_columns=lambda df: None)
+    narrow = SimpleNamespace(read_columns=lambda df: ["a"] * 5)
+    wide = SimpleNamespace(read_columns=lambda df: ["a"] * 700)
+    assert lib["window_row_cap"](unknown, None, SPEC) == cap
+    assert lib["window_row_cap"](narrow, None, SPEC) == cap
+    # 700 columns and the score column: 5,000,000 // 701 rows fit, less a tenth
+    fits = 5_000_000 // 701
+    assert lib["window_row_cap"](wide, None, SPEC, 1) == int(
+        lib["WINDOW_MEMORY_SHARE"] * fits
+    )
+    assert lib["window_row_cap"](wide, None, SPEC, 1) < cap
+
+
+def test_an_evaluator_that_does_not_name_its_columns_keeps_the_plain_cap(lib):
+    assert lib["Evaluator"].read_columns(None, None) is None
+
+
+def test_a_tabular_evaluator_reads_the_scores_computed_on_spark(lib):
+    ev = object.__new__(lib["TabularEvaluator"])
+    ev.cfg = {"blocks": {"col": "g"}}
+    ev.score_columns = ["__score__m", "absent"]
+    df = SimpleNamespace(columns=["g", "__score__m", "x"])
+    assert ev.extra_columns(df) == ["g", "__score__m"]
+
+
+def test_a_failed_window_step_is_kept_with_its_seconds(lib):
+    steps = lib["WINDOW_STEPS"]
+    steps.clear()
+    with lib["window_step"]("one"):
+        pass
+    with pytest.raises(ValueError, match="boom"), lib["window_step"]("two"):
+        raise ValueError("boom")
+    assert [(label, state) for label, _s, state in steps] == [
+        ("one", "done"),
+        ("two", "failed"),
+    ]
+    steps.clear()
+
+
+_WINDOW_SEEN: dict = {}
+
+
+class _WindowEvaluator:
+    """Stands in for the tabular evaluator: the width, the load and the frame."""
+
+    def __init__(self, ctx, cfg):
+        self.spec = cfg["spec"]
+        self.frames = {"eval": None, "validation": None}
+        self.score_columns: list = []
+        self.sampler = None
+        _WINDOW_SEEN["evaluator"] = self
+
+    def read_columns(self, df):
+        return ["c"] * 10
+
+    def load(self, df, _validation, _fraction):
+        _WINDOW_SEEN["loaded"] = df
+        self.frames["eval"] = pd.DataFrame(
+            {
+                "k": [1, 2, 3],
+                "f": [1.0, 2.0, 3.0],
+                _WINDOW_SEEN["score"]: [0.1, 0.2, 0.3],
+            }
+        )
+
+
+def _patch_the_window(lib, monkeypatch):
+    seen = _WINDOW_SEEN
+    seen.clear()
+    cfg = {"kind": "tabular", "spec": {"key_cols": ["k"]}}
+    monkeypatch.setitem(lib["EVAL_TASKS"], "t.x", cfg)
+    monkeypatch.setitem(lib["EVALUATOR_NAMES"], "tabular", "_WindowEvaluator")
+    monkeypatch.setitem(lib, "_WindowEvaluator", _WindowEvaluator)
+    monkeypatch.setitem(
+        lib,
+        "MonitorContext",
+        lambda task_id, rid, window_id: SimpleNamespace(
+            frozen_version=5, partition="train"
+        ),
+    )
+    monkeypatch.setitem(lib, "task_frame", lambda ctx, partition: "raw")
+
+    def capped(df, key_cols, cap):
+        seen["cap"], seen["capped_keys"] = cap, key_cols
+        return "capped"
+
+    def capacity(n, ceiling):
+        seen["width"] = n
+        return 500
+
+    monkeypatch.setitem(lib, "capped_frame", capped)
+    monkeypatch.setitem(lib, "driver_row_capacity", capacity)
+    monkeypatch.setitem(lib, "monitored_columns", lambda *args: ["f"])
+    monkeypatch.setitem(lib, "_take_notes", lambda: None)
+    return {"task_id": "t.x", "frozen_delta_version": 5}
+
+
+def test_a_spark_model_is_scored_on_spark_before_the_rows_go_to_pandas(
+    lib, monkeypatch
+):
+    entry = _patch_the_window(lib, monkeypatch)
+    bundle = lib["SparkTabularBundle"]("m", "classification", ["f"], {}, "path")
+    scored = []
+    bundle.scored = lambda df: scored.append(df) or "scored"
+    _WINDOW_SEEN["score"] = bundle.score_column()
+    out = lib["collect_window"](entry, "train", bundle, "r1", SPEC)
+    seen = _WINDOW_SEEN
+    # 10 columns and the score column fit 500 rows at most; the sample keeps a tenth back
+    assert seen["width"] == 11 and seen["cap"] == 450
+    assert seen["capped_keys"] == ["k"]
+    assert scored == ["capped"] and seen["loaded"] == "scored"
+    assert seen["evaluator"].score_columns == [bundle.score_column()]
+    assert list(out["values"]) == [0.1, 0.2, 0.3] and out["n_rows"] == 3
+    assert list(out["features"].columns) == ["f"] and out["keys"] == ["1", "2", "3"]
+    assert [label for label, _s, _t in lib["WINDOW_STEPS"]] == [
+        "read and sample the Spark frame",
+        "score on Spark and read into pandas",
+        "predictions",
+    ]
+
+
+def test_another_model_is_scored_on_the_pandas_frame(lib, monkeypatch):
+    entry = _patch_the_window(lib, monkeypatch)
+    _WINDOW_SEEN["score"] = "unused"
+    bundle = _Bundle(predict=lambda f: f.f * 2)
+    out = lib["collect_window"](entry, "train", bundle, "r1", SPEC)
+    seen = _WINDOW_SEEN
+    assert seen["width"] == 10 and seen["loaded"] == "capped"
+    assert seen["evaluator"].score_columns == []
+    assert list(out["values"]) == [2.0, 4.0, 6.0]
+
+
+def test_the_debug_run_prints_the_traceback_and_goes_on_to_the_next_window(
+    lib, monkeypatch, capsys
+):
+    task = next(t["task_id"] for t in lib["TASKS"] if t["ecosystem"] == "energy")
+    entry = {"task_id": task, "model_name": "m", "mlflow_run_id": "r"}
+    windows = []
+
+    def collect(entry, window_id, bundle, rid, spec):
+        windows.append((window_id, spec["max_window_rows"]))
+        if window_id == lib["REFERENCE_WINDOW"]:
+            raise AssertionError
+        return {
+            "n_rows": 7,
+            "features": pd.DataFrame({"f": [1.0]}),
+            "values": np.array([1.0]),
+            "labels": None,
+            "keys": ["a"],
+        }
+
+    monkeypatch.setitem(lib, "operate_entries", lambda eco: [entry])
+    monkeypatch.setitem(
+        lib, "read_model", lambda table, ecosystem: SimpleNamespace(collect=list)
+    )
+    monkeypatch.setitem(
+        lib, "operate_spec_from_rows", lambda rows: {"max_window_rows": 100}
+    )
+    monkeypatch.setitem(lib, "load_bundle", lambda model: object())
+    monkeypatch.setitem(lib, "collect_window", collect)
+    monkeypatch.setitem(lib, "profile_window", lambda f, p, s: [])
+    lib["debug_task_windows"](task, "r1", 50_000)
+    out = capsys.readouterr().out
+    assert "FAILED" in out and "Traceback" in out and "AssertionError" in out
+    assert "7 row(s) read, 1 kept" in out
+    assert [w for w, _n in windows] == ["train", "validation", "held_out"]
+    assert {n for _w, n in windows} == {5000}
+    monkeypatch.setitem(lib, "operate_entries", lambda eco: [])
+    with pytest.raises(ValueError, match="no registered model"):
+        lib["debug_task_windows"](task, "r1", 50_000)
 
 
 def test_row_keys_join_the_key_columns_or_fall_back_to_the_row_number(lib):

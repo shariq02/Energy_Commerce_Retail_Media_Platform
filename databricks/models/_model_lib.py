@@ -7791,6 +7791,10 @@ class Evaluator:
         ]
         return [c for c in wanted if c and c in df.columns]
 
+    def read_columns(self, df):
+        """The columns that `load` reads into pandas; None when this evaluator does not
+        say, so that a window of it keeps the plain row cap."""
+
     def block_sampler(self) -> BlockSampler:
         if self.sampler is None:
             labels = block_labels(self.frames["eval"], self.cfg["blocks"])
@@ -8612,6 +8616,8 @@ class TabularEvaluator(Evaluator):
         # the partitions scored on Spark and the figures read from them
         self.spark_parts: dict = {}
         self.spark_cache: dict = {}
+        # scores already computed on Spark in the frame; read with the frame
+        self.score_columns: list = []
 
     def load(self, df_eval, df_validation, validation_fraction: float = 1.0):
         """The frames of the two partitions; with Spark models they hold only the
@@ -8730,8 +8736,12 @@ class TabularEvaluator(Evaluator):
                     cols.append(cand)
         return cols
 
-    def _frame(self, df, fraction: float = 1.0):
-        # `fraction` is kept for the callers: every row is read
+    def extra_columns(self, df) -> list:
+        """The columns of the checks and the scores computed on Spark."""
+        scores = [c for c in self.score_columns if c in df.columns]
+        return [*super().extra_columns(df), *scores]
+
+    def read_columns(self, df) -> list:
         spec = self.spec
         feats = resolve_features(
             self.ctx,
@@ -8739,8 +8749,13 @@ class TabularEvaluator(Evaluator):
             id_features=[*spec.get("id_features", ()), *spec.get("extra_features", ())],
             drop=spec.get("drop", ()),
         )
+        return self._columns(df, feats)
+
+    def _frame(self, df, fraction: float = 1.0):
+        # `fraction` is kept for the callers: every row is read
+        spec = self.spec
         pdf, _ = to_training_frame(
-            df, key_cols=spec["key_cols"], columns=self._columns(df, feats)
+            df, key_cols=spec["key_cols"], columns=self.read_columns(df)
         )
         y = pd.to_numeric(pdf[spec["target"]], errors="coerce")
         return pdf[np.isfinite(y.to_numpy(dtype="float64"))].reset_index(drop=True)
@@ -12831,6 +12846,9 @@ def render_monitoring_findings(eco, data: dict, stamp: str) -> str:
 # kinds whose rows cannot be sampled without breaking the unit that is scored
 NO_CAP_KINDS = ("reconstruction",)
 SPARK_CAP_FACTOR = 10
+# the share of the driver capacity that a window read may fill: the hash sample is not
+# exact, so a tenth is kept back
+WINDOW_MEMORY_SHARE = 0.9
 # the survival forest builds one array of rows x event times per tree
 SURVIVAL_CHUNK_ROWS = 2000
 
@@ -12877,6 +12895,18 @@ def capped_frame(df, key_cols: list, cap: int):
         F.xxhash64(*[F.col(c).cast("string") for c in key_cols]), F.lit(10000)
     )
     return df.filter(bucket < int(fraction * 10000))
+
+
+def window_row_cap(evaluator, df, spec: dict, extra_columns: int = 0) -> int:
+    """Rows to read for a window: the cap of the settings, and for an evaluator that
+    names its columns at most what the driver takes at that width (`extra_columns` more
+    columns are added after the read)."""
+    cap = SPARK_CAP_FACTOR * spec["max_window_rows"]
+    columns = evaluator.read_columns(df)
+    if columns is None:
+        return cap
+    fits = driver_row_capacity(len(columns) + extra_columns, cap)
+    return cap if fits >= cap else int(WINDOW_MEMORY_SHARE * fits)
 
 
 def sample_positions(n: int, cap: int) -> np.ndarray:
@@ -13006,9 +13036,25 @@ def predict_window(kind: str, evaluator, bundle):
 
 # DBTITLE 1,Read, score and sample one window
 
+# (step, seconds, state) of the steps of the last window read
+WINDOW_STEPS: list = []
+
+
+@_contextlib.contextmanager
+def window_step(label: str):
+    """Keep the seconds of one step of a window read; a failed step is kept too."""
+    started, state = _time.time(), "failed"
+    try:
+        yield
+        state = "done"
+    finally:
+        WINDOW_STEPS.append((label, _time.time() - started, state))
+
 
 def collect_window(entry: dict, window_id: str, bundle, rid: str, spec: dict) -> dict:
-    """Features, predictions and row keys of one window, sampled to the row limit."""
+    """Features, predictions and row keys of one window, sampled to the row limit. A
+    model fitted on Spark scores the rows on Spark, before they go to pandas."""
+    WINDOW_STEPS.clear()
     task_id = entry["task_id"]
     ctx = MonitorContext(task_id, rid, window_id)
     if int(entry["frozen_delta_version"]) != int(ctx.frozen_version):
@@ -13019,15 +13065,23 @@ def collect_window(entry: dict, window_id: str, bundle, rid: str, spec: dict) ->
     cfg = EVAL_TASKS[task_id]
     kind = cfg["kind"]
     evaluator = globals()[EVALUATOR_NAMES[kind]](ctx, cfg)
+    spark_scored = kind == "tabular" and isinstance(bundle, SparkTabularBundle)
     try:
-        df = task_frame(ctx, ctx.partition)
-        if kind not in NO_CAP_KINDS:
-            cap = SPARK_CAP_FACTOR * spec["max_window_rows"]
-            # a session task keeps whole sessions: its models read the history
-            session = cfg["spec"].get("session_col")
-            df = capped_frame(df, [session] if session else key_columns(cfg), cap)
-        evaluator.load(df, None, 1.0)
-        values, labels, keys = predict_window(kind, evaluator, bundle)
+        with window_step("read and sample the Spark frame"):
+            df = task_frame(ctx, ctx.partition)
+            if kind not in NO_CAP_KINDS:
+                # the score of a Spark model is one more column of the pandas frame
+                cap = window_row_cap(evaluator, df, spec, int(spark_scored))
+                # a session task keeps whole sessions: its models read the history
+                session = cfg["spec"].get("session_col")
+                df = capped_frame(df, [session] if session else key_columns(cfg), cap)
+            if spark_scored:
+                evaluator.score_columns = [bundle.score_column()]
+                df = bundle.scored(df)
+        with window_step("score on Spark and read into pandas"):
+            evaluator.load(df, None, 1.0)
+        with window_step("predictions"):
+            values, labels, keys = predict_window(kind, evaluator, bundle)
         frame = evaluator.frames["eval"]
         n_rows = len(values) if values is not None else len(labels)
         pick = sample_positions(n_rows, spec["max_window_rows"])
@@ -13269,3 +13323,57 @@ def operate_ecosystem(ecosystem: str, rid: str, step: str, redo: tuple = ()) -> 
             failed.append((task_id, error))
         _gc.collect()
     return failed
+
+
+# COMMAND ----------
+
+# DBTITLE 1,Debug one registered task
+
+
+def print_window_steps() -> None:
+    """One line for each step of the last window read."""
+    for label, seconds, state in WINDOW_STEPS:
+        print(f"  STEP {label}: {seconds:.1f} s ({state})")
+
+
+def debug_task_windows(task_id: str, rid: str, rows: int) -> None:
+    """Read and score every window of one registered task with at most about `rows`
+    rows, profile it, and print the seconds of each step and the whole traceback of an
+    error. Nothing is stored and a failed window does not stop the next one."""
+    eco = TASK_BY_ID[task_id]["ecosystem"]
+    entries = [e for e in operate_entries(eco) if e["task_id"] == task_id]
+    if not entries:
+        raise ValueError(f"{task_id} has no registered model")
+    found = read_model("monitoring_spec", ecosystem=eco).collect()
+    spec = operate_spec_from_rows([r.asDict() for r in found])
+    spec = {**spec, "max_window_rows": max(1, rows // SPARK_CAP_FACTOR)}
+    for entry in entries:
+        label = f"{task_id} {entry['model_name']}"
+        started = _time.time()
+        try:
+            bundle = load_bundle({"mlflow_run_id": entry["mlflow_run_id"]})
+        except SparkSessionStop:
+            raise
+        # the traceback is the result of this run
+        except Exception:
+            print(f"DEBUG {label}: the model did not load\n{_traceback.format_exc()}")
+            continue
+        seconds = _time.time() - started
+        print(f"DEBUG {label}: {type(bundle).__name__} loaded in {seconds:.1f} s")
+        for window_id in (REFERENCE_WINDOW, *MONITOR_WINDOWS):
+            started = _time.time()
+            try:
+                data = collect_window(entry, window_id, bundle, rid, spec)
+                with window_step("profile the window"):
+                    profile_window(data["features"], prediction_series(data), spec)
+                result = f"{data['n_rows']} row(s) read, {len(data['keys'])} kept"
+            except SparkSessionStop:
+                raise
+            # the traceback is the result of this run
+            except Exception:
+                result = f"FAILED\n{_traceback.format_exc()}"
+            seconds = _time.time() - started
+            print(f"DEBUG {label} {window_id}: {seconds:.1f} s, {result}")
+            print_window_steps()
+            data = None
+            _gc.collect()
