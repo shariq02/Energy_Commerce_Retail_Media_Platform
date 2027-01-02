@@ -31,6 +31,7 @@ COMPONENT = "models/operate/03_score_request"
 # DBTITLE 1,Request settings
 # All settings are optional. Empty values give the default request.
 TASK_ID = ""  # a task id; empty scores every tabular task
+REQUEST_ECOSYSTEMS = ()  # for example ("energy",); empty covers all; TASK_ID wins
 KEYS = {}  # key columns and values, for example {"unit_id": "A1"}
 WINDOW_START = ""  # a date, only for a task with a time column
 WINDOW_END = ""  # a date, only for a task with a time column
@@ -52,7 +53,7 @@ elif TASK_ID:
     results = [score_default_request(TASK_ID, rid, REQUEST_ID)]
     failed = []
 else:
-    results, failed = score_default_requests(rid)
+    results, failed = score_default_requests(rid, REQUEST_ECOSYSTEMS)
 
 # COMMAND ----------
 
@@ -74,7 +75,8 @@ guard(
 
 # DBTITLE 1,Write the findings of this notebook
 write_model_findings(
-    tuple(sorted({r["ecosystem"] for r in results})) or REQUEST_ECOSYSTEMS,
+    tuple(sorted({r["ecosystem"] for r in results}))
+    or request_ecosystems(REQUEST_ECOSYSTEMS),
     "operate__03_score_request",
     "Score Request",
     ["scoring_requests"],

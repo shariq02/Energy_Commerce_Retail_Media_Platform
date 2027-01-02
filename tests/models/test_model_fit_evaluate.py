@@ -141,13 +141,51 @@ def test_an_open_session_passes_the_check(lib, monkeypatch):
 def test_a_closed_session_stops_the_task_loop_before_the_first_task(lib, monkeypatch):
     started = []
     monkeypatch.setitem(lib, "spark", SimpleNamespace(sql=_closed_session))
-    monkeypatch.setitem(lib, "default_task_ids", lambda: ["task.one", "task.two"])
+    monkeypatch.setitem(
+        lib, "default_task_ids", lambda ecosystems=(): ["task.one", "task.two"]
+    )
     monkeypatch.setitem(
         lib, "score_default_request", lambda task_id, rid: started.append(task_id)
     )
     with pytest.raises(RuntimeError, match=r"before task\.one \(ConnectionError\)"):
         lib["score_default_requests"]("run-1")
     assert started == []
+
+
+def test_no_ecosystem_given_covers_all_ecosystems(lib):
+    assert lib["request_ecosystems"]() == tuple(lib["ECOSYSTEMS"])
+    assert lib["request_ecosystems"](()) == tuple(lib["ECOSYSTEMS"])
+
+
+def test_a_given_ecosystem_is_the_only_one_and_a_wrong_name_stops(lib):
+    assert lib["request_ecosystems"](("energy",)) == ("energy",)
+    with pytest.raises(ValueError, match=r"unknown ecosystem \['energi'\]"):
+        lib["request_ecosystems"](("energy", "energi"))
+
+
+def test_the_default_task_ids_follow_the_ecosystems_given(lib, monkeypatch):
+    asked = []
+
+    def entries(eco):
+        asked.append(eco)
+        return [{"task_id": f"{eco}.task"}]
+
+    monkeypatch.setitem(lib, "operate_entries", entries)
+    monkeypatch.setitem(
+        lib, "EVAL_TASKS", {f"{e}.task": {"kind": "tabular"} for e in lib["ECOSYSTEMS"]}
+    )
+    assert lib["default_task_ids"](("commerce",)) == ["commerce.task"]
+    assert asked == ["commerce"]
+    asked.clear()
+    assert len(lib["default_task_ids"]()) == len(lib["ECOSYSTEMS"])
+    assert asked == list(lib["ECOSYSTEMS"])
+
+
+def test_score_request_findings_show_no_row_key_for_three_ecosystems(lib):
+    assert lib["FINDINGS_COUNT_ONLY"] == {
+        "scoring_requests": ("commerce", "genomics", "literature")
+    }
+    assert "row_key" not in lib["FINDINGS_COUNT_COLUMNS"]
 
 
 # --- stage times ------------------------------------------------------------------

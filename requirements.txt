@@ -1,6 +1,7 @@
-pandas==2.1.4
-numpy==1.26.4
-pyarrow==14.0.2
+pandas==2.2.3
+numpy==2.2.6
+# pyarrow 26.0.1 has the Brotli fix and needs NumPy 2, which needs pandas 2.2 or newer
+pyarrow==26.0.1
 pydantic==2.13.4
 psycopg2-binary==2.9.12
 SQLAlchemy==2.0.52
@@ -15,9 +16,10 @@ PyYAML==6.0.3
 beautifulsoup4==4.12.3
 scikit-learn==1.5.2
 
-# Databricks - pinned to what ACIP's dbt-databricks 1.8.0 requires
+# Databricks - the SDK is pinned to what ACIP's dbt-databricks 1.8.0 requires; the SQL
+# connector 3.1.2 needs pandas below 2.2 and NumPy below 2, so it follows pandas 2.2
 databricks-sdk==0.17.0
-databricks-sql-connector==3.1.2
+databricks-sql-connector==4.8.0
 
 # AI / GCP - BigQuery is the Google-source acquisition interface
 # Knowledge base: embedding runtime (the vector and keyword indexes are local files)

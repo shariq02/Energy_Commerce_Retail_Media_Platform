@@ -3069,6 +3069,10 @@ FINDINGS_COLUMNS = {
 }
 # tables without a run id are summarised by these columns
 FINDINGS_GROUPED: dict = {}
+# table -> ecosystems whose row keys stay out of the public repository: the findings
+# show the rows per task, model and version instead
+FINDINGS_COUNT_ONLY = {"scoring_requests": ("commerce", "genomics", "literature")}
+FINDINGS_COUNT_COLUMNS = ("task_id", "model_name", "registry_version")
 
 
 def _findings_dir() -> str:
@@ -3244,6 +3248,13 @@ def table_findings(table, ecosystem, run_id, task_ids=None, smoke=None) -> str:
     total = frame.count()
     if total == 0:
         return "_no rows for this run_"
+    if ecosystem in FINDINGS_COUNT_ONLY.get(table, ()):
+        keys = [c for c in FINDINGS_COUNT_COLUMNS if c in columns]
+        rows = frame.groupBy(*keys).count().orderBy(*keys).collect()
+        return (
+            f"{total} row(s); the row keys of this ecosystem are not shown\n\n"
+            + findings_table([*keys, "rows"], [tuple(r) for r in rows])
+        )
     shown = [c for c in FINDINGS_COLUMNS.get(table, columns) if c in columns]
     rows = frame.select(*shown).limit(FINDINGS_ROW_LIMIT).collect()
     note = f"{total} row(s)"
@@ -11733,7 +11744,6 @@ DEFAULT_WINDOW_DAYS = 1
 DEFAULT_ROW_LIMIT = 100
 REQUEST_LIMIT_SECONDS = 300
 REQUEST_STACK_SECONDS = 60
-REQUEST_ECOSYSTEMS = ("energy", "commerce")
 
 # COMMAND ----------
 
@@ -11955,10 +11965,18 @@ def score_request(
 # DBTITLE 1,The default request
 
 
-def default_task_ids() -> list:
-    """The tabular tasks that have a registered selected model, both ecosystems."""
+def request_ecosystems(ecosystems=()) -> tuple:
+    """The ecosystems a request covers: the given ones, all when none is given."""
+    unknown = sorted(set(ecosystems) - set(ECOSYSTEMS))
+    if unknown:
+        raise ValueError(f"unknown ecosystem {unknown}; valid: {list(ECOSYSTEMS)}")
+    return tuple(ecosystems) or tuple(ECOSYSTEMS)
+
+
+def default_task_ids(ecosystems=()) -> list:
+    """The tabular tasks that have a registered selected model in these ecosystems."""
     ids = set()
-    for eco in REQUEST_ECOSYSTEMS:
+    for eco in request_ecosystems(ecosystems):
         for entry in operate_entries(eco):
             if EVAL_TASKS.get(entry["task_id"], {}).get("kind") == "tabular":
                 ids.add(entry["task_id"])
@@ -11992,10 +12010,11 @@ def score_default_request(task_id: str, rid: str, request_id: str = "") -> dict:
 # DBTITLE 1,One default request per tabular task
 
 
-def score_default_requests(rid: str):
-    """The default request of every tabular task; a task that fails is listed."""
+def score_default_requests(rid: str, ecosystems=()):
+    """The default request of every tabular task of these ecosystems (all when none is
+    given); a task that fails is listed."""
     results, failed = [], []
-    for task_id in default_task_ids():
+    for task_id in default_task_ids(ecosystems):
         require_spark_session(task_id)
         started = _time.monotonic()
         try:

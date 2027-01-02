@@ -469,7 +469,7 @@ for eco in ECOSYSTEMS:
             for a, b in (("train", "validation"), ("validation", "test")):
                 if a in rng and b in rng:
                     gap = (rng[b][0] - rng[a][1]).days
-                    detail.append(f"{fam + ' ' if fam else ''}{a}->{b} gap={gap}d")
+                    detail.append(f"{fam + ' ' if fam else ''}{a}->{b} gap={gap} days")
                     ok = ok and gap >= need
         audit_dataset(
             LEAKAGE,
@@ -477,7 +477,7 @@ for eco in ECOSYSTEMS:
             ds,
             "embargo_respected",
             ok,
-            "; ".join(detail) + f" required={need}d",
+            "; ".join(detail) + f" required={need} days",
         )
 
 # COMMAND ----------

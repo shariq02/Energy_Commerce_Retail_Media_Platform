@@ -3783,7 +3783,8 @@ def test_operate_notebooks_never_change_a_decision_or_a_registry_row(path):
 
 def test_the_score_request_takes_keys_and_a_window_and_no_feature_values():
     text = _read(_MODELS / "operate" / "03_score_request.py")
-    for setting in ("TASK_ID", "KEYS", "WINDOW_START", "WINDOW_END"):
+    settings = ("TASK_ID", "REQUEST_ECOSYSTEMS", "KEYS", "WINDOW_START", "WINDOW_END")
+    for setting in settings:
         assert f"{setting} = " in text
     assert "evaluate_by_id(" not in text and "widgets" not in text
     assert "key_columns(cfg)" in _model_parts()["operate"]

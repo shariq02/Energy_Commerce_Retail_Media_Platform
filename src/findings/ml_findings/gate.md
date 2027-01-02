@@ -865,33 +865,33 @@ _Generated: 2026-12-29T21:28Z_
 | energy | price_quarter_hour | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | energy | price_quarter_hour | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | energy | price_quarter_hour | 01_leakage_audit | no_undated_row_in_a_used_partition | PASS | undated_rows=0 |
-| energy | price_quarter_hour | 01_leakage_audit | embargo_respected | PASS | train->validation gap=3d; validation->test gap=3d required=2d |
+| energy | price_quarter_hour | 01_leakage_audit | embargo_respected | PASS | train->validation gap=3 days; validation->test gap=3 days required=2 days |
 | energy | redispatch | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | energy | redispatch | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | energy | redispatch | 01_leakage_audit | no_undated_row_in_a_used_partition | PASS | undated_rows=0 |
-| energy | redispatch | 01_leakage_audit | embargo_respected | PASS | train->validation gap=3d; validation->test gap=3d required=2d |
+| energy | redispatch | 01_leakage_audit | embargo_respected | PASS | train->validation gap=3 days; validation->test gap=3 days required=2 days |
 | energy | rl_redispatch | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | energy | rl_redispatch | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | energy | rl_redispatch | 01_leakage_audit | no_undated_row_in_a_used_partition | PASS | undated_rows=0 |
-| energy | rl_redispatch | 01_leakage_audit | embargo_respected | PASS | train->validation gap=3d; validation->test gap=3d required=2d |
+| energy | rl_redispatch | 01_leakage_audit | embargo_respected | PASS | train->validation gap=3 days; validation->test gap=3 days required=2 days |
 | energy | rl_pumped_storage | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | energy | rl_pumped_storage | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | energy | rl_pumped_storage | 01_leakage_audit | no_undated_row_in_a_used_partition | PASS | undated_rows=0 |
-| energy | rl_pumped_storage | 01_leakage_audit | embargo_respected | PASS | train->validation gap=3d; validation->test gap=3d required=2d |
+| energy | rl_pumped_storage | 01_leakage_audit | embargo_respected | PASS | train->validation gap=3 days; validation->test gap=3 days required=2 days |
 | energy | weather_imputation | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | energy | weather_imputation | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | energy | weather_imputation | 01_leakage_audit | no_undated_row_in_a_used_partition | PASS | undated_rows=0 |
-| energy | weather_imputation | 01_leakage_audit | embargo_respected | PASS | train->validation gap=3d; validation->test gap=3d required=2d |
+| energy | weather_imputation | 01_leakage_audit | embargo_respected | PASS | train->validation gap=3 days; validation->test gap=3 days required=2 days |
 | energy | self_supervised_other | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | energy | self_supervised_other | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
-| energy | self_supervised_other | 01_leakage_audit | embargo_respected | PASS | daily_load train->validation gap=3d; daily_load validation->test gap=3d; honda_hourly train->validation gap=2d; honda_hourly validation->test gap=2d required=2d |
+| energy | self_supervised_other | 01_leakage_audit | embargo_respected | PASS | daily_load train->validation gap=3 days; daily_load validation->test gap=3 days; honda_hourly train->validation gap=2 days; honda_hourly validation->test gap=2 days required=2 days |
 | energy | survival | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | energy | survival | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | energy | survival | 01_leakage_audit | embargo_respected | PASS | no embargo required |
 | energy | capacity_additions | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | energy | capacity_additions | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | energy | capacity_additions | 01_leakage_audit | no_undated_row_in_a_used_partition | PASS | undated_rows=0 |
-| energy | capacity_additions | 01_leakage_audit | embargo_respected | PASS | train->validation gap=30d; validation->test gap=31d required=2d |
+| energy | capacity_additions | 01_leakage_audit | embargo_respected | PASS | train->validation gap=30 days; validation->test gap=31 days required=2 days |
 | energy | redispatch_matching | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | energy | redispatch_matching | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | energy | redispatch_matching | 01_leakage_audit | embargo_respected | PASS | no embargo required |
@@ -904,51 +904,51 @@ _Generated: 2026-12-29T21:28Z_
 | energy | unit_decommissioning | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | energy | unit_decommissioning | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | energy | unit_decommissioning | 01_leakage_audit | no_undated_row_in_a_used_partition | PASS | undated_rows=0 |
-| energy | unit_decommissioning | 01_leakage_audit | embargo_respected | PASS | train->validation gap=365d; validation->test gap=365d required=1d |
+| energy | unit_decommissioning | 01_leakage_audit | embargo_respected | PASS | train->validation gap=365 days; validation->test gap=365 days required=1 days |
 | energy | zone_generation | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | energy | zone_generation | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | energy | zone_generation | 01_leakage_audit | no_undated_row_in_a_used_partition | PASS | undated_rows=0 |
-| energy | zone_generation | 01_leakage_audit | embargo_respected | PASS | train->validation gap=3d; validation->test gap=3d required=2d |
+| energy | zone_generation | 01_leakage_audit | embargo_respected | PASS | train->validation gap=3 days; validation->test gap=3 days required=2 days |
 | energy | honda_forecast | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | energy | honda_forecast | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | energy | honda_forecast | 01_leakage_audit | no_undated_row_in_a_used_partition | PASS | undated_rows=0 |
-| energy | honda_forecast | 01_leakage_audit | embargo_respected | PASS | train->validation gap=2d; validation->test gap=2d required=1d |
+| energy | honda_forecast | 01_leakage_audit | embargo_respected | PASS | train->validation gap=2 days; validation->test gap=2 days required=1 days |
 | energy | honda_anomaly | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | energy | honda_anomaly | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | energy | honda_anomaly | 01_leakage_audit | no_undated_row_in_a_used_partition | PASS | undated_rows=0 |
-| energy | honda_anomaly | 01_leakage_audit | embargo_respected | PASS | train->validation gap=2d; validation->test gap=2d required=1d |
+| energy | honda_anomaly | 01_leakage_audit | embargo_respected | PASS | train->validation gap=2 days; validation->test gap=2 days required=1 days |
 | energy | solar_storage_buildout | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | energy | solar_storage_buildout | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | energy | solar_storage_buildout | 01_leakage_audit | no_undated_row_in_a_used_partition | PASS | undated_rows=0 |
-| energy | solar_storage_buildout | 01_leakage_audit | embargo_respected | PASS | train->validation gap=61d; validation->test gap=61d required=31d |
+| energy | solar_storage_buildout | 01_leakage_audit | embargo_respected | PASS | train->validation gap=61 days; validation->test gap=61 days required=31 days |
 | energy | cross_border_spread | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | energy | cross_border_spread | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | energy | cross_border_spread | 01_leakage_audit | no_undated_row_in_a_used_partition | PASS | undated_rows=0 |
-| energy | cross_border_spread | 01_leakage_audit | embargo_respected | PASS | train->validation gap=3d; validation->test gap=3d required=2d |
+| energy | cross_border_spread | 01_leakage_audit | embargo_respected | PASS | train->validation gap=3 days; validation->test gap=3 days required=2 days |
 | energy | price_daily | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | energy | price_daily | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | energy | price_daily | 01_leakage_audit | no_undated_row_in_a_used_partition | PASS | undated_rows=0 |
-| energy | price_daily | 01_leakage_audit | embargo_respected | PASS | train->validation gap=3d; validation->test gap=3d required=2d |
+| energy | price_daily | 01_leakage_audit | embargo_respected | PASS | train->validation gap=3 days; validation->test gap=3 days required=2 days |
 | energy | bias | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | energy | bias | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | energy | bias | 01_leakage_audit | no_undated_row_in_a_used_partition | PASS | undated_rows=0 |
-| energy | bias | 01_leakage_audit | embargo_respected | PASS | train->validation gap=3d; validation->test gap=3d required=2d |
+| energy | bias | 01_leakage_audit | embargo_respected | PASS | train->validation gap=3 days; validation->test gap=3 days required=2 days |
 | energy | load | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | energy | load | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | energy | load | 01_leakage_audit | no_undated_row_in_a_used_partition | PASS | undated_rows=0 |
-| energy | load | 01_leakage_audit | embargo_respected | PASS | train->validation gap=3d; validation->test gap=3d required=2d |
+| energy | load | 01_leakage_audit | embargo_respected | PASS | train->validation gap=3 days; validation->test gap=3 days required=2 days |
 | energy | price_volatility | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | energy | price_volatility | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | energy | price_volatility | 01_leakage_audit | no_undated_row_in_a_used_partition | PASS | undated_rows=0 |
-| energy | price_volatility | 01_leakage_audit | embargo_respected | PASS | train->validation gap=8d; validation->test gap=8d required=7d |
+| energy | price_volatility | 01_leakage_audit | embargo_respected | PASS | train->validation gap=8 days; validation->test gap=8 days required=7 days |
 | energy | price_spike | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | energy | price_spike | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | energy | price_spike | 01_leakage_audit | no_undated_row_in_a_used_partition | PASS | undated_rows=0 |
-| energy | price_spike | 01_leakage_audit | embargo_respected | PASS | train->validation gap=3d; validation->test gap=3d required=2d |
+| energy | price_spike | 01_leakage_audit | embargo_respected | PASS | train->validation gap=3 days; validation->test gap=3 days required=2 days |
 | commerce | retail_demand_monthly | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | commerce | retail_demand_monthly | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | commerce | retail_demand_monthly | 01_leakage_audit | no_undated_row_in_a_used_partition | PASS | undated_rows=0 |
-| commerce | retail_demand_monthly | 01_leakage_audit | embargo_respected | PASS | train->validation gap=61d; validation->test gap=61d required=31d |
+| commerce | retail_demand_monthly | 01_leakage_audit | embargo_respected | PASS | train->validation gap=61 days; validation->test gap=61 days required=31 days |
 | commerce | next_item_rees46 | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | commerce | next_item_rees46 | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | commerce | next_item_rees46 | 01_leakage_audit | embargo_respected | PASS | no embargo required |
@@ -988,7 +988,7 @@ _Generated: 2026-12-29T21:28Z_
 | genomics | trial_termination | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | genomics | trial_termination | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | genomics | trial_termination | 01_leakage_audit | no_undated_row_in_a_used_partition | PASS | undated_rows=0 |
-| genomics | trial_termination | 01_leakage_audit | embargo_respected | PASS | train->validation gap=2d; validation->test gap=2d required=1d |
+| genomics | trial_termination | 01_leakage_audit | embargo_respected | PASS | train->validation gap=2 days; validation->test gap=2 days required=1 days |
 | genomics | depmap_essentiality | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | genomics | depmap_essentiality | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | genomics | depmap_essentiality | 01_leakage_audit | embargo_respected | PASS | no embargo required |
@@ -998,7 +998,7 @@ _Generated: 2026-12-29T21:28Z_
 | genomics | faers_outcome | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | genomics | faers_outcome | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | genomics | faers_outcome | 01_leakage_audit | no_undated_row_in_a_used_partition | PASS | undated_rows=0 |
-| genomics | faers_outcome | 01_leakage_audit | embargo_respected | PASS | train->validation gap=91d; validation->test gap=92d required=1d |
+| genomics | faers_outcome | 01_leakage_audit | embargo_respected | PASS | train->validation gap=91 days; validation->test gap=92 days required=1 days |
 | genomics | gene_pharmacogene | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | genomics | gene_pharmacogene | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | genomics | gene_pharmacogene | 01_leakage_audit | embargo_respected | PASS | no embargo required |
@@ -1014,7 +1014,7 @@ _Generated: 2026-12-29T21:28Z_
 | genomics | variant_reclassification | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | genomics | variant_reclassification | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | genomics | variant_reclassification | 01_leakage_audit | no_undated_row_in_a_used_partition | PASS | undated_rows=0 |
-| genomics | variant_reclassification | 01_leakage_audit | embargo_respected | PASS | train->validation gap=365d; validation->test gap=366d required=1d |
+| genomics | variant_reclassification | 01_leakage_audit | embargo_respected | PASS | train->validation gap=365 days; validation->test gap=366 days required=1 days |
 | genomics | dms_effect | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | genomics | dms_effect | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | genomics | dms_effect | 01_leakage_audit | embargo_respected | PASS | no embargo required |
@@ -1066,15 +1066,15 @@ _Generated: 2026-12-29T21:28Z_
 | logistics | late_delivery_order | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | logistics | late_delivery_order | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | logistics | late_delivery_order | 01_leakage_audit | no_undated_row_in_a_used_partition | PASS | undated_rows=0 |
-| logistics | late_delivery_order | 01_leakage_audit | embargo_respected | PASS | train->validation gap=48d; validation->test gap=48d required=47d |
+| logistics | late_delivery_order | 01_leakage_audit | embargo_respected | PASS | train->validation gap=48 days; validation->test gap=48 days required=47 days |
 | logistics | train_arrival_delay | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | logistics | train_arrival_delay | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | logistics | train_arrival_delay | 01_leakage_audit | no_undated_row_in_a_used_partition | PASS | undated_rows=0 |
-| logistics | train_arrival_delay | 01_leakage_audit | embargo_respected | PASS | train->validation gap=2d; validation->test gap=2d required=1d |
+| logistics | train_arrival_delay | 01_leakage_audit | embargo_respected | PASS | train->validation gap=2 days; validation->test gap=2 days required=1 days |
 | logistics | train_cancellation | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | logistics | train_cancellation | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | logistics | train_cancellation | 01_leakage_audit | no_undated_row_in_a_used_partition | PASS | undated_rows=0 |
-| logistics | train_cancellation | 01_leakage_audit | embargo_respected | PASS | train->validation gap=2d; validation->test gap=2d required=1d |
+| logistics | train_cancellation | 01_leakage_audit | embargo_respected | PASS | train->validation gap=2 days; validation->test gap=2 days required=1 days |
 | logistics | parcel_late_completion | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | logistics | parcel_late_completion | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | logistics | parcel_late_completion | 01_leakage_audit | embargo_respected | PASS | no embargo required |
@@ -1084,38 +1084,38 @@ _Generated: 2026-12-29T21:28Z_
 | logistics | rail_accident_severity | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | logistics | rail_accident_severity | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | logistics | rail_accident_severity | 01_leakage_audit | no_undated_row_in_a_used_partition | PASS | undated_rows=0 |
-| logistics | rail_accident_severity | 01_leakage_audit | embargo_respected | PASS | train->validation gap=2d; validation->test gap=2d required=1d |
+| logistics | rail_accident_severity | 01_leakage_audit | embargo_respected | PASS | train->validation gap=2 days; validation->test gap=2 days required=1 days |
 | logistics | rail_waybill_revenue | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | logistics | rail_waybill_revenue | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | logistics | rail_waybill_revenue | 01_leakage_audit | no_undated_row_in_a_used_partition | PASS | undated_rows=0 |
-| logistics | rail_waybill_revenue | 01_leakage_audit | embargo_respected | PASS | train->validation gap=2d; validation->test gap=2d required=1d |
+| logistics | rail_waybill_revenue | 01_leakage_audit | embargo_respected | PASS | train->validation gap=2 days; validation->test gap=2 days required=1 days |
 | logistics | vessel_next_position | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | logistics | vessel_next_position | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | logistics | vessel_next_position | 01_leakage_audit | embargo_respected | PASS | no embargo required |
 | logistics | germany_state_day | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | logistics | germany_state_day | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | logistics | germany_state_day | 01_leakage_audit | no_undated_row_in_a_used_partition | PASS | undated_rows=0 |
-| logistics | germany_state_day | 01_leakage_audit | embargo_respected | PASS | train->validation gap=3d; validation->test gap=3d required=2d |
+| logistics | germany_state_day | 01_leakage_audit | embargo_respected | PASS | train->validation gap=3 days; validation->test gap=3 days required=2 days |
 | logistics | us_goods_flow_weekly | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | logistics | us_goods_flow_weekly | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | logistics | us_goods_flow_weekly | 01_leakage_audit | no_undated_row_in_a_used_partition | PASS | undated_rows=0 |
-| logistics | us_goods_flow_weekly | 01_leakage_audit | embargo_respected | PASS | train->validation gap=14d; validation->test gap=14d required=7d |
+| logistics | us_goods_flow_weekly | 01_leakage_audit | embargo_respected | PASS | train->validation gap=14 days; validation->test gap=14 days required=7 days |
 | logistics | border_trade_monthly | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | logistics | border_trade_monthly | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | logistics | border_trade_monthly | 01_leakage_audit | no_undated_row_in_a_used_partition | PASS | undated_rows=0 |
-| logistics | border_trade_monthly | 01_leakage_audit | embargo_respected | PASS | train->validation gap=61d; validation->test gap=61d required=31d |
+| logistics | border_trade_monthly | 01_leakage_audit | embargo_respected | PASS | train->validation gap=61 days; validation->test gap=61 days required=31 days |
 | logistics | brazil_state_day | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | logistics | brazil_state_day | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | logistics | brazil_state_day | 01_leakage_audit | no_undated_row_in_a_used_partition | PASS | undated_rows=0 |
-| logistics | brazil_state_day | 01_leakage_audit | embargo_respected | PASS | train->validation gap=48d; validation->test gap=48d required=47d |
+| logistics | brazil_state_day | 01_leakage_audit | embargo_respected | PASS | train->validation gap=48 days; validation->test gap=48 days required=47 days |
 | logistics | home_energy_purchase_monthly | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | logistics | home_energy_purchase_monthly | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | logistics | home_energy_purchase_monthly | 01_leakage_audit | no_undated_row_in_a_used_partition | PASS | undated_rows=0 |
-| logistics | home_energy_purchase_monthly | 01_leakage_audit | embargo_respected | PASS | train->validation gap=61d; validation->test gap=61d required=31d |
+| logistics | home_energy_purchase_monthly | 01_leakage_audit | embargo_respected | PASS | train->validation gap=61 days; validation->test gap=61 days required=31 days |
 | literature | citation_class | 01_leakage_audit | partition_keys_unique | PASS | duplicate_keys=0 |
 | literature | citation_class | 01_leakage_audit | every_dataset_row_has_a_partition | PASS | rows_without_partition=0 |
 | literature | citation_class | 01_leakage_audit | no_undated_row_in_a_used_partition | PASS | undated_rows=0 |
-| literature | citation_class | 01_leakage_audit | embargo_respected | PASS | train->validation gap=365d; validation->test gap=365d required=1d |
+| literature | citation_class | 01_leakage_audit | embargo_respected | PASS | train->validation gap=365 days; validation->test gap=365 days required=1 days |
 | energy | price_quarter_hour | 01_leakage_audit | groups_not_split_across_partitions | PASS | time-based or source split; groups only define folds inside train |
 | energy | price_quarter_hour | 01_leakage_audit | imputers_fitted_on_train_only | PASS | train_rows=21404 fits=3 violations=[] |
 | energy | redispatch | 01_leakage_audit | groups_not_split_across_partitions | PASS | time-based or source split; groups only define folds inside train |
